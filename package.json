@@ -1,0 +1,44 @@
+{
+  "name": "work-system",
+  "version": "0.1.0",
+  "description": "Event-sourced work system for AI agents: intent, dispatch, acceptance and credentials over MCP.",
+  "bin": {
+    "work-system": "./tools/work/mcp-bin.mjs"
+  },
+  "files": [
+    "tools/kernel/**",
+    "tools/work/*.ts",
+    "tools/work/*.mjs",
+    "tools/work/domain/*.ts",
+    "tools/core/*.ts",
+    "tools/*.ts",
+    "adapters/**",
+    "docs/protocol/**",
+    "templates/**",
+    "devenv-module.nix",
+    "flake.nix"
+  ],
+  "type": "module",
+  "dependencies": {
+    "@alchemy.run/cloudflare": "2.0.0-beta.88",
+    "@alchemy.run/domain": "2.0.0-beta.88",
+    "@effect/platform-bun": "4.2.1",
+    "@effect/platform-node": "4.2.1",
+    "@effect/sql-sqlite-bun": "4.2.1",
+    "alchemy": "2.0.0-beta.88",
+    "effect": "4.2.1"
+  },
+  "devDependencies": {
+    "@stryker-mutator/core": "^10.1.1",
+    "@types/bun": "^1.4.5",
+    "playwright-core": "^1.65.1",
+    "typescript": "^7.0.2"
+  },
+  "imports": {
+    "#lab/*": "./tools/*"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/eouzoe/work-system.git"
+  }
+}
