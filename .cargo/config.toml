@@ -1,0 +1,7 @@
+# Shared compile cache: every workspace and agent on this machine hits
+# the same content-addressed sccache store instead of recompiling the
+# dependency tree per copy. sccache comes from the devenv shell (Nix) or
+# from a cargo install on a bare machine; without it cargo fails fast
+# with a clear missing-binary error rather than silently going cold.
+[build]
+rustc-wrapper = "sccache"

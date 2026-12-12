@@ -23,6 +23,7 @@ in
     unstable.cargo-audit
     unstable.cargo-deny
     unstable.cargo-llvm-cov
+    unstable.sccache
   ];
 
   cachix.pull = [ "devenv" ];
