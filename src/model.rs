@@ -1,0 +1,327 @@
+use crate::transitions::{legal_from, TaskState};
+use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
+
+pub const MAX_ATTEMPTS: u32 = 3;
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Event {
+    pub at: String,
+    pub attempt: u32,
+    pub by: String,
+    pub kind: String,
+    pub note: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Task {
+    pub attempt: u32,
+    pub changes: Vec<String>,
+    pub events: Vec<Event>,
+    pub id: String,
+    pub line: String,
+    pub needs: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none", alias = "orderLine")]
+    pub order_line: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none", alias = "orderTitle")]
+    pub order_title: Option<String>,
+    pub outcome: String,
+    pub owner: String,
+    pub round: u32,
+    pub run: String,
+    pub state: TaskState,
+}
+
+impl Task {
+    pub fn new(id: &str) -> Self {
+        Task {
+            attempt: 0,
+            changes: Vec::new(),
+            events: Vec::new(),
+            id: id.to_string(),
+            line: String::new(),
+            needs: Vec::new(),
+            order_line: None,
+            order_title: None,
+            outcome: String::new(),
+            owner: String::new(),
+            round: 0,
+            run: String::new(),
+            state: TaskState::Blocked,
+        }
+    }
+    pub fn tries(&self) -> u32 {
+        self.attempt.saturating_sub(self.round)
+    }
+    fn logged(&mut self, at: &str, by: &str, kind: &str, note: &str) {
+        let attempt = self.attempt;
+        self.events.push(Event {
+            at: at.to_string(),
+            attempt,
+            by: by.to_string(),
+            kind: kind.to_string(),
+            note: note.to_string(),
+        });
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Refusal {
+    StateMismatch { id: String, state: String, suffix: String },
+    FencedOwner { id: String, owner: String, session: String },
+    FencedAttempt { id: String, attempt: u32, given: u32 },
+    RunMissing { id: String },
+    NoChanges { id: String },
+    RepairCauseMissing { id: String },
+    RetractState { stage: String, state: String },
+    RetractDependents { stage: String, dependents: String },
+    StageMissing { stage: String },
+    DuplicateStage { stage: String },
+    NeedsMissing { missing: String },
+    FingerprintMismatch { incoming: String, stamped: String },
+    UnknownCommand { kind: String },
+}
+
+impl Refusal {
+    pub fn render(&self) -> String {
+        match self {
+            Refusal::StateMismatch { id, state, suffix } => format!("{id} 現在是 {state}，{suffix}"),
+            Refusal::FencedOwner { id, owner, session } => {
+                let who = if owner.is_empty() { "沒有人".to_string() } else { owner.clone() };
+                format!("{id} 派給的是 {who}，不是 {session}")
+            }
+            Refusal::FencedAttempt { id, attempt, given } => {
+                format!("{id} 現在是第 {attempt} 次，你拿的是第 {given} 次，已經收回改派")
+            }
+            Refusal::RunMissing { id } => format!("{id} 沒寫 run，交不了"),
+            Refusal::NoChanges { id } => format!("{id} 還沒有任何通過驗證的變更，交不了"),
+            Refusal::RepairCauseMissing { id } => format!("{id} 修復要寫查到的原因與改了什麼"),
+            Refusal::DuplicateStage { stage } => format!("{stage} 已經存在"),
+            Refusal::FingerprintMismatch { incoming, stamped } => {
+                format!("訂單指紋不符：這張單已開成「{stamped}」，不接受併入「{incoming}」的段")
+            }
+            Refusal::NeedsMissing { missing } => format!("等的段不存在：{missing}"),
+            Refusal::StageMissing { stage } => format!("沒有 {stage} 這一段"),
+            Refusal::RetractState { stage, state } => {
+                format!("{stage} 現在是 {state}，進行中或已結案的段不能收回：先退回或等結案")
+            }
+            Refusal::RetractDependents { stage, dependents } => {
+                format!("還有段在等 {stage}（{dependents}）：先處理依賴")
+            }
+            Refusal::UnknownCommand { kind } => format!("未知命令：{kind}"),
+        }
+    }
+}
+
+pub type Outcome = Result<(), Refusal>;
+
+fn mismatch(task: &Task, suffix: &str) -> Refusal {
+    Refusal::StateMismatch {
+        id: task.id.clone(),
+        state: task.state.as_str().to_string(),
+        suffix: suffix.to_string(),
+    }
+}
+
+fn legal(task: &Task, command: &str, suffix: &str) -> Outcome {
+    if legal_from(command).contains(&task.state) {
+        Ok(())
+    } else {
+        Err(mismatch(task, suffix))
+    }
+}
+
+fn fenced(task: &Task, session: &str, attempt: u32) -> Outcome {
+    if task.owner != session {
+        return Err(Refusal::FencedOwner {
+            id: task.id.clone(),
+            owner: task.owner.clone(),
+            session: session.to_string(),
+        });
+    }
+    if task.attempt != attempt {
+        return Err(Refusal::FencedAttempt {
+            id: task.id.clone(),
+            attempt: task.attempt,
+            given: attempt,
+        });
+    }
+    Ok(())
+}
+
+pub fn refresh(task: &mut Task, done: &HashSet<String>) {
+    let free = task.needs.iter().all(|n| done.contains(n));
+    if task.state == TaskState::Blocked && free {
+        task.state = TaskState::Ready;
+    } else if matches!(task.state, TaskState::Ready | TaskState::Offered | TaskState::Taken) && !free {
+        task.owner = String::new();
+        task.state = TaskState::Blocked;
+    }
+}
+
+pub fn offer(task: &mut Task, session: &str, at: &str) -> Outcome {
+    legal(task, "OfferStage", "不能派")?;
+    task.attempt += 1;
+    task.owner = session.to_string();
+    task.state = TaskState::Offered;
+    task.logged(at, "plan", "offer", session);
+    Ok(())
+}
+
+pub fn take(task: &mut Task, session: &str, attempt: u32, at: &str) -> Outcome {
+    legal(task, "TakeStage", "不能接")?;
+    fenced(task, session, attempt)?;
+    task.state = TaskState::Taken;
+    task.logged(at, session, "take", "");
+    Ok(())
+}
+
+pub fn commit(task: &mut Task, session: &str, attempt: u32, at: &str, change: &str) -> Outcome {
+    legal(task, "CommitChange", "不能提交變更")?;
+    fenced(task, session, attempt)?;
+    task.changes.push(change.to_string());
+    task.logged(at, session, "commit", change);
+    Ok(())
+}
+
+pub fn hand_in(task: &mut Task, session: &str, attempt: u32, at: &str, change: &str) -> Outcome {
+    legal(task, "HandIn", "不能交")?;
+    if task.line != "him" && task.run.trim().is_empty() {
+        return Err(Refusal::RunMissing { id: task.id.clone() });
+    }
+    if task.changes.is_empty() {
+        return Err(Refusal::NoChanges { id: task.id.clone() });
+    }
+    fenced(task, session, attempt)?;
+    task.state = TaskState::HandedIn;
+    task.logged(at, session, "done", change);
+    Ok(())
+}
+
+pub fn accept(task: &mut Task, at: &str) -> Outcome {
+    legal(task, "AcceptStage", "不能驗收")?;
+    task.owner = String::new();
+    task.state = TaskState::Merging;
+    task.logged(at, "plan", "accept", "");
+    Ok(())
+}
+
+pub fn merge(task: &mut Task, at: &str, commit: &str) -> Outcome {
+    legal(task, "MergeStage", "不能合併")?;
+    task.state = TaskState::Done;
+    task.logged(at, "plan", "merge", commit);
+    Ok(())
+}
+
+pub fn archive(task: &mut Task, at: &str) -> Outcome {
+    legal(task, "ArchiveStage", "不能歸檔")?;
+    task.state = TaskState::Archived;
+    task.logged(at, "plan", "archive", "");
+    Ok(())
+}
+
+fn give_back(task: &mut Task, at: &str, by: &str, kind: &str, reason: &str, drop_last_change: bool) {
+    if drop_last_change {
+        task.changes.pop();
+    }
+    task.owner = String::new();
+    if task.tries() >= MAX_ATTEMPTS {
+        task.state = TaskState::Escalated;
+        let note = format!("{}；這一輪試了 {} 次，通知統籌規劃查原因、修好再放回", reason, task.tries());
+        task.logged(at, by, kind, &note);
+    } else {
+        task.state = TaskState::Ready;
+        task.logged(at, by, kind, reason);
+    }
+}
+
+pub fn reject(task: &mut Task, at: &str, reason: &str) -> Outcome {
+    legal(task, "RejectStage", "不能退回")?;
+    give_back(task, at, "plan", "reject", reason, true);
+    Ok(())
+}
+
+pub fn merge_fail(task: &mut Task, at: &str, reason: &str) -> Outcome {
+    legal(task, "FailMerge", "沒有在合併")?;
+    give_back(task, at, "plan", "merge-fail", reason, true);
+    Ok(())
+}
+
+pub fn repair(task: &mut Task, at: &str, cause: &str) -> Outcome {
+    legal(task, "RepairStage", "沒有升級，不用修復")?;
+    if cause.trim().is_empty() {
+        return Err(Refusal::RepairCauseMissing { id: task.id.clone() });
+    }
+    task.round = task.attempt;
+    task.state = TaskState::Ready;
+    task.logged(at, "plan", "repair", cause);
+    Ok(())
+}
+
+pub fn release(task: &mut Task, session: &str, attempt: u32, at: &str, reason: &str) -> Outcome {
+    legal(task, "ReleaseStage", "不能退件")?;
+    fenced(task, session, attempt)?;
+    give_back(task, at, session, "release", reason, false);
+    Ok(())
+}
+
+pub fn expire(task: &mut Task, at: &str, reason: &str) -> Outcome {
+    legal(task, "ExpireStage", "沒有東西可以收回")?;
+    give_back(task, at, "plan", "expire", reason, false);
+    Ok(())
+}
+
+pub fn retract_refusal(task: &Task, dependents: &[String]) -> Option<Refusal> {
+    if !legal_from("RetractStage").contains(&task.state) {
+        return Some(Refusal::RetractState {
+            stage: task.id.clone(),
+            state: task.state.as_str().to_string(),
+        });
+    }
+    if !dependents.is_empty() {
+        return Some(Refusal::RetractDependents {
+            stage: task.id.clone(),
+            dependents: dependents.join("、"),
+        });
+    }
+    None
+}
+
+pub fn retract(task: &mut Task, dependents: &[String], at: &str) -> Outcome {
+    if let Some(r) = retract_refusal(task, dependents) {
+        return Err(r);
+    }
+    task.owner = String::new();
+    let note = dependents.join("、");
+    task.logged(at, "plan", "retract", &note);
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn refusal_renders_human_sentences() {
+        assert_eq!(
+            Refusal::StateMismatch { id: "s1".into(), state: "ready".into(), suffix: "不能派".into() }.render(),
+            "s1 現在是 ready，不能派"
+        );
+        assert_eq!(
+            Refusal::FencedOwner { id: "s1".into(), owner: "".into(), session: "sess-2".into() }.render(),
+            "s1 派給的是 沒有人，不是 sess-2"
+        );
+        assert_eq!(
+            Refusal::FencedAttempt { id: "s1".into(), attempt: 3, given: 1 }.render(),
+            "s1 現在是第 3 次，你拿的是第 1 次，已經收回改派"
+        );
+        assert_eq!(
+            Refusal::UnknownCommand { kind: "Bogus".into() }.render(),
+            "未知命令：Bogus"
+        );
+        assert_eq!(
+            Refusal::RetractDependents { stage: "s1".into(), dependents: "s2".into() }.render(),
+            "還有段在等 s1（s2）：先處理依賴"
+        );
+    }
+}

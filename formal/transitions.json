@@ -1,0 +1,109 @@
+{
+  "source": "Quint dispatch spec via TS transitions table (migrated 2026-12-12, order 132 shipgen)",
+  "states": [
+    "blocked",
+    "ready",
+    "offered",
+    "taken",
+    "handed_in",
+    "merging",
+    "done",
+    "archived",
+    "escalated"
+  ],
+  "transitions": [
+    {
+      "command": "OfferStage",
+      "event": "offer",
+      "from": [
+        "ready"
+      ]
+    },
+    {
+      "command": "TakeStage",
+      "event": "take",
+      "from": [
+        "offered"
+      ]
+    },
+    {
+      "command": "CommitChange",
+      "event": "commit",
+      "from": [
+        "taken"
+      ]
+    },
+    {
+      "command": "HandIn",
+      "event": "done",
+      "from": [
+        "taken"
+      ]
+    },
+    {
+      "command": "AcceptStage",
+      "event": "accept",
+      "from": [
+        "handed_in"
+      ]
+    },
+    {
+      "command": "MergeStage",
+      "event": "merge",
+      "from": [
+        "merging"
+      ]
+    },
+    {
+      "command": "ArchiveStage",
+      "event": "archive",
+      "from": [
+        "done"
+      ]
+    },
+    {
+      "command": "RejectStage",
+      "event": "reject",
+      "from": [
+        "handed_in"
+      ]
+    },
+    {
+      "command": "FailMerge",
+      "event": "merge-fail",
+      "from": [
+        "merging"
+      ]
+    },
+    {
+      "command": "RepairStage",
+      "event": "repair",
+      "from": [
+        "escalated"
+      ]
+    },
+    {
+      "command": "ReleaseStage",
+      "event": "release",
+      "from": [
+        "taken"
+      ]
+    },
+    {
+      "command": "ExpireStage",
+      "event": "expire",
+      "from": [
+        "offered",
+        "taken"
+      ]
+    },
+    {
+      "command": "RetractStage",
+      "event": "retract",
+      "from": [
+        "blocked",
+        "ready"
+      ]
+    }
+  ]
+}

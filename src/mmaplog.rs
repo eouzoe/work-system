@@ -1,0 +1,491 @@
+use sha2::{Digest, Sha256};
+use std::ffi::CString;
+use std::path::{Path, PathBuf};
+
+const SEG_LEN: usize = 16 << 20;
+const PAGE: usize = 4096;
+const DATA_START: usize = 2 * PAGE;
+const HDR_MAGIC: u32 = 0x4D4D_4C47;
+const HDR_VERSION: u32 = 2;
+const REC_OVERHEAD: usize = 44;
+
+fn sha256(data: &[u8]) -> [u8; 32] {
+    let mut h = Sha256::new();
+    h.update(data);
+    h.finalize().into()
+}
+
+#[derive(Clone, Copy)]
+struct Header {
+    gen: u64,
+    committed_len: u64,
+    base_seq: u64,
+}
+
+fn segment_path(dir: &Path, idx: u64) -> PathBuf {
+    dir.join(format!("seg-{idx:06}.bin"))
+}
+
+fn list_segments(dir: &Path) -> Vec<u64> {
+    let mut out = Vec::new();
+    if let Ok(rd) = std::fs::read_dir(dir) {
+        for e in rd.flatten() {
+            let name = e.file_name().to_string_lossy().to_string();
+            if let Some(rest) = name.strip_prefix("seg-").and_then(|s| s.strip_suffix(".bin")) {
+                if let Ok(idx) = rest.parse::<u64>() {
+                    out.push(idx);
+                }
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+pub struct MmapLog {
+    dir: PathBuf,
+    seg_idx: u64,
+    base: *mut u8,
+    fd: i32,
+    tail: usize,
+    gen: u64,
+    committed_len: u64,
+    synced_len: usize,
+    base_seq: u64,
+    next_seq: u64,
+}
+
+unsafe impl Send for MmapLog {}
+
+#[derive(Debug)]
+pub enum LogError {
+    Full,
+    Locked,
+    Io(String),
+}
+
+impl std::fmt::Display for LogError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            LogError::Full => write!(f, "mmaplog full"),
+            LogError::Locked => write!(f, "mmaplog locked by another process"),
+            LogError::Io(m) => write!(f, "mmaplog io: {m}"),
+        }
+    }
+}
+
+impl MmapLog {
+    fn open_segment(dir: &Path, idx: u64) -> Result<(*mut u8, i32), LogError> {
+        let path = segment_path(dir, idx);
+        let created = !path.exists();
+        let cpath = CString::new(path.to_str().ok_or_else(|| LogError::Io("path not utf8".into()))?)
+            .map_err(|e| LogError::Io(e.to_string()))?;
+        let fd = unsafe { libc::open(cpath.as_ptr(), libc::O_RDWR | libc::O_CREAT | libc::O_CLOEXEC, 0o644) };
+        if fd < 0 {
+            return Err(LogError::Io("open failed".into()));
+        }
+        let lock_rc = unsafe { libc::flock(fd, libc::LOCK_EX | libc::LOCK_NB) };
+        if lock_rc != 0 {
+            unsafe { libc::close(fd) };
+            return Err(LogError::Locked);
+        }
+        if created {
+            if unsafe { libc::ftruncate(fd, SEG_LEN as libc::off_t) } != 0 {
+                return Err(LogError::Io("ftruncate failed".into()));
+            }
+            unsafe { libc::fsync(fd) };
+        }
+        let base = unsafe {
+            libc::mmap(
+                std::ptr::null_mut(),
+                SEG_LEN,
+                libc::PROT_READ | libc::PROT_WRITE,
+                libc::MAP_SHARED,
+                fd,
+                0,
+            )
+        };
+        if base == libc::MAP_FAILED {
+            return Err(LogError::Io("mmap failed".into()));
+        }
+        Ok((base as *mut u8, fd))
+    }
+
+    pub fn open(dir: &Path) -> Result<MmapLog, LogError> {
+        std::fs::create_dir_all(dir).map_err(|e| LogError::Io(format!("create_dir_all {}: {e}", dir.display())))?;
+        let segs = list_segments(dir);
+        let idx = segs.last().copied().unwrap_or(0);
+        let (base, fd) = Self::open_segment(dir, idx)?;
+        let mut log = MmapLog {
+            dir: dir.to_path_buf(),
+            seg_idx: idx,
+            base,
+            fd,
+            tail: 0,
+            gen: 0,
+            committed_len: 0,
+            synced_len: 0,
+            base_seq: 0,
+            next_seq: 0,
+        };
+        let (gen, committed, _base_seq, valid_len, count) = log.scan();
+        log.gen = gen;
+        log.committed_len = committed;
+        log.synced_len = committed as usize;
+        log.tail = valid_len;
+        log.next_seq = count;
+        Ok(log)
+    }
+
+    fn header_at(&self, slot: usize) -> Option<Header> {
+        let off = slot * PAGE;
+        let bytes = unsafe { std::slice::from_raw_parts(self.base.add(off), 64) };
+        let magic = u32::from_le_bytes(bytes[0..4].try_into().unwrap());
+        let version = u32::from_le_bytes(bytes[4..8].try_into().unwrap());
+        if magic != HDR_MAGIC || version != HDR_VERSION {
+            return None;
+        }
+        let mut head = Vec::with_capacity(32);
+        head.extend_from_slice(&bytes[0..32]);
+        if sha256(&head) != bytes[32..64] {
+            return None;
+        }
+        Some(Header {
+            gen: u64::from_le_bytes(bytes[8..16].try_into().unwrap()),
+            committed_len: u64::from_le_bytes(bytes[16..24].try_into().unwrap()),
+            base_seq: u64::from_le_bytes(bytes[24..32].try_into().unwrap()),
+        })
+    }
+
+    fn scan_records(&self, limit: usize) -> (Vec<(u64, Vec<u8>)>, usize) {
+        let mut out = Vec::new();
+        let mut off = DATA_START;
+        let end = DATA_START + limit.min(SEG_LEN - DATA_START);
+        while off + REC_OVERHEAD <= SEG_LEN {
+            let rec = unsafe { std::slice::from_raw_parts(self.base.add(off), REC_OVERHEAD) };
+            let len = u32::from_le_bytes(rec[0..4].try_into().unwrap()) as usize;
+            if len == 0 || off + REC_OVERHEAD + len > SEG_LEN {
+                break;
+            }
+            if off + REC_OVERHEAD + len > end && !out.is_empty() {
+                // committed boundary: stop before crossing it when limited;
+                // caller passes limit = committed_len for committed mode.
+                if limit < SEG_LEN {
+                    break;
+                }
+            }
+            let seq = u64::from_le_bytes(rec[4..12].try_into().unwrap());
+            let payload = unsafe { std::slice::from_raw_parts(self.base.add(off + REC_OVERHEAD), len) };
+            let mut buf = Vec::with_capacity(8 + len);
+            buf.extend_from_slice(&seq.to_le_bytes());
+            buf.extend_from_slice(payload);
+            if sha256(&buf) != rec[12..44] {
+                break;
+            }
+            out.push((seq, payload.to_vec()));
+            off += REC_OVERHEAD + len;
+            if off >= end && limit < SEG_LEN {
+                break;
+            }
+        }
+        (out, off - DATA_START)
+    }
+
+    fn scan(&self) -> (u64, u64, u64, usize, u64) {
+        let best = [self.header_at(0), self.header_at(1)]
+            .into_iter()
+            .flatten()
+            .max_by_key(|h| h.gen)
+            .unwrap_or(Header { gen: 0, committed_len: 0, base_seq: 0 });
+        let (records, valid_len) = self.scan_records(SEG_LEN - DATA_START);
+        (best.gen, best.committed_len, best.base_seq, valid_len, records.len() as u64 + best.base_seq)
+    }
+
+    pub fn append(&mut self, payload: &[u8]) -> Result<u64, LogError> {
+        let total = REC_OVERHEAD + payload.len();
+        if DATA_START + self.tail + total > SEG_LEN {
+            return Err(LogError::Full);
+        }
+        let seq = self.next_seq;
+        let off = DATA_START + self.tail;
+        let mut digest_input = Vec::with_capacity(8 + payload.len());
+        digest_input.extend_from_slice(&seq.to_le_bytes());
+        digest_input.extend_from_slice(payload);
+        let digest = sha256(&digest_input);
+        unsafe {
+            let dst = self.base.add(off);
+            std::ptr::copy_nonoverlapping((payload.len() as u32).to_le_bytes().as_ptr(), dst, 4);
+            std::ptr::copy_nonoverlapping(seq.to_le_bytes().as_ptr(), dst.add(4), 8);
+            std::ptr::copy_nonoverlapping(digest.as_ptr(), dst.add(12), 32);
+            std::ptr::copy_nonoverlapping(payload.as_ptr(), dst.add(REC_OVERHEAD), payload.len());
+        }
+        self.tail += total;
+        self.next_seq += 1;
+        Ok(seq)
+    }
+
+    pub fn sync_key(&mut self) -> Result<(), LogError> {
+        self.publish(self.tail as u64)
+    }
+
+    fn publish(&mut self, committed_len: u64) -> Result<(), LogError> {
+        let target = (committed_len as usize).min(self.tail);
+        let start_page = self.synced_len / PAGE * PAGE;
+        if target > self.synced_len {
+            let start = DATA_START + start_page;
+            let len = DATA_START + target - start;
+            let rc = unsafe { libc::msync(self.base.add(start) as *mut libc::c_void, len, libc::MS_SYNC) };
+            if rc != 0 {
+                return Err(LogError::Io("msync data failed".into()));
+            }
+            self.synced_len = target;
+        }
+        let new_gen = self.gen + 1;
+        self.write_header(new_gen, committed_len)?;
+        self.gen = new_gen;
+        self.committed_len = committed_len;
+        Ok(())
+    }
+
+    fn write_header(&self, gen: u64, committed_len: u64) -> Result<(), LogError> {
+        let slot = (gen % 2) as usize;
+        let off = slot * PAGE;
+        let mut hdr = [0u8; 64];
+        hdr[0..4].copy_from_slice(&HDR_MAGIC.to_le_bytes());
+        hdr[4..8].copy_from_slice(&HDR_VERSION.to_le_bytes());
+        hdr[8..16].copy_from_slice(&gen.to_le_bytes());
+        hdr[16..24].copy_from_slice(&committed_len.to_le_bytes());
+        hdr[24..32].copy_from_slice(&self.next_seq.to_le_bytes());
+        let digest = sha256(&hdr[0..32]);
+        hdr[32..64].copy_from_slice(&digest);
+        unsafe {
+            std::ptr::copy_nonoverlapping(hdr.as_ptr(), self.base.add(off), hdr.len());
+            let rc = libc::msync(self.base.add(off) as *mut libc::c_void, PAGE, libc::MS_SYNC);
+            if rc != 0 {
+                return Err(LogError::Io("msync header failed".into()));
+            }
+        }
+        Ok(())
+    }
+
+    pub fn rotate(&mut self) -> Result<(), LogError> {
+        self.publish(self.tail as u64)?;
+        let old_idx = self.seg_idx;
+        let old_base = self.base;
+        let old_fd = self.fd;
+        let new_idx = old_idx + 1;
+        let (new_base, new_fd) = Self::open_segment(&self.dir, new_idx)?;
+        self.base = new_base;
+        self.fd = new_fd;
+        self.seg_idx = new_idx;
+        self.base_seq = self.next_seq;
+        self.tail = 0;
+        self.committed_len = 0;
+        self.synced_len = 0;
+        self.write_header(self.gen + 1, 0)?;
+        self.gen += 1;
+        unsafe {
+            libc::munmap(old_base as *mut libc::c_void, SEG_LEN);
+            libc::close(old_fd);
+        }
+        let _ = std::fs::remove_file(segment_path(&self.dir, old_idx));
+        Ok(())
+    }
+
+    pub fn append_with_rotate(&mut self, payload: &[u8]) -> Result<u64, LogError> {
+        match self.append(payload) {
+            Err(LogError::Full) => {
+                self.rotate()?;
+                self.append(payload)
+            }
+            other => other,
+        }
+    }
+
+    pub fn recover_committed(&self) -> Vec<(u64, Vec<u8>)> {
+        let (records, _) = self.scan_records(self.committed_len as usize);
+        records
+    }
+
+    pub fn recover_volatile(&self) -> Vec<(u64, Vec<u8>)> {
+        let (records, _) = self.scan_records(SEG_LEN - DATA_START);
+        records
+    }
+
+    pub fn gen(&self) -> u64 {
+        self.gen
+    }
+
+    pub fn committed_len(&self) -> u64 {
+        self.committed_len
+    }
+
+    pub fn tail(&self) -> usize {
+        self.tail
+    }
+
+    pub fn segment_index(&self) -> u64 {
+        self.seg_idx
+    }
+}
+
+impl Drop for MmapLog {
+    fn drop(&mut self) {
+        unsafe {
+            libc::munmap(self.base as *mut libc::c_void, SEG_LEN);
+            libc::close(self.fd);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{BufRead, BufReader};
+    use std::process::{Command, Stdio};
+
+    fn tmpdir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("wsrust-mmaplog2-{name}-{}-{:?}", std::process::id(), std::time::SystemTime::now()));
+        let _ = std::fs::remove_dir_all(&dir);
+        dir
+    }
+
+    #[test]
+    fn mmaplog_committed_watermark_enforced() {
+        let dir = tmpdir("watermark");
+        {
+            let mut log = MmapLog::open(&dir).unwrap();
+            log.append(b"alpha").unwrap();
+            log.append(b"beta").unwrap();
+            log.sync_key().unwrap();
+            log.append(b"uncommitted").unwrap();
+        }
+        let log = MmapLog::open(&dir).unwrap();
+        assert_eq!(log.recover_committed(), vec![(0, b"alpha".to_vec()), (1, b"beta".to_vec())]);
+        assert_eq!(log.recover_volatile().len(), 3);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn mmaplog_second_open_locked() {
+        let dir = tmpdir("lock");
+        let log = MmapLog::open(&dir).unwrap();
+        match MmapLog::open(&dir) {
+            Err(LogError::Locked) => {}
+            other => panic!("expected Locked, got {}", other.is_ok()),
+        }
+        drop(log);
+        let again = MmapLog::open(&dir).unwrap();
+        drop(again);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn mmaplog_rotate_recycles_segment() {
+        let dir = tmpdir("rotate");
+        let mut log = MmapLog::open(&dir).unwrap();
+        let big = vec![b'x'; 200_000];
+        for _ in 0..100 {
+            log.append_with_rotate(&big).unwrap();
+        }
+        log.sync_key().unwrap();
+        assert!(log.segment_index() >= 1);
+        let committed = log.recover_committed();
+        assert!(!committed.is_empty());
+        drop(log);
+        let log2 = MmapLog::open(&dir).unwrap();
+        let committed2 = log2.recover_committed();
+        assert!(!committed2.is_empty() && committed2.iter().all(|(_, p)| p.len() == 200_000));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn mmaplog_torn_tail_excluded() {
+        let dir = tmpdir("torn");
+        {
+            let mut log = MmapLog::open(&dir).unwrap();
+            log.append(b"one").unwrap();
+            log.append(b"two").unwrap();
+            log.sync_key().unwrap();
+            log.append(b"three").unwrap();
+            log.sync_key().unwrap();
+        }
+        let seg = segment_path(&dir, 0);
+        let mut bytes = std::fs::read(&seg).unwrap();
+        let rec = REC_OVERHEAD + 3;
+        let victim = DATA_START + rec + rec + REC_OVERHEAD + 1;
+        bytes[victim] ^= 0xff;
+        std::fs::write(&seg, &bytes).unwrap();
+        let log = MmapLog::open(&dir).unwrap();
+        assert_eq!(log.recover_committed(), vec![(0, b"one".to_vec()), (1, b"two".to_vec())]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn mmaplog_survives_sigkill_with_watermark() {
+        let manifest_owned: std::path::PathBuf = {
+            let compiled = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+            if compiled.join("Cargo.toml").exists() {
+                compiled.to_path_buf()
+            } else {
+                std::env::current_exe()
+                    .unwrap()
+                    .ancestors()
+                    .find(|a| a.join("Cargo.toml").exists() && a.join("src/lib.rs").exists())
+                    .map(|p| p.to_path_buf())
+                    .unwrap_or_else(|| compiled.to_path_buf())
+            }
+        };
+        let manifest = manifest_owned.as_path();
+        let cargo_bin = {
+            let from_env = env!("CARGO");
+            let mut candidates: Vec<std::path::PathBuf> = Vec::new();
+            if from_env.contains('/') {
+                candidates.push(std::path::PathBuf::from(from_env));
+            }
+            if let Ok(home) = std::env::var("HOME") {
+                candidates.push(std::path::Path::new(&home).join(".cargo/bin/cargo"));
+            }
+            if let Ok(path) = std::env::var("PATH") {
+                for dir in path.split(':') {
+                    candidates.push(std::path::Path::new(dir).join("cargo"));
+                }
+            }
+            if let Ok(user) = std::env::var("USER") {
+                candidates.push(std::path::Path::new(&format!("/home/{user}")).join(".cargo/bin/cargo"));
+            }
+            candidates
+                .into_iter()
+                .find(|p| p.exists())
+                .unwrap_or_else(|| std::path::PathBuf::from("cargo"))
+        };
+        let built = Command::new(&cargo_bin)
+            .args(["build", "--quiet"])
+            .current_dir(manifest)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .unwrap_or_else(|e| panic!("spawn {} in {} failed: {e}", cargo_bin.display(), manifest.display()));
+        assert!(built.success(), "cargo build failed");
+        let bin = manifest.join("target/debug/work-system-rust");
+        assert!(bin.is_file(), "bin not built: {}", bin.display());
+        let dir = tmpdir("sigkill");
+        let mut child = Command::new(&bin)
+            .args(["mmaplog-child", dir.to_str().unwrap()])
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let stdout = child.stdout.take().unwrap();
+        let mut reader = BufReader::new(stdout);
+        let mut line = String::new();
+        reader.read_line(&mut line).unwrap();
+        assert!(line.contains("READY"), "child said: {line}");
+        unsafe { libc::kill(child.id() as libc::pid_t, libc::SIGKILL) };
+        let status = child.wait().unwrap();
+        assert!(!status.success());
+        let log = MmapLog::open(&dir).unwrap();
+        assert_eq!(log.recover_committed(), vec![(0, b"child-1".to_vec())]);
+        assert_eq!(log.recover_volatile().len(), 2);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

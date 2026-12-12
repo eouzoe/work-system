@@ -1,0 +1,26 @@
+[package]
+name = "work-system-rust"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Work system kernel test version: single binary, kernel-first"
+
+[dependencies]
+clap = { version = "4", features = ["derive"] }
+getrandom = "0.3"
+hmac = "0.13"
+ignore = "0.4"
+libc = "0.2"
+rmcp = { version = "1", features = ["server", "macros", "transport-io"] }
+schemars = { version = "1", features = ["derive"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "io-util"] }
+
+[lints.rust]
+unexpected_cfgs = { level = "allow", check-cfg = ['cfg(kani)'] }
+
+[profile.release]
+lto = true
+codegen-units = 1
