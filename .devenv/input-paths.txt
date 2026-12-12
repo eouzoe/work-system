@@ -1,0 +1,12 @@
+/home/eouzoe/.config/nixpkgs/overlays
+/home/eouzoe/.config/nixpkgs/overlays.nix
+/home/eouzoe/src/active/work-system-rust/.devenv/bootstrap/bootstrapLib.nix
+/home/eouzoe/src/active/work-system-rust/.devenv/bootstrap/default.nix
+/home/eouzoe/src/active/work-system-rust/.devenv/bootstrap/resolve-lock.nix
+/home/eouzoe/src/active/work-system-rust/.env
+/home/eouzoe/src/active/work-system-rust/devenv.local.nix
+/home/eouzoe/src/active/work-system-rust/devenv.lock
+/home/eouzoe/src/active/work-system-rust/devenv.nix
+/home/eouzoe/src/active/work-system-rust/devenv.yaml
+/home/eouzoe/src/active/work-system-rust/rust-toolchain.toml
+/run/user/1000/devenv-bd7546c/processes/native-manager.pid
