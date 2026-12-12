@@ -32,7 +32,11 @@ if [ "$#" -eq 0 ]; then
     set -- cargo build
 fi
 
-exec unshare --user --map-root-user --mount sh -c '
+# No exec here: the parent shell must outlive the child so the EXIT trap
+# actually runs cleanup (exec would replace this shell and skip the trap,
+# leaking UPPER/WORKDIR on every run - measured in dash).
+set +e
+unshare --user --map-root-user --mount sh -c '
     set -eu
     mount -t overlay overlay \
         -o "lowerdir=$1,upperdir=$2,workdir=$3" "$4"
@@ -41,3 +45,6 @@ exec unshare --user --map-root-user --mount sh -c '
     cd "$MNT"
     exec "$@"
 ' sh "$REAL_ROOT" "$UPPER" "$WORKDIR" "$MOUNT_PATH" "$@"
+STATUS=$?
+set -e
+exit "$STATUS"
