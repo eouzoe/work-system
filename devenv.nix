@@ -20,6 +20,9 @@ in
     unstable.openjdk21
     unstable.valgrind
     unstable.git
+    unstable.cargo-audit
+    unstable.cargo-deny
+    unstable.cargo-llvm-cov
   ];
 
   cachix.pull = [ "devenv" ];
