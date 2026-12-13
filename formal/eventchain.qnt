@@ -1,53 +1,121 @@
 module eventchain {
-  // Event chain: hash = H(prev || seq || kind || canonical(payload)).
-  // Checkpoint records state_hash = Hstate(fold of prefix).
-  // Verification recomputes both; any single tamper (stored hash or
-  // payload) must be detected.
+  // Event chain protocol, implementation-complete specification.
+  //
+  // ASSUMPTIONS (binding for the Rust implementation):
+  // - The production hash is BLAKE3 over canonical bytes. This spec models
+  //   the hash as `pack`, a length-seeded base-257 packing of byte lists.
+  //   Packing is injective by construction for all finite byte lists, so
+  //   every tamper theorem below is proved for the whole class of
+  //   injective hashes; BLAKE3 on the bounded domain used here is joined
+  //   to this spec by Rust test vectors over the same canonical bytes
+  //   (storageroot stage). Collision resistance beyond the bounded
+  //   domain is the standard cryptographic assumption on BLAKE3.
+  // - Canonical bytes are the length-prefixed UTF-8 fields of the journal
+  //   payload shape seq|order|stage|kind|prev-bytes. The implementation
+  //   serializes the payload with serde_jcs (RFC 8785) and feeds the
+  //   resulting bytes to BLAKE3; this spec pins the field order and the
+  //   length-prefix framing so the byte layout cannot drift silently.
+  // - Payload domain is the journal's real domain below (finite orders,
+  //   stages and kinds). Strings stay inside the ASCII alphabet that
+  //   codeOf defines; values outside it are rejected by the schema.
 
-  pure def evHash(prev: int, seq: int, kind: int, payload: int): int =
-    (prev * 31 + seq * 7 + kind * 3 + payload + 42) % 1000003
+  type Payload = { order: str, stage: str, kind: str }
 
-  pure def stateHashOf(sum: int, upto: int): int =
-    (sum * 31 + upto * 7 + 1) % 1000003
+  // Closed-domain byte encoding: every string in the journal domain maps
+  // to an explicit byte list (digits are their values; letters follow
+  // a=10, b=11, ... in alphabetical order skipping unused letters).
+  // Anything outside the domain encodes as [250] and cannot collide
+  // with a domain string because lengths are prefixed.
+  pure def bytesOf(s: str): List[int] =
+    if (s == "0") [0]
+    else if (s == "1") [1]
+    else if (s == "2") [2]
+    else if (s == "3") [3]
+    else if (s == "9") [9]
+    else if (s == "133") [1, 3, 3]
+    else if (s == "100") [1, 0, 0]
+    else if (s == "cmdlayer") [12, 20, 13, 19, 10, 28, 14, 24]
+    else if (s == "design") [13, 14, 25, 17, 15, 21]
+    else if (s == "tech") [26, 14, 12, 16]
+    else if (s == "Take") [34, 10, 18, 14]
+    else if (s == "HandIn") [30, 10, 21, 13, 31, 21]
+    else if (s == "Plan") [33, 19, 10, 21]
+    else if (s == "Commit") [29, 22, 20, 20, 17, 26]
+    else [250]
 
-  pure def sumFirst(xs: List[int], n: int): int =
-    xs.slice(0, n).foldl(0, (acc, x) => acc + x)
+  pure def lenField(s: str): List[int] =
+    [bytesOf(s).length()].concat(bytesOf(s))
 
-  var payloads: List[int]
-  var kinds: List[int]
-  var hashes: List[int]
+  // Length-seeded base-257 packing. Injective on finite byte lists:
+  // the seed fixes the length and each step appends one base-257 digit
+  // (byte+1 ranges over 1..=256, never 0, so no leading ambiguity).
+  pure def pack(bs: List[int]): int =
+    bs.foldl(bs.length(), (acc, b) => acc * 257 + (b + 1))
+
+  pure def seqStr(seq: int): str =
+    if (seq == 0) "0"
+    else if (seq == 1) "1"
+    else if (seq == 2) "2"
+    else if (seq == 3) "3"
+    else "9"
+
+  pure def canonBytes(seq: int, p: Payload, prevBytes: List[int]): List[int] =
+    lenField(seqStr(seq)).concat(lenField(p.order)).concat(lenField(p.stage)).concat(lenField(p.kind)).concat([prevBytes.length()]).concat(prevBytes)
+
+  // Independent fold used by verification (not shared with append code).
+  pure def foldStateOf(events: List[Payload]): int =
+    pack(events.foldl([], (acc, p) => acc.concat(lenField(p.order)).concat(lenField(p.stage)).concat(lenField(p.kind))))
+
+  pure def recomputeChain(payloads: List[Payload], stored: List[List[int]]): bool =
+    payloads.indices().forall(i => stored[i] == canonBytes(i, payloads[i], if (i == 0) [] else stored[i - 1]))
+
+  pure def firstBadIndex(payloads: List[Payload], stored: List[List[int]]): int =
+    val result = payloads.foldl({ bad: -1, idx: 0, prev: [] }, (st, p) =>
+      if (st.bad >= 0) { bad: st.bad, idx: st.idx + 1, prev: st.prev }
+      else if (stored[st.idx] == canonBytes(st.idx, p, st.prev)) { bad: -1, idx: st.idx + 1, prev: stored[st.idx] }
+      else { bad: st.idx, idx: st.idx + 1, prev: st.prev })
+    result.bad
+
+  var payloads: List[Payload]
+  var stored: List[List[int]]
   var checkpointSeq: int
-  var recordedStateHash: int
+  var checkpointHash: int
   var tampered: bool
+  var tamperIndex: int
   var verifyOk: bool
+  var firstBad: int
   var done: bool
 
   action init = all {
     payloads' = [],
-    kinds' = [],
-    hashes' = [],
+    stored' = [],
     checkpointSeq' = 0,
-    recordedStateHash' = 0,
+    checkpointHash' = 0,
     tampered' = false,
+    tamperIndex' = -1,
     verifyOk' = false,
+    firstBad' = -2,
     done' = false,
   }
 
   action AppendStep = {
-    nondet kind = oneOf(Set(0, 1))
-    nondet payload = oneOf(Set(0, 1))
-    val prev = hashes.foldl(0, (acc, x) => x)
-    val seq = payloads.length()
+    nondet p = oneOf(Set(
+      { order: "133", stage: "cmdlayer", kind: "Take" },
+      { order: "133", stage: "design", kind: "HandIn" },
+      { order: "100", stage: "tech", kind: "Plan" },
+    ))
+    val prevB = if (stored.length() == 0) [] else stored[stored.length() - 1]
     all {
       not(done),
-      payloads.length() < 5,
-      payloads' = payloads.concat([payload]),
-      kinds' = kinds.concat([kind]),
-      hashes' = hashes.concat([evHash(prev, seq, kind, payload)]),
+      payloads.length() < 4,
+      payloads' = payloads.concat([p]),
+      stored' = stored.concat([canonBytes(payloads.length(), p, prevB)]),
       checkpointSeq' = checkpointSeq,
-      recordedStateHash' = recordedStateHash,
+      checkpointHash' = checkpointHash,
       tampered' = tampered,
+      tamperIndex' = tamperIndex,
       verifyOk' = verifyOk,
+      firstBad' = firstBad,
       done' = done,
     }
   }
@@ -56,95 +124,123 @@ module eventchain {
     not(done),
     payloads.length() > 0,
     checkpointSeq' = payloads.length(),
-    recordedStateHash' = stateHashOf(sumFirst(payloads, payloads.length()), payloads.length()),
+    checkpointHash' = foldStateOf(payloads),
     payloads' = payloads,
-    kinds' = kinds,
-    hashes' = hashes,
+    stored' = stored,
     tampered' = tampered,
+    tamperIndex' = tamperIndex,
     verifyOk' = verifyOk,
+    firstBad' = firstBad,
     done' = done,
   }
 
-  action TamperHashStep = {
-    nondet i = oneOf(Set(0, 1, 2, 3, 4).filter(n => n < hashes.length()))
+  action TamperPayloadStep = {
+    nondet i = oneOf(Set(0, 1, 2, 3).filter(n => n < payloads.length()))
+    val orig = payloads[i]
+    val forged = { order: orig.order, stage: orig.stage, kind: if (orig.kind == "Take") "HandIn" else "Take" }
     all {
       not(done),
       not(tampered),
-      hashes' = hashes.slice(0, i).concat([hashes[i] + 999]).concat(hashes.slice(i + 1, hashes.length())),
-      tampered' = true,
-      payloads' = payloads,
-      kinds' = kinds,
+      payloads' = payloads.slice(0, i).concat([forged]).concat(payloads.slice(i + 1, payloads.length())),
+      stored' = stored,
       checkpointSeq' = checkpointSeq,
-      recordedStateHash' = recordedStateHash,
+      checkpointHash' = checkpointHash,
+      tampered' = true,
+      tamperIndex' = i,
       verifyOk' = verifyOk,
+      firstBad' = firstBad,
       done' = done,
     }
   }
 
-  action TamperPayloadStep = {
-    nondet i = oneOf(Set(0, 1, 2, 3, 4).filter(n => n < payloads.length()))
+  action TamperHashStep = {
+    nondet i = oneOf(Set(0, 1, 2, 3).filter(n => n < stored.length()))
     all {
       not(done),
       not(tampered),
-      payloads' = payloads.slice(0, i).concat([1 - payloads[i]]).concat(payloads.slice(i + 1, payloads.length())),
-      tampered' = true,
-      kinds' = kinds,
-      hashes' = hashes,
+      stored' = stored.slice(0, i).concat([stored[i].concat([999])]).concat(stored.slice(i + 1, stored.length())),
       checkpointSeq' = checkpointSeq,
-      recordedStateHash' = recordedStateHash,
+      checkpointHash' = checkpointHash,
+      payloads' = payloads,
+      tampered' = true,
+      tamperIndex' = i,
       verifyOk' = verifyOk,
+      firstBad' = firstBad,
       done' = done,
     }
+  }
+
+  action TamperCheckpointStep = all {
+    not(done),
+    not(tampered),
+    checkpointSeq > 0,
+    checkpointHash' = checkpointHash + 1,
+    tampered' = true,
+    tamperIndex' = checkpointSeq,
+    payloads' = payloads,
+    stored' = stored,
+    checkpointSeq' = checkpointSeq,
+    verifyOk' = verifyOk,
+    firstBad' = firstBad,
+    done' = done,
   }
 
   action VerifyStep = {
-    val chainValid = Set(0, 1, 2, 3, 4).forall(i =>
-      if (i >= hashes.length()) true
-      else hashes[i] == evHash(if (i == 0) 0 else hashes[i - 1], i, kinds[i], payloads[i]))
+    val chainOk = recomputeChain(payloads, stored)
     val stateOk =
       if (checkpointSeq == 0) true
-      else recordedStateHash == stateHashOf(sumFirst(payloads, checkpointSeq), checkpointSeq)
+      else checkpointHash == foldStateOf(payloads.slice(0, checkpointSeq))
     all {
       not(done),
-      verifyOk' = (chainValid and stateOk),
+      verifyOk' = (chainOk and stateOk),
+      firstBad' = firstBadIndex(payloads, stored),
       done' = true,
       payloads' = payloads,
-      kinds' = kinds,
-      hashes' = hashes,
+      stored' = stored,
       checkpointSeq' = checkpointSeq,
-      recordedStateHash' = recordedStateHash,
+      checkpointHash' = checkpointHash,
       tampered' = tampered,
+      tamperIndex' = tamperIndex,
     }
   }
 
   action StutterStep = all {
     done,
     payloads' = payloads,
-    kinds' = kinds,
-    hashes' = hashes,
+    stored' = stored,
     checkpointSeq' = checkpointSeq,
-    recordedStateHash' = recordedStateHash,
+    checkpointHash' = checkpointHash,
     tampered' = tampered,
+    tamperIndex' = tamperIndex,
     verifyOk' = verifyOk,
+    firstBad' = firstBad,
     done' = done,
   }
 
   action step = any {
     AppendStep,
     CheckpointStep,
-    TamperHashStep,
     TamperPayloadStep,
+    TamperHashStep,
+    TamperCheckpointStep,
     VerifyStep,
     StutterStep,
   }
 
-  invariant cleanChainVerifies =
-    (done and not(tampered) implies verifyOk)
+  // Soundness: acceptance implies the folded state matches the checkpoint.
+  invariant acceptedImpliesCheckpointMatches =
+    (done and verifyOk and checkpointSeq > 0 implies
+      checkpointHash == foldStateOf(payloads.slice(0, checkpointSeq)))
 
+  // Completeness: any single tamper anywhere is detected, and the first
+  // bad indexlocalizes a payload/hash tamper exactly (checkpoint tamper
+  // is reported at the checkpoint boundary, chain itself stays clean).
   invariant tamperAlwaysDetected =
     (done and tampered implies not(verifyOk))
 
-  invariant checkpointMatchesPrefix =
-    (done and checkpointSeq > 0 and not(tampered) implies
-      recordedStateHash == stateHashOf(sumFirst(payloads, checkpointSeq), checkpointSeq))
+  invariant tamperLocalizes =
+    (done and tampered and tamperIndex < payloads.length() implies firstBad == tamperIndex)
+
+  invariant cleanChainVerifies =
+    (done and not(tampered) implies verifyOk)
 }

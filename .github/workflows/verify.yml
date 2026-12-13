@@ -1,0 +1,70 @@
+name: verify
+
+# Heavy verification lives here, not on the developer machine.
+# Push a verify/* branch to run the full gate set; the formal release
+# history is rebuilt later in its own project (see order 137).
+
+on:
+  push:
+    branches:
+      - "verify/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  rust:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test
+      - run: cargo clippy --all-targets -- -D warnings
+
+  formal:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: oven-sh/setup-bun@v2
+      - run: bun add -g @informalsystems/quint@0.35.0
+      - name: Formal spec lint (no toy hashes, assumptions declared)
+        run: |
+          set -eu
+          if grep -RnE '% [0-9]{6,7}([^0-9]|$)' formal/*.qnt; then
+            echo "toy-modulus hash found in formal specs" >&2
+            exit 1
+          fi
+          for f in formal/eventchain.qnt formal/stepflow.qnt; do
+            grep -q "ASSUMPTIONS" "$f"
+          done
+      - name: Typecheck every spec
+        run: |
+          set -eu
+          for f in formal/*.qnt; do
+            echo "== $f"
+            quint typecheck "$f"
+          done
+      - name: TLC bounded protocol specs
+        run: |
+          set -eu
+          quint verify --backend=tlc formal/eventchain.qnt
+          quint verify --backend=tlc formal/stepflow.qnt
+          quint verify --backend=tlc formal/mmaplog2.qnt
+
+  miri:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@nightly-2026-12-12
+        with:
+          components: miri, rust-src
+      - run: cargo miri setup
+      - run: sh scripts/check-miri.sh
