@@ -59,6 +59,10 @@ pub struct Capability {
     pub consumed: HashSet<String>,
     pub digest: String,
     pub payload: CapabilityPayload,
+    /// Monotonic deadline (primary expiry clock). None after replay or
+    /// checkpoint restore, where only the wall-clock payload expiry
+    /// can be reconstructed.
+    pub deadline: Option<std::time::Instant>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -503,47 +507,18 @@ fn record_hash(line: &JournalLine) -> String {
     sha256_hex(serde_json::to_string(&probe).unwrap_or_default().as_bytes())
 }
 
-fn days_from_civil(y: i64, m: u32, d: u32) -> i64 {
-    let y_adj = if m <= 2 { y - 1 } else { y };
-    let era = if y_adj >= 0 { y_adj } else { y_adj - 399 } / 400;
-    let yoe = y_adj - era * 400;
-    let mp = if m > 2 { m - 3 } else { m + 9 } as i64;
-    let doy = (153 * mp + 2) / 5 + d as i64 - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146097 + doe - 719468
-}
-
 pub fn parse_iso_ms(s: &str) -> u64 {
-    let b = s.as_bytes();
-    if b.len() < 19 {
-        return 0;
-    }
-    let num = |a: usize, n: usize| -> i64 { s[a..a + n].parse().unwrap_or(0) };
-    let days = days_from_civil(num(0, 4), num(5, 2) as u32, num(8, 2) as u32);
-    let ms = days * 86_400_000 + num(11, 2) * 3_600_000 + num(14, 2) * 60_000 + num(17, 2) * 1000 + if b.len() > 20 { num(20, 3) } else { 0 };
-    ms.max(0) as u64
+    use time::format_description::well_known::Rfc3339;
+    use time::OffsetDateTime;
+    OffsetDateTime::parse(s, &Rfc3339)
+        .map(|d| (d.unix_timestamp_nanos() / 1_000_000).max(0) as u64)
+        .unwrap_or(0)
 }
 
 fn now_iso() -> String {
-    let ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0);
-    let secs = (ms / 1000) as i64;
-    let days = secs.div_euclid(86_400);
-    let rem = secs.rem_euclid(86_400);
-    let (h, mi, sec) = (rem / 3600, (rem % 3600) / 60, rem % 60);
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z.rem_euclid(146_097);
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let y = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = if m <= 2 { y + 1 } else { y };
-    format!("{:04}-{:02}-{:02}T{:02}:{:02}:{:02}.{:03}Z", year, m, d, h, mi, sec, ms % 1000)
+    use time::format_description::well_known::Rfc3339;
+    use time::OffsetDateTime;
+    OffsetDateTime::now_utc().format(&Rfc3339).unwrap_or_default()
 }
 
 impl Engine {
@@ -642,7 +617,7 @@ impl Engine {
                     let stage = value.get("stage").and_then(|v| v.as_str()).unwrap_or("").to_string();
                     let digest = value.get("digest").and_then(|v| v.as_str()).unwrap_or("").to_string();
                     let key = format!("{}:{}", order, stage);
-                    self.capabilities.insert(key, Capability { consumed: HashSet::new(), digest, payload });
+                    self.capabilities.insert(key, Capability { consumed: HashSet::new(), digest, payload, deadline: None });
                 } else {
                     let kind = value.get("kind").and_then(|v| v.as_str()).unwrap_or("").to_string();
                     let command_id = value.get("commandId").and_then(|v| v.as_str()).unwrap_or("").to_string();
@@ -681,7 +656,7 @@ impl Engine {
             if record.typ == "credential" {
                 let payload = record.payload.ok_or_else(|| KernelError::JournalCorrupt { line: i + 1, detail: "credential without payload".to_string() })?;
                 let key = format!("{}:{}", record.order, record.stage);
-                self.capabilities.insert(key, Capability { consumed: HashSet::new(), digest: record.digest.clone(), payload });
+                self.capabilities.insert(key, Capability { consumed: HashSet::new(), digest: record.digest.clone(), payload, deadline: None });
             } else {
                 let input = record.input.clone().unwrap_or_default();
                 let command = Command::from_kind_str(&record.kind, input.clone())
@@ -721,7 +696,7 @@ impl Engine {
                 }
                 for saved in v1.capabilities {
                     let key = format!("{}:{}", saved.payload.order, saved.payload.stage);
-                    self.capabilities.insert(key, Capability { consumed: saved.consumed.into_iter().collect(), digest: saved.digest, payload: saved.payload });
+                    self.capabilities.insert(key, Capability { consumed: saved.consumed.into_iter().collect(), digest: saved.digest, payload: saved.payload, deadline: None });
                 }
                 let cp_done = true;
                 if cp_done {
@@ -760,6 +735,7 @@ impl Engine {
                         consumed: saved.consumed.into_iter().collect(),
                         digest: saved.digest,
                         payload: saved.payload,
+                        deadline: None,
                     },
                 );
             }
@@ -790,6 +766,7 @@ impl Engine {
             consumed: HashSet::new(),
             digest,
             payload,
+            deadline: Some(std::time::Instant::now() + std::time::Duration::from_secs(7 * 24 * 60 * 60)),
         }
     }
 
@@ -815,7 +792,9 @@ impl Engine {
                 p.session, p.attempt, p.order, p.stage
             ));
         }
-        if p.expires_at <= parse_iso_ms(at) {
+        let wall_expired = p.expires_at <= parse_iso_ms(at);
+        let mono_expired = cap.deadline.map(|d| std::time::Instant::now() >= d).unwrap_or(false);
+        if wall_expired || mono_expired {
             return Some("段憑證已過期，重拿這一段".to_string());
         }
         if cap.consumed.contains(&format!("{}:{}", kind, change)) {
@@ -1195,6 +1174,123 @@ impl Engine {
     pub fn close(&mut self) -> Result<(), KernelError> {
         let _ = self.send_batch(Vec::new());
         self.checkpoint()
+    }
+}
+
+/// Production entry point: a dedicated actor thread owns the core
+/// Engine behind a bounded channel. Callers receive oneshot replies;
+/// a full queue blocks the sender (backpressure) instead of growing
+/// without bound. The core Engine remains the synchronous path used
+/// by benchmarks and unit tests.
+pub struct EngineHandle {
+    sender: std::sync::mpsc::Sender<Envelope>,
+    join: Option<std::thread::JoinHandle<()>>,
+}
+
+enum Envelope {
+    Job(Job, std::sync::mpsc::Sender<Result<Option<String>, KernelError>>),
+    Batch(Vec<Job>, std::sync::mpsc::Sender<Vec<Result<Option<String>, KernelError>>>),
+    Board(String, std::sync::mpsc::Sender<std::sync::Arc<BTreeMap<String, Task>>>),
+    Stats(std::sync::mpsc::Sender<(u64, usize, usize)>),
+    OrderIds(std::sync::mpsc::Sender<Vec<String>>),
+    Checkpoint(std::sync::mpsc::Sender<Result<(), KernelError>>),
+    Close(std::sync::mpsc::Sender<Result<(), KernelError>>),
+}
+
+const QUEUE_CAPACITY: usize = 1024;
+
+impl EngineHandle {
+    pub fn open(dir: &Path, checkpoint_every: u64) -> Result<Self, KernelError> {
+        Self::spawn(Engine::open(dir, checkpoint_every)?)
+    }
+
+    pub fn open_no_sync(dir: &Path, checkpoint_every: u64) -> Result<Self, KernelError> {
+        Self::spawn(Engine::open_no_sync(dir, checkpoint_every)?)
+    }
+
+    fn spawn(mut core: Engine) -> Result<Self, KernelError> {
+        let (sender, receiver) = std::sync::mpsc::sync_channel::<Envelope>(QUEUE_CAPACITY);
+        let join = std::thread::Builder::new()
+            .name("work-system-engine".to_string())
+            .spawn(move || {
+                while let Ok(env) = receiver.recv() {
+                    match env {
+                        Envelope::Job(job, reply) => {
+                            let _ = reply.send(core.send(job));
+                        }
+                        Envelope::Batch(jobs, reply) => {
+                            let _ = reply.send(core.send_batch(jobs));
+                        }
+                        Envelope::Board(order, reply) => {
+                            let _ = reply.send(core.board(&order));
+                        }
+                        Envelope::Stats(reply) => {
+                            let _ = reply.send(core.stats());
+                        }
+                        Envelope::OrderIds(reply) => {
+                            let _ = reply.send(core.order_ids());
+                        }
+                        Envelope::Checkpoint(reply) => {
+                            let _ = reply.send(core.checkpoint());
+                        }
+                        Envelope::Close(reply) => {
+                            let _ = reply.send(core.close());
+                            break;
+                        }
+                    }
+                }
+            })
+            .map_err(|e| KernelError::Io(IoFailure::from(e)))?;
+        Ok(Self {
+            sender,
+            join: Some(join),
+        })
+    }
+
+    fn call<T>(&self, make: impl FnOnce(std::sync::mpsc::Sender<T>) -> Envelope) -> Result<T, KernelError> {
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.sender
+            .send(make(tx))
+            .map_err(|_| KernelError::Broken(IoFailure::message("engine actor stopped".to_string())))?;
+        rx.recv()
+            .map_err(|_| KernelError::Broken(IoFailure::message("engine actor stopped".to_string())))
+    }
+
+    pub fn send(&self, job: Job) -> Result<Option<String>, KernelError> {
+        self.call(|tx| Envelope::Job(job, tx))
+    }
+
+    pub fn send_batch(&self, jobs: Vec<Job>) -> Vec<Result<Option<String>, KernelError>> {
+        let count = jobs.len();
+        match self.call(|tx| Envelope::Batch(jobs, tx)) {
+            Ok(results) => results,
+            Err(e) => (0..count).map(|_| Err(e.clone())).collect(),
+        }
+    }
+
+    pub fn board(&self, order: &str) -> std::sync::Arc<BTreeMap<String, Task>> {
+        self.call(|tx| Envelope::Board(order.to_string(), tx))
+            .expect("engine actor stopped")
+    }
+
+    pub fn stats(&self) -> (u64, usize, usize) {
+        self.call(|tx| Envelope::Stats(tx)).expect("engine actor stopped")
+    }
+
+    pub fn order_ids(&self) -> Vec<String> {
+        self.call(|tx| Envelope::OrderIds(tx)).expect("engine actor stopped")
+    }
+
+    pub fn checkpoint(&self) -> Result<(), KernelError> {
+        self.call(|tx| Envelope::Checkpoint(tx))?
+    }
+
+    pub fn close(&mut self) -> Result<(), KernelError> {
+        let result = self.call(|tx| Envelope::Close(tx))?;
+        if let Some(join) = self.join.take() {
+            let _ = join.join();
+        }
+        result
     }
 }
 

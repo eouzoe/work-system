@@ -1,10 +1,9 @@
-use crate::engine::{AcceptCmd, ArchiveCmd, Command, CommitCmd, Engine, HandInCmd, Job, MergeCmd, OfferCmd, PlanCmd, ReleaseCmd, TakeCmd};
+use crate::engine::{AcceptCmd, ArchiveCmd, Command, CommitCmd, EngineHandle, HandInCmd, Job, MergeCmd, OfferCmd, PlanCmd, ReleaseCmd, TakeCmd};
 use crate::model::Refusal;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::{tool, tool_router};
 use schemars::JsonSchema;
 use serde::Deserialize;
-use std::sync::Mutex;
 
 #[derive(Deserialize, JsonSchema)]
 struct OrderStage {
@@ -67,7 +66,7 @@ struct ObserveParams {
 struct EmptyParams {}
 
 pub struct WorkServer {
-    engine: Mutex<Engine>,
+    engine: EngineHandle,
 }
 
 fn new_command_id() -> String {
@@ -98,7 +97,7 @@ fn doctor_report(root: &str) -> String {
 #[tool_router(server_handler)]
 impl WorkServer {
     fn send(&self, order: &str, command: Command) -> String {
-        let mut engine = self.engine.lock().unwrap();
+        let engine = &self.engine;
         let job = Job { command_id: new_command_id(), command, order: order.to_string() };
         match engine.send(job) {
             Ok(None) => "ok".to_string(),
@@ -108,7 +107,7 @@ impl WorkServer {
     }
 
     fn board_text(&self, order: &str) -> String {
-        let mut engine = self.engine.lock().unwrap();
+        let engine = &self.engine;
         let board = engine.board(order);
         if board.is_empty() {
             format!("（單 {order} 尚無任何段）")
@@ -129,7 +128,7 @@ impl WorkServer {
     #[tool(name = "work_next", description = "列出現在能接的段")]
     fn work_next(&self, Parameters(p): Parameters<NextParams>) -> String {
         let line = p.line.clone().unwrap_or_default();
-        let mut engine = self.engine.lock().unwrap();
+        let engine = &self.engine;
         let mut lines = Vec::new();
         for order in engine.order_ids() {
             let board = engine.board(&order);
@@ -157,7 +156,7 @@ impl WorkServer {
     #[tool(name = "work_take", description = "接下一段並簽發段憑證")]
     fn work_take(&self, Parameters(p): Parameters<OrderStageSession>) -> String {
         let attempt = {
-            let mut engine = self.engine.lock().unwrap();
+            let engine = &self.engine;
             let board = engine.board(&p.order);
             match board.get(&p.stage) {
                 Some(t) => t.attempt,
@@ -182,7 +181,7 @@ impl WorkServer {
     #[tool(name = "work_done", description = "交件（照任務驗收，通過才收）")]
     fn work_done(&self, Parameters(p): Parameters<OrderStage>) -> String {
         let (session, attempt, change) = {
-            let mut engine = self.engine.lock().unwrap();
+            let engine = &self.engine;
             let board = engine.board(&p.order);
             match board.get(&p.stage) {
                 Some(t) => (
@@ -207,7 +206,7 @@ impl WorkServer {
     #[tool(name = "work_release", description = "把手上的段退回待做（要理由）")]
     fn work_release(&self, Parameters(p): Parameters<ReleaseParams>) -> String {
         let attempt = {
-            let mut engine = self.engine.lock().unwrap();
+            let engine = &self.engine;
             let board = engine.board(&p.order);
             match board.get(&p.stage) {
                 Some(t) => t.attempt,
@@ -310,7 +309,7 @@ impl WorkServer {
     #[tool(name = "micro_done", description = "完成一顆微任務（跑指定檢查，通過才驗收入庫）")]
     fn micro_done(&self, Parameters(p): Parameters<MicroDoneParams>) -> String {
         let (session, attempt, run) = {
-            let mut engine = self.engine.lock().unwrap();
+            let engine = &self.engine;
             let board = engine.board("micro");
             match board.get(&p.slug) {
                 Some(t) => (t.owner.clone(), t.attempt, t.run.clone()),
@@ -348,7 +347,7 @@ impl WorkServer {
 
     #[tool(name = "micro_list", description = "列出進行中的微任務")]
     fn micro_list(&self, _p: Parameters<EmptyParams>) -> String {
-        let mut engine = self.engine.lock().unwrap();
+        let engine = &self.engine;
         let board = engine.board("micro");
         let lines: Vec<String> = board
             .values()
@@ -364,7 +363,7 @@ impl WorkServer {
 
     #[tool(name = "observe", description = "查引擎現況（序號與板面計數）")]
     fn observe(&self, Parameters(p): Parameters<ObserveParams>) -> String {
-        let mut engine = self.engine.lock().unwrap();
+        let engine = &self.engine;
         let (seq, orders, stages) = engine.stats();
         let mut text = format!("seq={seq} orders={orders} stages={stages}");
         if let Some(order) = &p.order {
@@ -390,7 +389,7 @@ impl WorkServer {
             Command::Archive(ArchiveCmd { stage: stage.to_string() }),
         ] {
             let state = {
-                let mut engine = self.engine.lock().unwrap();
+                let engine = &self.engine;
                 engine.board(order).get(stage).map(|t| t.state.as_str().to_string())
             };
             let need = matches!(
@@ -405,7 +404,7 @@ impl WorkServer {
             }
         }
         let state = {
-            let mut engine = self.engine.lock().unwrap();
+            let engine = &self.engine;
             engine.board(order).get(stage).map(|t| t.state.as_str().to_string())
         };
         match state.as_deref() {
@@ -419,8 +418,8 @@ impl WorkServer {
 pub async fn serve_stdio() -> Result<(), String> {
     use rmcp::ServiceExt;
     let dir = std::env::var("WS_ENGINE_DIR").unwrap_or_else(|_| ".work-system-rust".to_string());
-    let engine = Engine::open(std::path::Path::new(&dir), 1000).map_err(|e| e.to_string())?;
-    let server = WorkServer { engine: Mutex::new(engine) };
+    let engine = EngineHandle::open(std::path::Path::new(&dir), 1000).map_err(|e| e.to_string())?;
+    let server = WorkServer { engine };
     let service = server
         .serve(rmcp::transport::stdio())
         .await
