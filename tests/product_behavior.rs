@@ -128,6 +128,58 @@ fn lifecycle_and_recovery_roundtrip() {
 }
 
 #[test]
+fn async_prove_hands_in_committed_changes() {
+    use work_system_rust::engine::{EngineHandle, Step};
+
+    let dir = tempdir("async-prove");
+    let handle = EngineHandle::open_no_sync(&dir, 1_000_000_000).expect("open handle");
+    let send = |id: &str, cmd: Command| {
+        let reply = handle.send(job("900", id, cmd)).expect("send accepted");
+        assert!(reply.is_none(), "plain lifecycle steps return no reply payload");
+    };
+    send(
+        "p1",
+        Command::Plan(PlanCmd {
+            stage: "s1".into(),
+            line: "feature".into(),
+            run: "true".into(),
+            outcome: "deliver".into(),
+            ..Default::default()
+        }),
+    );
+    send("o1", Command::Offer(OfferCmd { stage: "s1".into(), session: "sess-1".into() }));
+    send(
+        "t1",
+        Command::Take(TakeCmd { stage: "s1".into(), session: "sess-1".into(), attempt: 1 }),
+    );
+    send(
+        "c1",
+        Command::Commit(CommitCmd {
+            stage: "s1".into(),
+            session: "sess-1".into(),
+            attempt: 1,
+            change: "change-1".into(),
+        }),
+    );
+
+    assert_eq!(handle.next_step("900", "s1"), Some(Step::Prove));
+    let ack = handle.prove_step("900", "s1").expect("prove_step accepted");
+    assert!(ack.is_some(), "prove_step acks immediately without waiting for the check");
+
+    let landed = (0..50).any(|_| {
+        let board = handle.board("900");
+        let handed = board.get("s1").map(|t| t.state.as_str()) == Some("handed_in");
+        if !handed {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        handed
+    });
+    assert!(landed, "background proof hands the stage in within five seconds");
+    assert_eq!(handle.next_step("900", "s1"), Some(Step::Settle));
+    let _ = handle.close();
+}
+
+#[test]
 fn replay_journal_binary_agrees_with_library() {
     let dir = tempdir("replay");
     let mut engine = planned_engine(&dir);

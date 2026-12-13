@@ -225,6 +225,25 @@ impl<T: Serialize> Serialize for Proven<T> {
     }
 }
 
+/// One interpreter step for a stage. Prove runs the recorded check
+/// off the actor thread; Settle walks accept/merge/archive.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Step {
+    Prove,
+    Settle,
+    Idle,
+}
+
+impl Step {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Step::Prove => "prove",
+            Step::Settle => "settle",
+            Step::Idle => "idle",
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct HandInCmd {
     pub stage: String,
@@ -1315,6 +1334,130 @@ impl Engine {
         })
     }
 
+    /// The next interpreter step for a stage, decided from board
+    /// state only. None means the stage does not exist.
+    pub fn next_step(&mut self, order: &str, stage: &str) -> Option<Step> {
+        use crate::transitions::TaskState;
+        let board = self.board(order);
+        let task = board.get(stage)?;
+        Some(match task.state {
+            TaskState::Taken => {
+                if task.run.trim().is_empty() && task.line != "him" {
+                    Step::Idle
+                } else {
+                    Step::Prove
+                }
+            }
+            TaskState::HandedIn | TaskState::Merging | TaskState::Done => Step::Settle,
+            _ => Step::Idle,
+        })
+    }
+
+    /// Start proving a taken stage on a side thread so the actor
+    /// mailbox never blocks on the check. The result comes back as
+    /// ProofDone; on pass the actor commits (when nothing is
+    /// committed yet) and hands in every committed change as proven.
+    pub fn begin_prove(
+        &mut self,
+        order: &str,
+        stage: &str,
+        feedback: std::sync::mpsc::SyncSender<Envelope>,
+    ) -> Result<Option<String>, KernelError> {
+        use crate::transitions::TaskState;
+        let (session, attempt, run) = {
+            let board = self.board(order);
+            match board.get(stage) {
+                Some(t) => {
+                    if t.state != TaskState::Taken {
+                        return Ok(Some(format!(
+                            "{stage} 現在是 {}，還不能證明",
+                            t.state.as_str()
+                        )));
+                    }
+                    if t.run.trim().is_empty() && t.line != "him" {
+                        return Ok(Some(
+                            Refusal::RunMissing { id: stage.to_string() }.render(),
+                        ));
+                    }
+                    (t.owner.clone(), t.attempt, t.run.clone())
+                }
+                None => {
+                    return Ok(Some(
+                        Refusal::StageMissing { stage: stage.to_string() }.render(),
+                    ));
+                }
+            }
+        };
+        let order_owned = order.to_string();
+        let stage_owned = stage.to_string();
+        std::thread::Builder::new()
+            .name("work-system-proof".to_string())
+            .spawn(move || {
+                let passed = match std::process::Command::new("sh")
+                    .arg("-c")
+                    .arg(&run)
+                    .status()
+                {
+                    Ok(s) => s.success(),
+                    Err(_) => false,
+                };
+                let _ = feedback.send(Envelope::ProofDone {
+                    order: order_owned,
+                    stage: stage_owned,
+                    session,
+                    attempt,
+                    passed,
+                });
+            })
+            .map_err(|e| KernelError::Io(IoFailure::from(e)))?;
+        Ok(Some(format!("證明已在背景開始：{stage}")))
+    }
+
+    fn on_proof_done(&mut self, order: &str, stage: &str, session: &str, attempt: u32, passed: bool) {
+        use crate::transitions::TaskState;
+        if !passed {
+            return;
+        }
+        let committed: Vec<String> = {
+            let board = self.board(order);
+            match board.get(stage) {
+                Some(t) if t.state == TaskState::Taken && t.owner == session && t.attempt == attempt => {
+                    t.changes.clone()
+                }
+                _ => return,
+            }
+        };
+        let proven: Vec<Proven<String>> = if committed.is_empty() {
+            let id = Self::next_command_id();
+            let reply = self.send(Job {
+                command_id: id,
+                command: Command::Commit(CommitCmd {
+                    stage: stage.to_string(),
+                    session: session.to_string(),
+                    attempt,
+                    change: "micro-done".to_string(),
+                }),
+                order: order.to_string(),
+            });
+            match reply {
+                Ok(None) => vec![Proven::from_proof("micro-done".to_string())],
+                _ => return,
+            }
+        } else {
+            committed.into_iter().map(Proven::from_proof).collect()
+        };
+        let _ = self.send(Job {
+            command_id: Self::next_command_id(),
+            command: Command::HandIn(HandInCmd {
+                stage: stage.to_string(),
+                session: session.to_string(),
+                attempt,
+                changes: proven,
+            }),
+            order: order.to_string(),
+        });
+    }
+
     /// Ready stages across orders, optionally filtered by line,
     /// formatted for display at the edge.
     pub fn ready_lines(&mut self, line: &str) -> Vec<String> {
@@ -1456,6 +1599,23 @@ enum Envelope {
         line: String,
         reply: std::sync::mpsc::Sender<Vec<String>>,
     },
+    ProveStep {
+        order: String,
+        stage: String,
+        reply: std::sync::mpsc::Sender<Result<Option<String>, KernelError>>,
+    },
+    ProofDone {
+        order: String,
+        stage: String,
+        session: String,
+        attempt: u32,
+        passed: bool,
+    },
+    NextStep {
+        order: String,
+        stage: String,
+        reply: std::sync::mpsc::Sender<Option<Step>>,
+    },
 }
 
 const QUEUE_CAPACITY: usize = 1024;
@@ -1471,6 +1631,7 @@ impl EngineHandle {
 
     fn spawn(mut core: Engine) -> Result<Self, KernelError> {
         let (sender, receiver) = std::sync::mpsc::sync_channel::<Envelope>(QUEUE_CAPACITY);
+        let feedback = sender.clone();
         let join = std::thread::Builder::new()
             .name("work-system-engine".to_string())
             .spawn(move || {
@@ -1521,6 +1682,21 @@ impl EngineHandle {
                         }
                         Envelope::ReadyLines { line, reply } => {
                             let _ = reply.send(core.ready_lines(&line));
+                        }
+                        Envelope::ProveStep { order, stage, reply } => {
+                            let _ = reply.send(core.begin_prove(&order, &stage, feedback.clone()));
+                        }
+                        Envelope::ProofDone {
+                            order,
+                            stage,
+                            session,
+                            attempt,
+                            passed,
+                        } => {
+                            core.on_proof_done(&order, &stage, &session, attempt, passed);
+                        }
+                        Envelope::NextStep { order, stage, reply } => {
+                            let _ = reply.send(core.next_step(&order, &stage));
                         }
                     }
                 }
@@ -1615,6 +1791,25 @@ impl EngineHandle {
     pub fn ready_lines(&self, line: &str) -> Vec<String> {
         self.call(|tx| Envelope::ReadyLines {
             line: line.to_string(),
+            reply: tx,
+        })
+        .expect("engine actor stopped")
+    }
+
+    /// Start the asynchronous prove step; the ack returns at once
+    /// and the hand-in lands on the board when the check completes.
+    pub fn prove_step(&self, order: &str, stage: &str) -> Result<Option<String>, KernelError> {
+        self.call(|tx| Envelope::ProveStep {
+            order: order.to_string(),
+            stage: stage.to_string(),
+            reply: tx,
+        })?
+    }
+
+    pub fn next_step(&self, order: &str, stage: &str) -> Option<Step> {
+        self.call(|tx| Envelope::NextStep {
+            order: order.to_string(),
+            stage: stage.to_string(),
             reply: tx,
         })
         .expect("engine actor stopped")

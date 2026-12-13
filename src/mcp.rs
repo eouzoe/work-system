@@ -273,6 +273,15 @@ impl WorkServer {
         }
     }
 
+    #[tool(name = "work_prove", description = "在背景執行該段的檢查，通過後自動交件（不等待）")]
+    fn work_prove(&self, Parameters(p): Parameters<OrderStage>) -> String {
+        match self.engine.prove_step(&p.order, &p.stage) {
+            Ok(None) => "ok".to_string(),
+            Ok(Some(reason)) => reason,
+            Err(e) => e.to_string(),
+        }
+    }
+
     #[tool(name = "micro_done", description = "完成一顆微任務（跑指定檢查，通過才驗收入庫）")]
     fn micro_done(&self, Parameters(p): Parameters<MicroDoneParams>) -> String {
         match self.engine.prove_and_done("micro", &p.slug) {
