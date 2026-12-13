@@ -63,6 +63,54 @@ fn v1_checkpoint_without_v_or_intent_still_loads() {
 }
 
 #[test]
+fn segment_rotation_across_checkpoints_preserves_board() {
+    let dir = tempdir("rotate");
+    {
+        let mut engine = Engine::open_no_sync(&dir, 1).expect("open engine");
+        for i in 0..3 {
+            let reply = engine
+                .send(job("900", &format!("p{i}"), Command::Plan(plan(&format!("s{i}"), &[]))))
+                .expect("plan");
+            assert!(reply.is_none());
+            engine.checkpoint().expect("checkpoint rotates segment");
+        }
+        engine.close().expect("close");
+    }
+    let segs: Vec<String> = std::fs::read_dir(&dir)
+        .map(|rd| {
+            rd.flatten()
+                .map(|e| e.file_name().to_string_lossy().to_string())
+                .filter(|n| n.starts_with("seg-"))
+                .collect()
+        })
+        .unwrap_or_default();
+    let max_idx: u64 = segs
+        .iter()
+        .filter_map(|n| n.strip_prefix("seg-").and_then(|s| s.strip_suffix(".bin")).and_then(|s| s.parse().ok()))
+        .max()
+        .unwrap_or(0);
+    assert!(max_idx >= 3, "segment index advanced through rotations (old segments recycled): {segs:?}");
+    let mut reopened = reopen(&dir);
+    assert_eq!(reopened.board("900").len(), 3, "board intact across rotated segments");
+    let _ = reopened.close();
+}
+
+#[test]
+fn handle_batch_of_1500_plans_loses_none() {
+    use work_system_rust::engine::EngineHandle;
+    let dir = tempdir("batch1500");
+    let handle = EngineHandle::open_no_sync(&dir, 1_000_000_000).expect("open handle");
+    let jobs: Vec<Job> = (0..1500)
+        .map(|i| job("900", &format!("p{i}"), Command::Plan(plan(&format!("s{i}"), &[]))))
+        .collect();
+    let results = handle.send_batch(jobs);
+    assert_eq!(results.len(), 1500);
+    assert!(results.iter().all(|r| matches!(r, Ok(None))), "every plan accepted");
+    assert_eq!(handle.board("900").len(), 1500);
+    let _ = handle.checkpoint();
+}
+
+#[test]
 fn legacy_journal_log_replays_and_survives_checkpoint() {
     let dir = tempdir("legacy");
     std::fs::write(

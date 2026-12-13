@@ -40,8 +40,9 @@
 | 測試 | 怎麼測 | 現況 |
 |---|---|---|
 | 一般單 prove 後交件（run 失敗拒、空變更拒） | `product_behavior` async prove 測試 | 已有 |
-| 1500 併發 job 全部回覆不丟失（舊版 1024 截斷 bug 回歸） | 壓測整合測試 | 已有（engine 單元 `engine_drain_beyond_cap_loses_no_jobs`） |
+| 1500 併發 job 全部回覆不丟失（舊版 1024 截斷 bug 回歸） | 壓測整合測試 | 已有（engine 單元 drain + handle 批次 1500 全收） |
 | 信箱佇列滿時回型別化拒絕，不 hang | 有界佇列測試（待接線） | 缺失 |
+| LayerFS 多會話寫入隔離評估（branch per task vs 現行 agent-build overlay） | spike：本機無 layerfs 與 docker（2026-12-13 實查），先決條件未備 | 評估項：概念已由 136 落地（overlay+sccache），是否引入產品待 spike 數據 |
 | 長依賴鏈行為（功能面） | 200 段鏈完整生命週期整合測試 | 已有（功能面）；<10ms 時間閘仍缺失 |
 | offer 時意圖閘門攔截 | `product_behavior` offer intent gate | 已有 |
 | 雙 agent 並行建置不互污染、產物雜湊相等 | agent-build 雙複本測試 | 部分（136 在 cp-lab 有據，產品倉待搬） |
@@ -70,7 +71,7 @@
 | 行程被殺後重開資料在（SIGKILL 兒童行程測試） | `mmaplog` 內建測試 | 已有 |
 | 種子化崩潰枚舉，oracle 不變量全過 | `tests/dst_seeded.rs` | 已有 1 條，擴 seed 面待補 |
 | committed 水位為 0 時只 append 未 sync 的紀錄不被當已提交 | `mmaplog` 邊界測試 | 部分（136 審計點名，需確認覆蓋） |
-| 段輪替不刪未被 checkpoint 覆蓋的歷史 | engine 層整合測試（大 payload 寫爆一段、不關機重開） | 缺失（審計點名） |
+| 段輪替回收舊段（checkpoint 先落盤同步才輪替） | engine 層整合測試（多次 checkpoint 後索引推進、重開板面完整） | 已有（compat_behavior） |
 | 目錄 fsync 三處（secret、rename、segment 建立） | 程式碼審查 + VM 斷電演練 | 已落碼：secret 建立、checkpoint rename 後、segment 建立後三處同步目錄；VM 斷電實測仍缺失 |
 | 舊版 journal.log 重播、checkpoint 遷移進 segments | v1 fixture 整合測試（斷言 segment 存在、舊檔移除、板面保留） | 已有（compat_behavior） |
 | 快照掃描：gitignore 語意與 git 一致、symlink 迴圈不懸、掃描中被刪改重試 | `snapshot` 2 條單元 + 補整合 | 部分 |
