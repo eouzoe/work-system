@@ -1,5 +1,6 @@
 use crate::engine::{AcceptCmd, Command, EngineHandle, Job, OfferCmd, PlanCmd, TakeCmd};
 use crate::model::Refusal;
+use crate::router::{AnomalyInput, Clarity, EffectClass};
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::{tool, tool_router};
 use schemars::JsonSchema;
@@ -16,6 +17,58 @@ struct OrderStageSession {
     stage: String,
     session: String,
 }
+/// Offer params with an optional anomaly intent. The seven intent
+/// fields must arrive together or not at all; a partial intent is
+/// refused at the edge instead of being silently dropped.
+#[derive(Deserialize, JsonSchema)]
+struct OfferParams {
+    order: String,
+    stage: String,
+    session: String,
+    clarity: Option<Clarity>,
+    #[serde(rename = "comp", default)]
+    compensation_known: Option<bool>,
+    #[serde(rename = "cred", default)]
+    credential_ok: Option<bool>,
+    #[serde(rename = "cls", default)]
+    effect_class: Option<EffectClass>,
+    #[serde(default)]
+    legal: Option<bool>,
+    #[serde(rename = "occ", default)]
+    occurred: Option<bool>,
+    #[serde(rename = "rev", default)]
+    reversible: Option<bool>,
+}
+
+impl OfferParams {
+    fn intent(&self) -> Result<Option<AnomalyInput>, String> {
+        let fields = [
+            self.clarity.is_some(),
+            self.compensation_known.is_some(),
+            self.credential_ok.is_some(),
+            self.effect_class.is_some(),
+            self.legal.is_some(),
+            self.occurred.is_some(),
+            self.reversible.is_some(),
+        ];
+        if fields.iter().all(|f| !f) {
+            return Ok(None);
+        }
+        if fields.iter().any(|f| !f) {
+            return Err("派工意圖欄位不完整：七個欄位要嘛全給，要嘛都不給".to_string());
+        }
+        Ok(Some(AnomalyInput {
+            clarity: self.clarity.unwrap(),
+            compensation_known: self.compensation_known.unwrap(),
+            credential_ok: self.credential_ok.unwrap(),
+            effect_class: self.effect_class.unwrap(),
+            legal: self.legal.unwrap(),
+            occurred: self.occurred.unwrap(),
+            reversible: self.reversible.unwrap(),
+        }))
+    }
+}
+
 #[derive(Deserialize, JsonSchema)]
 struct ReleaseParams {
     order: String,
@@ -137,10 +190,18 @@ impl WorkServer {
     }
 
     #[tool(name = "work_offer", description = "派工給某個會話（offer）")]
-    fn work_offer(&self, Parameters(p): Parameters<OrderStageSession>) -> String {
+    fn work_offer(&self, Parameters(p): Parameters<OfferParams>) -> String {
+        let intent = match p.intent() {
+            Ok(intent) => intent,
+            Err(e) => return e,
+        };
         self.send(
             &p.order,
-            Command::Offer(OfferCmd { stage: p.stage.clone(), session: p.session.clone() }),
+            Command::Offer(OfferCmd {
+                stage: p.stage.clone(),
+                session: p.session.clone(),
+                intent,
+            }),
         )
     }
 
@@ -256,7 +317,7 @@ impl WorkServer {
         }
         let offered = self.send(
             "micro",
-            Command::Offer(OfferCmd { stage: p.slug.clone(), session: session.clone() }),
+            Command::Offer(OfferCmd { stage: p.slug.clone(), session: session.clone(), intent: None }),
         );
         if offered != "ok" {
             return offered;

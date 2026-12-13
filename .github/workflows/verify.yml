@@ -71,6 +71,9 @@ jobs:
             echo "== $f"
             quint typecheck "$f"
           done
+      - name: Dispatch spec test
+        run: quint test formal/dispatch.qnt
+
       - name: TLC bounded protocol specs
         run: |
           set -eu

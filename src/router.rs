@@ -1,6 +1,6 @@
 use serde::Deserialize;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, schemars::JsonSchema)]
 pub enum Clarity {
     #[serde(rename = "autonomous")]
     Autonomous,
@@ -10,14 +10,14 @@ pub enum Clarity {
     ExplicitOpen,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, schemars::JsonSchema)]
 pub enum EffectClass {
     A,
     B,
     C,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize)]
+#[derive(Clone, Copy, Debug, Deserialize, schemars::JsonSchema)]
 pub struct AnomalyInput {
     pub clarity: Clarity,
     #[serde(rename = "comp")]
@@ -73,33 +73,6 @@ pub fn route_anomaly(input: &AnomalyInput) -> Route {
     Route::Proceed
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum GateState {
-    Blocked,
-    Defer,
-    Ready,
-}
-
-impl GateState {
-    pub fn as_str(&self) -> &'static str {
-        match self {
-            GateState::Blocked => "blocked",
-            GateState::Defer => "defer",
-            GateState::Ready => "ready",
-        }
-    }
-}
-
-pub fn gate_state(has_issues: bool, open_explicit: u32) -> GateState {
-    if has_issues {
-        GateState::Blocked
-    } else if open_explicit > 0 {
-        GateState::Defer
-    } else {
-        GateState::Ready
-    }
-}
-
 #[cfg(kani)]
 mod proofs {
     use super::*;
@@ -126,19 +99,6 @@ mod proofs {
         }
     }
 
-    #[kani::proof]
-    fn gate_is_total_and_ordered() {
-        let has_issues: bool = kani::any();
-        let open_explicit: u32 = kani::any();
-        let state = gate_state(has_issues, open_explicit);
-        if has_issues {
-            assert_eq!(state, GateState::Blocked);
-        } else if open_explicit > 0 {
-            assert_eq!(state, GateState::Defer);
-        } else {
-            assert_eq!(state, GateState::Ready);
-        }
-    }
 }
 
 #[cfg(test)]
@@ -172,8 +132,5 @@ mod tests {
         i.clarity = Clarity::Autonomous;
         assert_eq!(route_anomaly(&i), Route::ProceedAssumed);
         assert_eq!(route_anomaly(&inp()), Route::Proceed);
-        assert_eq!(gate_state(true, 0), GateState::Blocked);
-        assert_eq!(gate_state(false, 2), GateState::Defer);
-        assert_eq!(gate_state(false, 0), GateState::Ready);
     }
 }

@@ -81,6 +81,9 @@ pub enum Refusal {
     FingerprintMismatch { incoming: String, stamped: String },
     UnknownCommand { kind: String },
     UnprovenChange { id: String, change: String },
+    IntentRejected { stage: String },
+    IntentHeld { stage: String },
+    IntentUndo { stage: String },
 }
 
 impl Refusal {
@@ -111,6 +114,9 @@ impl Refusal {
             }
             Refusal::UnknownCommand { kind } => format!("未知命令：{kind}"),
             Refusal::UnprovenChange { id, change } => format!("{id} 變更 {change} 未經證明就不能交"),
+            Refusal::IntentRejected { stage } => format!("{stage} 的派工意圖被拒（合法性或憑證不符）"),
+            Refusal::IntentHeld { stage } => format!("{stage} 的派工意圖被保留，等待再確認"),
+            Refusal::IntentUndo { stage } => format!("{stage} 已有異常發生，需先復原再派工"),
         }
     }
 }

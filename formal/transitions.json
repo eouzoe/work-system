@@ -1,5 +1,5 @@
 {
-  "source": "Quint dispatch spec via TS transitions table (migrated 2026-12-12, order 132 shipgen)",
+  "source": "formal/dispatch.qnt via quint ITF dump (scripts/gen_transitions_from_quint.mjs)",
   "states": [
     "blocked",
     "ready",

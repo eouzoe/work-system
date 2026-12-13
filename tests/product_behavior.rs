@@ -65,6 +65,7 @@ fn planned_engine(dir: &Path) -> Engine {
     let offer = OfferCmd {
         stage: "s1".into(),
         session: "sess-1".into(),
+        intent: None,
     };
     let take = TakeCmd {
         stage: "s1".into(),
@@ -147,7 +148,7 @@ fn async_prove_hands_in_committed_changes() {
             ..Default::default()
         }),
     );
-    send("o1", Command::Offer(OfferCmd { stage: "s1".into(), session: "sess-1".into() }));
+    send("o1", Command::Offer(OfferCmd { stage: "s1".into(), session: "sess-1".into(), intent: None }));
     send(
         "t1",
         Command::Take(TakeCmd { stage: "s1".into(), session: "sess-1".into(), attempt: 1 }),
@@ -177,6 +178,67 @@ fn async_prove_hands_in_committed_changes() {
     assert!(landed, "background proof hands the stage in within five seconds");
     assert_eq!(handle.next_step("900", "s1"), Some(Step::Settle));
     let _ = handle.close();
+}
+
+#[test]
+fn offer_intent_gate_routes_before_offer() {
+    use work_system_rust::router::{AnomalyInput, Clarity, EffectClass};
+
+    let dir = tempdir("offer-intent");
+    let mut engine = Engine::open_no_sync(&dir, 1_000_000_000).expect("open engine");
+    let planned = engine
+        .send(job(
+            "900",
+            "p1",
+            Command::Plan(PlanCmd {
+                stage: "s1".into(),
+                line: "feature".into(),
+                run: "true".into(),
+                outcome: "deliver".into(),
+                ..Default::default()
+            }),
+        ))
+        .expect("send accepted");
+    assert!(planned.is_none());
+
+    let rejected = AnomalyInput {
+        clarity: Clarity::Clear,
+        compensation_known: true,
+        credential_ok: true,
+        effect_class: EffectClass::B,
+        legal: false,
+        occurred: false,
+        reversible: true,
+    };
+    let refused = engine
+        .send(job(
+            "900",
+            "o-rejected",
+            Command::Offer(OfferCmd {
+                stage: "s1".into(),
+                session: "sess-1".into(),
+                intent: Some(rejected),
+            }),
+        ))
+        .expect("send accepted");
+    let reason = refused.expect("rejected intent refuses the offer");
+    assert!(reason.contains("被拒"), "refusal names the intent rejection: {reason}");
+    assert_eq!(board_state(&mut engine, "900", "s1"), "ready");
+
+    let proceeded = engine
+        .send(job(
+            "900",
+            "o-proceeded",
+            Command::Offer(OfferCmd {
+                stage: "s1".into(),
+                session: "sess-1".into(),
+                intent: Some(AnomalyInput { legal: true, ..rejected }),
+            }),
+        ))
+        .expect("send accepted");
+    assert!(proceeded.is_none(), "proceed intent offers the stage");
+    assert_eq!(board_state(&mut engine, "900", "s1"), "offered");
+    let _ = engine.close();
 }
 
 #[test]

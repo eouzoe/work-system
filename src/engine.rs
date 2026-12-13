@@ -182,6 +182,10 @@ pub struct PlanCmd {
 pub struct OfferCmd {
     pub stage: String,
     pub session: String,
+    /// Optional anomaly intent, routed before the offer applies
+    /// (see router::route_anomaly). Admission-only: refused offers
+    /// are never journaled, and replayed offers carry no intent.
+    pub intent: Option<crate::router::AnomalyInput>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -438,7 +442,7 @@ impl Command {
                 order_title: wire.order_title,
                 order_line: wire.order_line,
             }),
-            "OfferStage" => Command::Offer(OfferCmd { stage: wire.stage, session: wire.session }),
+            "OfferStage" => Command::Offer(OfferCmd { stage: wire.stage, session: wire.session, intent: None }),
             "TakeStage" => Command::Take(TakeCmd { stage: wire.stage, session: wire.session, attempt: wire.attempt }),
             "CommitChange" => Command::Commit(CommitCmd { stage: wire.stage, session: wire.session, attempt: wire.attempt, change: wire.change }),
             "HandIn" => Command::HandIn(HandInCmd {
@@ -1032,6 +1036,23 @@ impl Engine {
                     let state = self.order_state(&job.order);
                     state.dedup.insert(job.command_id.clone(), Some(reason.clone()));
                     return Ok(Some(reason));
+                }
+            }
+        }
+        if let Command::Offer(c) = &job.command {
+            if let Some(intent) = &c.intent {
+                use crate::router::Route;
+                let refused = match crate::router::route_anomaly(intent) {
+                    Route::Proceed | Route::ProceedAssumed => None,
+                    Route::Reject => Some(Refusal::IntentRejected { stage: c.stage.clone() }),
+                    Route::HoldAsk => Some(Refusal::IntentHeld { stage: c.stage.clone() }),
+                    Route::Undo => Some(Refusal::IntentUndo { stage: c.stage.clone() }),
+                };
+                if let Some(refusal) = refused {
+                    let rendered = refusal.render();
+                    let state = self.order_state(&job.order);
+                    state.dedup.insert(job.command_id.clone(), Some(rendered.clone()));
+                    return Ok(Some(rendered));
                 }
             }
         }
@@ -1866,7 +1887,7 @@ mod tests {
         let mut engine = Engine::open(&dir, 1000).unwrap();
         let jobs = vec![
             plan("s1", &[]),
-            Job { command_id: "offer1".into(), command: Command::Offer(OfferCmd { stage: "s1".into(), session: "plan-opencode".into() }), order: "900".into() },
+            Job { command_id: "offer1".into(), command: Command::Offer(OfferCmd { stage: "s1".into(), session: "plan-opencode".into(), intent: None }), order: "900".into() },
             Job { command_id: "take1".into(), command: Command::Take(TakeCmd { stage: "s1".into(), session: "plan-opencode".into(), attempt: 1 }), order: "900".into() },
             Job { command_id: "commit1".into(), command: Command::Commit(CommitCmd { stage: "s1".into(), session: "plan-opencode".into(), attempt: 1, change: "change-1".into() }), order: "900".into() },
             Job { command_id: "handin1".into(), command: Command::HandIn(HandInCmd { stage: "s1".into(), session: "plan-opencode".into(), attempt: 1, changes: vec![Proven::from_proof("change-1".into())] }), order: "900".into() },
