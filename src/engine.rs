@@ -567,7 +567,7 @@ impl Engine {
                 None,
             )
         } else {
-            (None, Some(crate::mmaplog::MmapLog::open(dir).map_err(|e| KernelError::FlushFailed(IoFailure::message(e)))?))
+            (None, Some(crate::mmaplog::MmapLog::open(dir).map_err(|e| KernelError::FlushFailed(IoFailure::message(e.to_string())))?))
         };
         let mut engine = Engine {
             broken: None,
@@ -735,7 +735,7 @@ impl Engine {
             }
             let cp: CheckpointFile = serde_json::from_str(&text).map_err(|e| KernelError::Io(IoFailure::message(format!("checkpoint corrupt: {e}"))))?;
             if cp.v != 2 {
-                return Err(KernelError::UnsupportedVersion { version: cp.v });
+                return Err(KernelError::UnsupportedVersion { version: u64::from(cp.v) });
             }
             checkpoint_seq = cp.seq;
             self.seq = cp.seq;
@@ -1180,7 +1180,7 @@ impl Engine {
         }
         std::fs::rename(&tmp, self.dir.join("checkpoint.json"))?;
         if let Some(log) = self.mmaplog.as_mut() {
-            log.rotate().map_err(|e| KernelError::Checkpoint(IoFailure::message(e)))?;
+            log.rotate().map_err(|e| KernelError::Checkpoint(IoFailure::message(e.to_string())))?;
         } else {
             let mut file = OpenOptions::new().write(true).truncate(true).open(self.dir.join("journal.log"))?;
             file.write_all(&[])?;
