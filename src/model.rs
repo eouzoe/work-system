@@ -124,7 +124,7 @@ impl Refusal {
             }
             Refusal::RunMissing { id } => format!("{id} 沒寫 run，交不了"),
             Refusal::NoChanges { id } => format!("{id} 還沒有任何通過驗證的變更，交不了"),
-            Refusal::RepairCauseMissing { id } => format!("{id} 修復要寫查到的原因與改了什麼"),
+            Refusal::RepairCauseMissing { .. } => "修復要寫查到的原因與改了什麼".to_string(),
             Refusal::DuplicateStage { stage } => format!("{stage} 已經存在"),
             Refusal::FingerprintMismatch { incoming, stamped } => {
                 format!("訂單指紋不符：這張單已開成「{stamped}」，不接受併入「{incoming}」的段")
@@ -372,5 +372,30 @@ mod tests {
             Refusal::RetractDependents { stage: "s1".into(), dependents: "s2".into() }.render(),
             "還有段在等 s1（s2）：先處理依賴"
         );
+    }
+
+    #[test]
+    fn refusal_sentences_match_predecessor_golden() {
+        // Expected strings are verbatim from the predecessor
+        // TypeScript renderRefusal (tools/kernel/errors.ts).
+        let cases: Vec<(Refusal, &str)> = vec![
+            (Refusal::RunMissing { id: "s1".into() }, "s1 沒寫 run，交不了"),
+            (Refusal::NoChanges { id: "s1".into() }, "s1 還沒有任何通過驗證的變更，交不了"),
+            (Refusal::RepairCauseMissing { id: "s1".into() }, "修復要寫查到的原因與改了什麼"),
+            (Refusal::DuplicateStage { stage: "s1".into() }, "s1 已經存在"),
+            (
+                Refusal::FingerprintMismatch { incoming: "新單".into(), stamped: "舊單".into() },
+                "訂單指紋不符：這張單已開成「舊單」，不接受併入「新單」的段",
+            ),
+            (Refusal::NeedsMissing { missing: "s0".into() }, "等的段不存在：s0"),
+            (Refusal::StageMissing { stage: "s9".into() }, "沒有 s9 這一段"),
+            (
+                Refusal::RetractState { stage: "s1".into(), state: "taken".into() },
+                "s1 現在是 taken，進行中或已結案的段不能收回：先退回或等結案",
+            ),
+        ];
+        for (refusal, expected) in cases {
+            assert_eq!(refusal.render(), expected);
+        }
     }
 }

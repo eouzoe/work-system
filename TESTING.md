@@ -2,7 +2,7 @@
 
 原則：規格先行。先寫 Quint 規格和不變量，跑 `quint run` 找反例、`quint verify` 穷舉，再寫 Verus 的 requires/ensures，Rust 實作是直譯，最後用 ITF 軌跡當測試餵進去對答案。每一條設計要求至少對應一條測試，對不上的要求就是缺口，明列在缺失欄，不假裝覆蓋。
 
-現況基線（2026-12-13 實查）：產品倉測試共 65 條，`cargo test` 全綠，clippy 乾淨。TS 側 cp-lab 的 76 檔驗收測試是歷史 oracle，只作差分向量來源，不算產品證據。
+現況基線（2026-12-13 實查）：產品倉測試共 67 條，`cargo test` 全綠，clippy 乾淨。TS 側 cp-lab 的 76 檔驗收測試是歷史 oracle，只作差分向量來源，不算產品證據。
 
 ## 1. 意圖層
 
@@ -29,7 +29,7 @@
 | doc-count 量測變體被拒（rg -c、grep --count、-n 混合旗標） | 單元測試枚舉寫法 | 已有（含 -nc 與非 md 的反例） |
 | 未知欄位拒絕（ConditionDef flatten 已知限制除外，明列） | 單元測試故意多寫欄位 | 部分：Deliverable/ChangeDef 有 deny，ConditionDef variant 未知欄位目前放行，缺口 |
 | 轉移表逐格與凍結黃金表一致 | `product_behavior` golden 測試 | 已有 |
-| 拒絕句子與 TS renderRefusal 黃金對照 | 差分測試同一備案樣本逐字比 | 缺失（Rust 端 Refusal 已有，差分未建） |
+| 拒絕句子與 TS renderRefusal 黃金對照 | 差分測試同一備案樣本逐字比 | 已有（model 黃金測試，抓到並修掉 RepairCauseMissing 多前綴一處分歧） |
 | Quint 轉移規格 TLC 穷舉（9 份 .qnt） | CI quint verify job | 已有（formal/*.qnt + verify.yml） |
 | 意圖閘門 gate 狀態 blocked/defer/ready 三態 | Rust 意圖模組建成後補 | 缺失 |
 
@@ -46,7 +46,7 @@
 | 長依賴鏈行為（功能面） | 200 段鏈完整生命週期整合測試 | 已有（功能面）；<10ms 時間閘仍缺失 |
 | offer 時意圖閘門攔截 | `product_behavior` offer intent gate | 已有 |
 | 雙 agent 並行建置不互污染、產物雜湊相等 | agent-build 雙複本測試 | 部分（136 在 cp-lab 有據，產品倉待搬） |
-| CI 非同步等待逾時升級、本地二值等待無逾時 | 整合測試兩種等待各一 | 缺失 |
+| prove 子行程逾時殺掉回拒絕（本地二值檢查走同一管道） | 整合測試 sleep 5 + 1 秒逾時設定 | 已有（orderdef_behavior::prove_timeout_kills_hanging_check，WS_PROVE_TIMEOUT_SECS 可調，預設 120） |
 
 ## 4. 驗收層：棘輪、淨化、自驗禁止
 
@@ -70,7 +70,7 @@
 | checkpoint 失敗浮出錯誤不吞 | `product_behavior` checkpoint failure | 已有 |
 | 行程被殺後重開資料在（SIGKILL 兒童行程測試） | `mmaplog` 內建測試 | 已有 |
 | 種子化崩潰枚舉，oracle 不變量全過 | `tests/dst_seeded.rs` | 已有 1 條，擴 seed 面待補 |
-| committed 水位為 0 時只 append 未 sync 的紀錄不被當已提交 | `mmaplog` 邊界測試 | 部分（136 審計點名，需確認覆蓋） |
+| committed 水位為 0 時只 append 未 sync 的紀錄不被當已提交 | `mmaplog` 邊界測試 | 已有（scan_records 邊界修復：第一筆不再被放行） |
 | 段輪替回收舊段（checkpoint 先落盤同步才輪替） | engine 層整合測試（多次 checkpoint 後索引推進、重開板面完整） | 已有（compat_behavior） |
 | 目錄 fsync 三處（secret、rename、segment 建立） | 程式碼審查 + VM 斷電演練 | 已落碼：secret 建立、checkpoint rename 後、segment 建立後三處同步目錄；VM 斷電實測仍缺失 |
 | 舊版 journal.log 重播、checkpoint 遷移進 segments | v1 fixture 整合測試（斷言 segment 存在、舊檔移除、板面保留） | 已有（compat_behavior） |

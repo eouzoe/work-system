@@ -174,18 +174,11 @@ impl MmapLog {
         let mut out = Vec::new();
         let mut off = DATA_START;
         let end = DATA_START + limit.min(SEG_LEN - DATA_START);
-        while off + REC_OVERHEAD <= SEG_LEN {
+        while off + REC_OVERHEAD <= end {
             let rec = unsafe { std::slice::from_raw_parts(self.base.add(off), REC_OVERHEAD) };
             let len = u32::from_le_bytes(rec[0..4].try_into().unwrap()) as usize;
-            if len == 0 || off + REC_OVERHEAD + len > SEG_LEN {
+            if len == 0 || off + REC_OVERHEAD + len > end {
                 break;
-            }
-            if off + REC_OVERHEAD + len > end && !out.is_empty() {
-                // committed boundary: stop before crossing it when limited;
-                // caller passes limit = committed_len for committed mode.
-                if limit < SEG_LEN {
-                    break;
-                }
             }
             let seq = u64::from_le_bytes(rec[4..12].try_into().unwrap());
             let payload = unsafe { std::slice::from_raw_parts(self.base.add(off + REC_OVERHEAD), len) };
@@ -197,9 +190,6 @@ impl MmapLog {
             }
             out.push((seq, payload.to_vec()));
             off += REC_OVERHEAD + len;
-            if off >= end && limit < SEG_LEN {
-                break;
-            }
         }
         (out, off - DATA_START)
     }
@@ -409,6 +399,20 @@ mod tests {
         let log2 = MmapLog::open(&dir).unwrap();
         let committed2 = log2.recover_committed();
         assert!(!committed2.is_empty() && committed2.iter().all(|(_, p)| p.len() == 200_000));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn mmaplog_uncommitted_tail_is_not_recovered_as_committed() {
+        let dir = tmpdir("uncommitted0");
+        {
+            let mut log = MmapLog::open(&dir).unwrap();
+            log.append(b"never-synced").unwrap();
+            // No sync_key: committed watermark stays 0.
+        }
+        let log = MmapLog::open(&dir).unwrap();
+        assert!(log.recover_committed().is_empty(), "nothing was ever committed");
+        assert_eq!(log.recover_volatile().len(), 1, "volatile scan still sees the appended record");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

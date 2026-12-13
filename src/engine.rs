@@ -1635,40 +1635,75 @@ impl Engine {
         fallback_run: &str,
     ) -> Result<crate::orderdef::Quality, String> {
         use crate::orderdef::{ConditionKind, Direction, Quality};
-        fn sh_status(cmd: &str) -> Result<bool, String> {
+        fn prove_timeout() -> std::time::Duration {
+            let secs = std::env::var("WS_PROVE_TIMEOUT_SECS")
+                .ok()
+                .and_then(|v| v.parse::<u64>().ok())
+                .unwrap_or(120)
+                .max(1);
+            std::time::Duration::from_secs(secs)
+        }
+
+        fn spawn_timed(
+            cmd: &str,
+            envs: &[(&str, String)],
+            capture_stdout: bool,
+        ) -> Result<(std::process::ExitStatus, Vec<u8>), String> {
             // Stdout/stderr must never inherit the server's stdio
             // transport: a proof command's output would corrupt
             // the JSON-RPC stream (found live against the cp-lab
             // production board switch).
-            match std::process::Command::new("sh")
+            let mut child = std::process::Command::new("sh")
                 .arg("-c")
                 .arg(cmd)
-                .stdout(std::process::Stdio::null())
+                .stdout(if capture_stdout {
+                    std::process::Stdio::piped()
+                } else {
+                    std::process::Stdio::null()
+                })
                 .stderr(std::process::Stdio::null())
-                .status()
-            {
-                Ok(s) => Ok(s.success()),
-                Err(e) => Err(format!("檢查無法執行：{e}")),
+                .envs(envs.iter().cloned())
+                .spawn()
+                .map_err(|e| format!("檢查無法執行：{e}"))?;
+            let deadline = std::time::Instant::now() + prove_timeout();
+            loop {
+                match child.try_wait() {
+                    Ok(Some(status)) => {
+                        let out = if capture_stdout {
+                            child.wait_with_output().map(|o| o.stdout).unwrap_or_default()
+                        } else {
+                            Vec::new()
+                        };
+                        return Ok((status, out));
+                    }
+                    Ok(None) => {
+                        if std::time::Instant::now() >= deadline {
+                            let _ = child.kill();
+                            let _ = child.wait();
+                            return Err(format!("檢查逾時（{} 秒），不交件", prove_timeout().as_secs()));
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(10));
+                    }
+                    Err(e) => return Err(format!("檢查無法執行：{e}")),
+                }
             }
+        }
+
+        fn sh_status(cmd: &str) -> Result<bool, String> {
+            spawn_timed(cmd, &[], false).map(|(s, _)| s.success())
         }
         let mut quality = Quality::default();
         if conditions.is_empty() {
             if fallback_run.trim().is_empty() {
                 return Ok(quality);
             }
-            return match std::process::Command::new("sh")
-                .arg("-c")
-                .arg(fallback_run)
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .status()
-            {
-                Ok(s) if s.success() => {
+            return match spawn_timed(fallback_run, &[], false) {
+                Ok((s, _)) if s.success() => {
                     quality.passed.insert("run".to_string());
                     Ok(quality)
                 }
-                Ok(s) => Err(format!("檢查失敗（exit {}），不交件", s.code().unwrap_or(-1))),
-                Err(e) => Err(format!("檢查無法執行：{e}")),
+                Ok((s, _)) => Err(format!("檢查失敗（exit {}），不交件", s.code().unwrap_or(-1))),
+                Err(e) => Err(e),
             };
         }
         let mut failures: Vec<String> = Vec::new();
@@ -1683,15 +1718,9 @@ impl Engine {
                 ConditionKind::Property { test, runs, seed } => {
                     let mut ok = true;
                     for i in 0..*runs {
-                        let s = std::process::Command::new("sh")
-                            .arg("-c")
-                            .arg(test)
-                            .env("WS_SEED", (seed + u64::from(i)).to_string())
-                            .stdout(std::process::Stdio::null())
-                            .stderr(std::process::Stdio::null())
-                            .status();
-                        match s {
-                            Ok(st) if st.success() => {}
+                        let envs = [("WS_SEED", (seed + u64::from(i)).to_string())];
+                        match spawn_timed(test, &envs, false) {
+                            Ok((st, _)) if st.success() => {}
                             _ => {
                                 ok = false;
                                 break;
@@ -1711,9 +1740,9 @@ impl Engine {
                     Err(e) => Err(e),
                 },
                 ConditionKind::Measure { metric, run, direction, bound } => {
-                    match std::process::Command::new("sh").arg("-c").arg(run).output() {
-                        Ok(out) if out.status.success() => {
-                            let text = String::from_utf8_lossy(&out.stdout);
+                    match spawn_timed(run, &[], true) {
+                        Ok((status, stdout)) if status.success() => {
+                            let text = String::from_utf8_lossy(&stdout);
                             let value = text
                                 .split_whitespace()
                                 .rev()
@@ -1735,8 +1764,8 @@ impl Engine {
                                 None => Err(format!("條件 {id} 量測輸出沒有數字")),
                             }
                         }
-                        Ok(out) => Err(format!("條件 {id} 失敗（exit {}）", out.status.code().unwrap_or(-1))),
-                        Err(e) => Err(format!("檢查無法執行：{e}")),
+                        Ok((status, _)) => Err(format!("條件 {id} 失敗（exit {}）", status.code().unwrap_or(-1))),
+                        Err(e) => Err(e),
                     }
                 }
                 ConditionKind::Absence { pattern, paths } => {
