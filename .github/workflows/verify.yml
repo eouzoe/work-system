@@ -33,8 +33,15 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
-      - uses: oven-sh/setup-bun@v2
-      - run: bun add -g @informalsystems/quint@0.35.0
+      - name: Install quint from the official GitHub release binary
+        run: |
+          set -eu
+          mkdir -p "$RUNNER_TEMP/bin"
+          curl -fsSL -o "$RUNNER_TEMP/bin/quint" \
+            "https://github.com/quint-co/quint/releases/download/v0.35.0/quint-linux-amd64"
+          chmod +x "$RUNNER_TEMP/bin/quint"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          quint --version
       - name: Formal spec lint (no toy hashes, assumptions declared)
         run: |
           set -eu
@@ -63,8 +70,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@nightly-2026-12-12
+      - uses: dtolnay/rust-toolchain@master
         with:
+          toolchain: nightly-2026-12-12
           components: miri, rust-src
       - run: cargo miri setup
       - run: sh scripts/check-miri.sh

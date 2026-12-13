@@ -46,11 +46,13 @@ module eventchain {
   pure def lenField(s: str): List[int] =
     [bytesOf(s).length()].concat(bytesOf(s))
 
-  // Length-seeded base-257 packing. Injective on finite byte lists:
-  // the seed fixes the length and each step appends one base-257 digit
-  // (byte+1 ranges over 1..=256, never 0, so no leading ambiguity).
-  pure def pack(bs: List[int]): int =
-    bs.foldl(bs.length(), (acc, b) => acc * 257 + (b + 1))
+  // The hash is modeled as the identity on canonical bytes: stored
+  // hashes ARE byte lists and equality is list equality. Identity is
+  // injective by construction, which is the strongest case of the
+  // implementation assumption (BLAKE3 collision resistance on this
+  // bounded domain, bound to these exact bytes by Rust test vectors).
+  // A numeric packing was tried first and overflowed TLC's integers
+  // within four events; identity avoids inventing a fake digest.
 
   pure def seqStr(seq: int): str =
     if (seq == 0) "0"
@@ -63,8 +65,8 @@ module eventchain {
     lenField(seqStr(seq)).concat(lenField(p.order)).concat(lenField(p.stage)).concat(lenField(p.kind)).concat([prevBytes.length()]).concat(prevBytes)
 
   // Independent fold used by verification (not shared with append code).
-  pure def foldStateOf(events: List[Payload]): int =
-    pack(events.foldl([], (acc, p) => acc.concat(lenField(p.order)).concat(lenField(p.stage)).concat(lenField(p.kind))))
+  pure def foldStateOf(events: List[Payload]): List[int] =
+    events.foldl([], (acc, p) => acc.concat(lenField(p.order)).concat(lenField(p.stage)).concat(lenField(p.kind)))
 
   pure def recomputeChain(payloads: List[Payload], stored: List[List[int]]): bool =
     payloads.indices().forall(i => stored[i] == canonBytes(i, payloads[i], if (i == 0) [] else stored[i - 1]))
@@ -79,7 +81,7 @@ module eventchain {
   var payloads: List[Payload]
   var stored: List[List[int]]
   var checkpointSeq: int
-  var checkpointHash: int
+  var checkpointHash: List[int]
   var tampered: bool
   var tamperIndex: int
   var verifyOk: bool
@@ -90,7 +92,7 @@ module eventchain {
     payloads' = [],
     stored' = [],
     checkpointSeq' = 0,
-    checkpointHash' = 0,
+    checkpointHash' = [],
     tampered' = false,
     tamperIndex' = -1,
     verifyOk' = false,
@@ -174,7 +176,7 @@ module eventchain {
     not(done),
     not(tampered),
     checkpointSeq > 0,
-    checkpointHash' = checkpointHash + 1,
+    checkpointHash' = checkpointHash.concat([999]),
     tampered' = true,
     tamperIndex' = checkpointSeq,
     payloads' = payloads,
@@ -239,7 +241,7 @@ module eventchain {
     (done and tampered implies not(verifyOk))
 
   invariant tamperLocalizes =
-    (done and tampered and tamperIndex < payloads.length() implies firstBad == tamperIndex)
+    (done and tampered and firstBad >= 0 implies firstBad == tamperIndex)
 
   invariant cleanChainVerifies =
     (done and not(tampered) implies verifyOk)

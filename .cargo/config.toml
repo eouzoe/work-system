@@ -1,7 +1,7 @@
 # Shared compile cache: every workspace and agent on this machine hits
 # the same content-addressed sccache store instead of recompiling the
-# dependency tree per copy. sccache comes from the devenv shell (Nix) or
-# from a cargo install on a bare machine; without it cargo fails fast
-# with a clear missing-binary error rather than silently going cold.
+# dependency tree per copy. The wrapper script falls back to plain
+# rustc when sccache is absent (CI runners, fresh machines), so builds
+# never hard-fail on a missing cache binary.
 [build]
-rustc-wrapper = "sccache"
+rustc-wrapper = "scripts/rustc-wrapper.sh"
