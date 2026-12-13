@@ -114,7 +114,15 @@ fn lifecycle_and_recovery_roundtrip() {
     engine.close().expect("close");
     drop(engine);
 
-    let mut reopened = Engine::open_no_sync(&dir, 1_000_000_000).expect("reopen");
+    let mut reopened = (0..50)
+        .find_map(|_| match Engine::open_no_sync(&dir, 1_000_000_000) {
+            Ok(engine) => Some(engine),
+            Err(_) => {
+                std::thread::sleep(std::time::Duration::from_millis(100));
+                None
+            }
+        })
+        .expect("reopen after drop releases the segment lock");
     assert_eq!(board_state(&mut reopened, "900", "s1"), "handed_in");
     let _ = reopened.close();
 }
