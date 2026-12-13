@@ -18,9 +18,24 @@ use work_system_rust::transitions::TRANSITIONS;
 static COUNTER: AtomicU64 = AtomicU64::new(0);
 
 fn binary_path() -> PathBuf {
+    if let Ok(p) = std::env::var("WS_PRODUCT_BINARY") {
+        return PathBuf::from(p);
+    }
     let exe = std::env::current_exe().expect("current exe");
-    let debug_dir = exe.parent().and_then(|p| p.parent()).expect("deps dir parent");
-    debug_dir.join("work-system-rust")
+    let mut tried: Vec<PathBuf> = Vec::new();
+    for anc in exe.ancestors() {
+        let cand = anc.join("work-system-rust");
+        if cand.is_file() {
+            return cand;
+        }
+        tried.push(cand);
+    }
+    let manifest_cand = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/debug/work-system-rust");
+    if manifest_cand.is_file() {
+        return manifest_cand;
+    }
+    tried.push(manifest_cand);
+    panic!("product binary not found; tried: {tried:?}");
 }
 
 fn tempdir(tag: &str) -> PathBuf {
