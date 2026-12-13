@@ -80,6 +80,7 @@ pub enum Refusal {
     NeedsMissing { missing: String },
     FingerprintMismatch { incoming: String, stamped: String },
     UnknownCommand { kind: String },
+    UnprovenChange { id: String, change: String },
 }
 
 impl Refusal {
@@ -109,6 +110,7 @@ impl Refusal {
                 format!("還有段在等 {stage}（{dependents}）：先處理依賴")
             }
             Refusal::UnknownCommand { kind } => format!("未知命令：{kind}"),
+            Refusal::UnprovenChange { id, change } => format!("{id} 變更 {change} 未經證明就不能交"),
         }
     }
 }
@@ -184,17 +186,25 @@ pub fn commit(task: &mut Task, session: &str, attempt: u32, at: &str, change: &s
     Ok(())
 }
 
-pub fn hand_in(task: &mut Task, session: &str, attempt: u32, at: &str, change: &str) -> Outcome {
+pub fn hand_in(task: &mut Task, session: &str, attempt: u32, at: &str, changes: &[String]) -> Outcome {
     legal(task, "HandIn", "不能交")?;
     if task.line != "him" && task.run.trim().is_empty() {
         return Err(Refusal::RunMissing { id: task.id.clone() });
     }
-    if task.changes.is_empty() {
+    if task.changes.is_empty() || changes.is_empty() {
         return Err(Refusal::NoChanges { id: task.id.clone() });
+    }
+    for change in changes {
+        if !task.changes.contains(change) {
+            return Err(Refusal::UnprovenChange {
+                id: task.id.clone(),
+                change: change.clone(),
+            });
+        }
     }
     fenced(task, session, attempt)?;
     task.state = TaskState::HandedIn;
-    task.logged(at, session, "done", change);
+    task.logged(at, session, "done", &changes.join(","));
     Ok(())
 }
 

@@ -199,12 +199,38 @@ pub struct CommitCmd {
     pub change: String,
 }
 
+/// A change id carrying proof it passed verification. The value can
+/// only be minted inside the engine (proof success or fold replay);
+/// it serializes for the journal but deliberately does not
+/// deserialize, so wire input can never forge one.
+#[derive(Clone, Debug)]
+pub struct Proven<T>(T);
+
+impl<T> Proven<T> {
+    pub(crate) fn from_proof(value: T) -> Self {
+        Self(value)
+    }
+
+    pub fn value(&self) -> &T {
+        &self.0
+    }
+}
+
+impl<T: Serialize> Serialize for Proven<T> {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        self.0.serialize(serializer)
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct HandInCmd {
     pub stage: String,
     pub session: String,
     pub attempt: u32,
-    pub change: String,
+    pub changes: Vec<Proven<String>>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -322,7 +348,12 @@ impl Command {
     pub fn gated_fields(&self) -> Option<(&str, &str, u32, &str)> {
         match self {
             Command::Commit(c) => Some((&c.stage, &c.session, c.attempt, &c.change)),
-            Command::HandIn(c) => Some((&c.stage, &c.session, c.attempt, &c.change)),
+            Command::HandIn(c) => Some((
+                &c.stage,
+                &c.session,
+                c.attempt,
+                c.changes.first().map(|p| p.value().as_str()).unwrap_or(""),
+            )),
             Command::Release(c) => Some((&c.stage, &c.session, c.attempt, "")),
             _ => None,
         }
@@ -355,7 +386,12 @@ impl Command {
             Command::HandIn(c) => {
                 wire.session = c.session.clone();
                 wire.attempt = c.attempt;
-                wire.change = c.change.clone();
+                wire.change = c
+                    .changes
+                    .iter()
+                    .map(|p| p.value().clone())
+                    .collect::<Vec<_>>()
+                    .join(",");
             }
             Command::Merge(c) => wire.commit = c.commit.clone(),
             Command::Reject(c) => wire.reason = c.reason.clone(),
@@ -386,7 +422,16 @@ impl Command {
             "OfferStage" => Command::Offer(OfferCmd { stage: wire.stage, session: wire.session }),
             "TakeStage" => Command::Take(TakeCmd { stage: wire.stage, session: wire.session, attempt: wire.attempt }),
             "CommitChange" => Command::Commit(CommitCmd { stage: wire.stage, session: wire.session, attempt: wire.attempt, change: wire.change }),
-            "HandIn" => Command::HandIn(HandInCmd { stage: wire.stage, session: wire.session, attempt: wire.attempt, change: wire.change }),
+            "HandIn" => Command::HandIn(HandInCmd {
+                stage: wire.stage,
+                session: wire.session,
+                attempt: wire.attempt,
+                changes: if wire.change.is_empty() {
+                    Vec::new()
+                } else {
+                    wire.change.split(',').map(|s| Proven::from_proof(s.to_string())).collect()
+                },
+            }),
             "AcceptStage" => Command::Accept(AcceptCmd { stage: wire.stage }),
             "MergeStage" => Command::Merge(MergeCmd { stage: wire.stage, commit: wire.commit }),
             "ArchiveStage" => Command::Archive(ArchiveCmd { stage: wire.stage }),
@@ -893,7 +938,10 @@ impl Engine {
             Command::Offer(c) => move_task!(|t: &mut Task| offer(t, &c.session, at)),
             Command::Take(c) => move_task!(|t: &mut Task| take(t, &c.session, c.attempt, at)),
             Command::Commit(c) => move_task!(|t: &mut Task| commit(t, &c.session, c.attempt, at, &c.change)),
-            Command::HandIn(c) => move_task!(|t: &mut Task| hand_in(t, &c.session, c.attempt, at, &c.change)),
+            Command::HandIn(c) => {
+                let proven: Vec<String> = c.changes.iter().map(|p| p.value().clone()).collect();
+                move_task!(|t: &mut Task| hand_in(t, &c.session, c.attempt, at, &proven))
+            }
             Command::Accept(_) => move_task!(|t: &mut Task| accept(t, at)),
             Command::Merge(c) => move_task!(|t: &mut Task| merge(t, at, &c.commit)),
             Command::Archive(_) => move_task!(|t: &mut Task| archive(t, at)),
@@ -950,11 +998,22 @@ impl Engine {
             }
         }
         if gated {
-            let (gstage, gsession, gattempt, gchange) = job.command.gated_fields().expect("gated commands carry gated fields");
-            if let Some(reason) = self.capability_refusal(&job.order, gstage, gsession, gattempt, job.command.kind(), gchange, &at) {
-                let state = self.order_state(&job.order);
-                state.dedup.insert(job.command_id.clone(), Some(reason.clone()));
-                return Ok(Some(reason));
+            let checks: Vec<(&str, &str, u32, &str)> = match &job.command {
+                Command::Commit(c) => vec![(&c.stage, &c.session, c.attempt, &c.change)],
+                Command::HandIn(c) => c
+                    .changes
+                    .iter()
+                    .map(|p| (c.stage.as_str(), c.session.as_str(), c.attempt, p.value().as_str()))
+                    .collect(),
+                Command::Release(c) => vec![(&c.stage, &c.session, c.attempt, "")],
+                _ => Vec::new(),
+            };
+            for (gstage, gsession, gattempt, gchange) in checks {
+                if let Some(reason) = self.capability_refusal(&job.order, gstage, gsession, gattempt, job.command.kind(), gchange, &at) {
+                    let state = self.order_state(&job.order);
+                    state.dedup.insert(job.command_id.clone(), Some(reason.clone()));
+                    return Ok(Some(reason));
+                }
             }
         }
         let fold_result = {
@@ -1019,10 +1078,20 @@ impl Engine {
         self.pending.push(serde_json::to_string(&line).unwrap());
         self.since_checkpoint += 1;
         if gated {
-            let (gstage, _, _, gchange) = job.command.gated_fields().expect("gated commands carry gated fields");
+            let (gstage, gchanges): (&str, Vec<String>) = match &job.command {
+                Command::Commit(c) => (&c.stage, vec![c.change.clone()]),
+                Command::HandIn(c) => (
+                    &c.stage,
+                    c.changes.iter().map(|p| p.value().clone()).collect(),
+                ),
+                Command::Release(_) => (job.command.stage(), vec![String::new()]),
+                _ => (job.command.stage(), Vec::new()),
+            };
             let key = format!("{}:{}", job.order, gstage);
             if let Some(cap) = self.capabilities.get_mut(&key) {
-                cap.consumed.insert(format!("{}:{}", job.command.kind(), gchange));
+                for gc in gchanges {
+                    cap.consumed.insert(format!("{}:{}", job.command.kind(), gc));
+                }
             }
         }
         let state = self.order_state(&job.order);
@@ -1100,6 +1169,13 @@ impl Engine {
         self.send_batch(vec![job]).into_iter().next().unwrap_or(Ok(None))
     }
 
+    /// Mint a proven change id. Production minting happens only on
+    /// proof success inside the engine; this entry exists for the
+    /// in-repo bench/dev binaries that drive the engine directly.
+    pub fn mint_proven(&self, change: String) -> Proven<String> {
+        Proven::from_proof(change)
+    }
+
     fn next_command_id() -> String {
         let mut b = [0u8; 8];
         getrandom::fill(&mut b).expect("getrandom");
@@ -1129,7 +1205,7 @@ impl Engine {
                 stage: stage.to_string(),
                 session,
                 attempt,
-                change,
+                changes: vec![Proven::from_proof(change)],
             }),
             order: order.to_string(),
         })
@@ -1233,7 +1309,7 @@ impl Engine {
                 stage: stage.to_string(),
                 session,
                 attempt,
-                change: "micro-done".to_string(),
+                changes: vec![Proven::from_proof("micro-done".to_string())],
             }),
             order: order.to_string(),
         })
@@ -1598,7 +1674,7 @@ mod tests {
             Job { command_id: "offer1".into(), command: Command::Offer(OfferCmd { stage: "s1".into(), session: "plan-opencode".into() }), order: "900".into() },
             Job { command_id: "take1".into(), command: Command::Take(TakeCmd { stage: "s1".into(), session: "plan-opencode".into(), attempt: 1 }), order: "900".into() },
             Job { command_id: "commit1".into(), command: Command::Commit(CommitCmd { stage: "s1".into(), session: "plan-opencode".into(), attempt: 1, change: "change-1".into() }), order: "900".into() },
-            Job { command_id: "handin1".into(), command: Command::HandIn(HandInCmd { stage: "s1".into(), session: "plan-opencode".into(), attempt: 1, change: "change-1".into() }), order: "900".into() },
+            Job { command_id: "handin1".into(), command: Command::HandIn(HandInCmd { stage: "s1".into(), session: "plan-opencode".into(), attempt: 1, changes: vec![Proven::from_proof("change-1".into())] }), order: "900".into() },
         ];
         let results = engine.send_batch(jobs);
         assert!(results.iter().all(|r| matches!(r, Ok(None))), "results: {results:?}");

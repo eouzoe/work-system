@@ -81,7 +81,7 @@ fn planned_engine(dir: &Path) -> Engine {
         stage: commit.stage.clone(),
         session: commit.session.clone(),
         attempt: commit.attempt,
-        change: commit.change.clone(),
+        changes: vec![engine.mint_proven(commit.change.clone())],
     };
     for (id, cmd) in [
         ("cmd-plan", Command::Plan(plan)),

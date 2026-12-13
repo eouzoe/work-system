@@ -188,7 +188,7 @@ fn bench1000(base: &str) {
             Job { command_id: format!("o{i}"), command: Command::Offer(OfferCmd { stage: stage.clone(), session: session.clone() }), order: "900".into() },
             Job { command_id: format!("t{i}"), command: Command::Take(TakeCmd { stage: stage.clone(), session: session.clone(), attempt: 1 }), order: "900".into() },
             Job { command_id: format!("c{i}"), command: Command::Commit(CommitCmd { stage: stage.clone(), session: session.clone(), attempt: 1, change: "change-1".into() }), order: "900".into() },
-            Job { command_id: format!("h{i}"), command: Command::HandIn(HandInCmd { stage: stage.clone(), session: session.clone(), attempt: 1, change: "change-1".into() }), order: "900".into() },
+            Job { command_id: format!("h{i}"), command: Command::HandIn(HandInCmd { stage: stage.clone(), session: session.clone(), attempt: 1, changes: vec![engine.mint_proven("change-1".into())] }), order: "900".into() },
         ];
         for job in jobs {
             let t0 = Instant::now();
@@ -384,7 +384,7 @@ fn perflong(dir: &str) {
     engine
         .send(Job {
             command_id: "h".into(),
-            command: Command::HandIn(HandInCmd { stage: "long".into(), session: "bench".into(), attempt: 1, change: "change-999".into() }),
+            command: Command::HandIn(HandInCmd { stage: "long".into(), session: "bench".into(), attempt: 1, changes: vec![engine.mint_proven("change-999".into())] }),
             order: "perf".into(),
         })
         .unwrap();
