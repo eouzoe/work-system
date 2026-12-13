@@ -49,8 +49,12 @@ pub struct WireInput {
     pub change_defs: Vec<crate::orderdef::ChangeDef>,
     #[serde(default)]
     pub said: Vec<String>,
+    #[serde(default)]
+    pub touches: Vec<String>,
     #[serde(default, rename = "intentEvent", skip_serializing_if = "Option::is_none")]
     pub intent_event: Option<crate::intent::Event>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quality: Option<crate::orderdef::Quality>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -138,6 +142,8 @@ struct JournalLine {
     payload: Option<CapabilityPayload>,
     #[serde(default, rename = "intentEvent", skip_serializing_if = "Option::is_none")]
     intent_event: Option<crate::intent::Event>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    quality: Option<crate::orderdef::Quality>,
 }
 
 struct OrderState {
@@ -199,6 +205,9 @@ pub struct PlanCmd {
     /// Said ids this stage answers. Admission checks every id is
     /// already classified in the intent projection of the journal.
     pub said: Vec<String>,
+    /// Purification fence: paths (or directory prefixes ending in
+    /// '/') the sandbox diff may touch. Empty means no fence.
+    pub touches: Vec<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -430,6 +439,7 @@ impl Command {
                 wire.deliverables = c.deliverables.clone();
                 wire.change_defs = c.change_defs.clone();
                 wire.said = c.said.clone();
+                wire.touches = c.touches.clone();
             }
             Command::Intent(c) => wire.intent_event = Some((*c.event).clone()),
             Command::Offer(c) => wire.session = c.session.clone(),
@@ -481,6 +491,7 @@ impl Command {
                 deliverables: wire.deliverables,
                 change_defs: wire.change_defs,
                 said: wire.said,
+                touches: wire.touches,
             }),
             "IntentEvent" => Command::Intent(IntentCmd { event: Box::new(wire.intent_event?) }),
             "OfferStage" => Command::Offer(OfferCmd { stage: wire.stage, session: wire.session, intent: None }),
@@ -517,13 +528,13 @@ pub struct Job {
 }
 
 pub struct Engine {
+    baselines: HashMap<(String, String), BTreeMap<String, crate::snapshot::ManifestEntry>>,
     intent: crate::intent::State,
     broken: Option<KernelError>,
     capabilities: HashMap<String, Capability>,
     checkpoint_every: u64,
     dir: PathBuf,
     journal: Option<Box<dyn crate::journal::Journal>>,
-    mmaplog: Option<crate::mmaplog::MmapLog>,
     jobs: VecDeque<Job>,
     last_hash: String,
     orders: HashMap<String, OrderState>,
@@ -655,22 +666,19 @@ impl Engine {
         let journal_path = dir.join("journal.log");
         let legacy_size = std::fs::metadata(&journal_path).map(|m| m.len()).unwrap_or(0);
         let legacy = !has_segments && legacy_size > 0;
-        let (journal, mmaplog) = if legacy {
-            (
-                Some(Box::new(crate::journal::FileJournal::open(&journal_path)?) as Box<dyn crate::journal::Journal>),
-                None,
-            )
+        let journal: Option<Box<dyn crate::journal::Journal>> = if legacy {
+            Some(Box::new(crate::journal::FileJournal::open(&journal_path)?))
         } else {
-            (None, Some(crate::mmaplog::MmapLog::open(dir).map_err(|e| KernelError::FlushFailed(IoFailure::message(e.to_string())))?))
+            Some(Box::new(crate::journal::MmapJournal::open(dir)?))
         };
         let mut engine = Engine {
+            baselines: HashMap::new(),
             intent: crate::intent::State::default(),
             broken: None,
             capabilities: HashMap::new(),
             checkpoint_every,
             dir: dir.to_path_buf(),
             journal,
-            mmaplog,
             jobs: VecDeque::new(),
             last_hash: ZERO_HASH.to_string(),
             orders: HashMap::new(),
@@ -702,13 +710,13 @@ impl Engine {
         }
         let secret_bytes = load_or_create_secret(&dir.join("secret"))?;
         let mut engine = Engine {
+            baselines: HashMap::new(),
             intent: crate::intent::State::default(),
             broken: None,
             capabilities: HashMap::new(),
             checkpoint_every,
             dir: dir.to_path_buf(),
             journal: Some(Box::new(crate::journal::MemoryJournal::new())),
-            mmaplog: None,
             jobs: VecDeque::new(),
             last_hash: ZERO_HASH.to_string(),
             orders: HashMap::new(),
@@ -727,17 +735,11 @@ impl Engine {
     }
 
     fn journal_text(&self) -> String {
-        if let Some(log) = &self.mmaplog {
-            // Volatile scan: page cache survives process death, so acked
-            // records are recovered; torn tails stop the scan. Power-loss
-            // durability is only promised past the committed watermark,
-            // which key-node acks sync to (see send_batch).
-            log.recover_volatile()
-                .iter()
-                .map(|(_, p)| String::from_utf8_lossy(p).to_string())
-                .collect::<Vec<_>>()
-                .join("\n")
-        } else if let Some(journal) = &self.journal {
+        // MmapJournal::read_all is the volatile page-cache scan: acked
+        // records are recovered after process death, torn tails stop
+        // the scan, and power-loss durability holds only past the
+        // committed watermark that key-node syncs advance.
+        if let Some(journal) = &self.journal {
             journal.read_all()
         } else {
             std::fs::read_to_string(self.dir.join("journal.log")).unwrap_or_default()
@@ -815,6 +817,16 @@ impl Engine {
                     line: i + 1,
                     detail: format!("intent replay refused: {}", r.render()),
                 })?;
+            } else if record.typ == "quality" {
+                let quality = record.quality.clone().ok_or_else(|| {
+                    KernelError::JournalCorrupt { line: i + 1, detail: "quality record without quality".to_string() }
+                })?;
+                let state = self.order_state(&record.order);
+                if let Some(task) = state.stages.get_mut(&record.stage) {
+                    task.prev_quality = task.quality.take();
+                    task.quality = Some(quality);
+                }
+                state.version += 1;
             } else if record.typ == "credential" {
                 let payload = record.payload.ok_or_else(|| KernelError::JournalCorrupt { line: i + 1, detail: "credential without payload".to_string() })?;
                 let key = format!("{}:{}", record.order, record.stage);
@@ -916,13 +928,13 @@ impl Engine {
 
     fn blank(dir: &Path) -> Engine {
         Engine {
+            baselines: HashMap::new(),
             intent: crate::intent::State::default(),
             broken: None,
             capabilities: HashMap::new(),
             checkpoint_every: 0,
             dir: dir.to_path_buf(),
             journal: None,
-            mmaplog: None,
             jobs: VecDeque::new(),
             last_hash: ZERO_HASH.to_string(),
             orders: HashMap::new(),
@@ -1101,6 +1113,7 @@ impl Engine {
                 task.deliverables = p.deliverables.clone();
                 task.change_defs = p.change_defs.clone();
                 task.said = p.said.clone();
+                task.touches = p.touches.clone();
                 task.line = p.line.clone();
                 task.run = p.run.clone();
                 task.outcome = p.outcome.clone();
@@ -1213,6 +1226,7 @@ impl Engine {
                 digest: String::new(),
                 payload: None,
                 intent_event: Some(event.clone()),
+                quality: None,
             };
             line.hash = record_hash(&line);
             self.last_hash = line.hash.clone();
@@ -1320,12 +1334,20 @@ impl Engine {
                 digest: minted.digest.clone(),
                 payload: Some(minted.payload.clone()),
                 intent_event: None,
+                quality: None,
             };
             line.hash = record_hash(&line);
             self.last_hash = line.hash.clone();
             self.pending.push(serde_json::to_string(&line).unwrap());
             self.since_checkpoint += 1;
             self.capabilities.insert(format!("{}:{}", job.order, take_stage), minted);
+            if let Ok(root) = std::env::current_dir()
+                && let Ok(outcome) =
+                    crate::snapshot::scan(&root, &BTreeMap::new(), &self.dir.join("blobs"))
+            {
+                self.baselines
+                    .insert((job.order.clone(), take_stage.clone()), outcome.manifest);
+            }
         }
         self.seq += 1;
         let mut line = JournalLine {
@@ -1385,34 +1407,14 @@ impl Engine {
             }
             let mut flush_error: Option<KernelError> = None;
             if !self.pending.is_empty() {
-                if let Some(log) = self.mmaplog.as_mut() {
-                    let pending = std::mem::take(&mut self.pending);
-                    let mut err: Option<KernelError> = None;
-                    for line in &pending {
-                        if let Err(e) = log.append_with_rotate(line.as_bytes()) {
-                            err = Some(KernelError::FlushFailed(IoFailure::message(format!("mmaplog-append-failed:{e}"))));
-                            break;
-                        }
-                    }
-                    // Ack levels: appends land in page cache (survive
-                    // process death). Only key-node batches sync_key so
-                    // their acks also survive power loss.
-                    let key_node = self.sync_key_nodes && batch.iter().any(|j| matches!(j.command, Command::Take(_) | Command::HandIn(_) | Command::Accept(_) | Command::Merge(_) | Command::Archive(_)));
-                    if err.is_none() && key_node
-                        && let Err(e) = log.sync_key()
-                    {
-                        err = Some(KernelError::FlushFailed(IoFailure::message(format!("mmaplog-sync-failed:{e}"))));
-                    }
-                    if let Some(e) = err {
-                        flush_error = Some(e.clone());
-                        self.broken = Some(e);
-                    }
-                } else if let Some(journal) = self.journal.as_mut() {
+                if let Some(journal) = self.journal.as_mut() {
+                    // One flush path for every backend. Ack levels:
+                    // appends land in page cache (survive process
+                    // death); only key-node batches sync so their
+                    // acks also survive power loss.
                     let payload = format!("{}\n", self.pending.join("\n"));
                     match journal.append(&payload) {
                         Ok(()) => {
-                            // Same ack levels as the mmap path: only
-                            // key-node batches reach fdatasync.
                             let key_node = self.sync_key_nodes && batch.iter().any(|j| matches!(j.command, Command::Take(_) | Command::HandIn(_) | Command::Accept(_) | Command::Merge(_) | Command::Archive(_)));
                             if key_node
                                 && let Err(e) = journal.sync()
@@ -1568,21 +1570,243 @@ impl Engine {
         })
     }
 
+    /// Execute a stage's declared conditions (or the legacy run
+    /// string when none are declared) and collect the quality
+    /// evidence: passed execution condition ids, proof ids for
+    /// invariant/trace checks, and measured metric values.
+    fn execute_conditions(
+        conditions: &[crate::orderdef::ConditionDef],
+        fallback_run: &str,
+    ) -> Result<crate::orderdef::Quality, String> {
+        use crate::orderdef::{ConditionKind, Direction, Quality};
+        fn sh_status(cmd: &str) -> Result<bool, String> {
+            match std::process::Command::new("sh").arg("-c").arg(cmd).status() {
+                Ok(s) => Ok(s.success()),
+                Err(e) => Err(format!("檢查無法執行：{e}")),
+            }
+        }
+        let mut quality = Quality::default();
+        if conditions.is_empty() {
+            if fallback_run.trim().is_empty() {
+                return Ok(quality);
+            }
+            return match std::process::Command::new("sh").arg("-c").arg(fallback_run).status() {
+                Ok(s) if s.success() => {
+                    quality.passed.insert("run".to_string());
+                    Ok(quality)
+                }
+                Ok(s) => Err(format!("檢查失敗（exit {}），不交件", s.code().unwrap_or(-1))),
+                Err(e) => Err(format!("檢查無法執行：{e}")),
+            };
+        }
+        let mut failures: Vec<String> = Vec::new();
+        for cond in conditions {
+            let id = cond.id.as_str();
+            let result: Result<(), String> = match &cond.kind {
+                ConditionKind::Example { run } => match sh_status(run) {
+                    Ok(true) => Ok(()),
+                    Ok(false) => Err(format!("條件 {id} 失敗")),
+                    Err(e) => Err(e),
+                },
+                ConditionKind::Property { test, runs, seed } => {
+                    let mut ok = true;
+                    for i in 0..*runs {
+                        let s = std::process::Command::new("sh")
+                            .arg("-c")
+                            .arg(test)
+                            .env("WS_SEED", (seed + u64::from(i)).to_string())
+                            .status();
+                        match s {
+                            Ok(st) if st.success() => {}
+                            _ => {
+                                ok = false;
+                                break;
+                            }
+                        }
+                    }
+                    if ok { Ok(()) } else { Err(format!("條件 {id} 失敗")) }
+                }
+                ConditionKind::Invariant { spec } => match sh_status(spec) {
+                    Ok(true) => Ok(()),
+                    Ok(false) => Err(format!("條件 {id} 失敗")),
+                    Err(e) => Err(e),
+                },
+                ConditionKind::Trace { spec } => match sh_status(spec) {
+                    Ok(true) => Ok(()),
+                    Ok(false) => Err(format!("條件 {id} 失敗")),
+                    Err(e) => Err(e),
+                },
+                ConditionKind::Measure { metric, run, direction, bound } => {
+                    match std::process::Command::new("sh").arg("-c").arg(run).output() {
+                        Ok(out) if out.status.success() => {
+                            let text = String::from_utf8_lossy(&out.stdout);
+                            let value = text
+                                .split_whitespace()
+                                .rev()
+                                .find_map(|tok| tok.parse::<f64>().ok())
+                                .map(|v| v.round() as i64);
+                            match value {
+                                Some(v) => {
+                                    let within = match direction {
+                                        Direction::LowerBetter => v <= *bound,
+                                        Direction::HigherBetter => v >= *bound,
+                                    };
+                                    if within {
+                                        quality.metrics.insert(metric.clone(), v);
+                                        Ok(())
+                                    } else {
+                                        Err(format!("條件 {id} 量測 {metric}={v} 超出界 {bound}"))
+                                    }
+                                }
+                                None => Err(format!("條件 {id} 量測輸出沒有數字")),
+                            }
+                        }
+                        Ok(out) => Err(format!("條件 {id} 失敗（exit {}）", out.status.code().unwrap_or(-1))),
+                        Err(e) => Err(format!("檢查無法執行：{e}")),
+                    }
+                }
+                ConditionKind::Absence { pattern, paths } => {
+                    match std::process::Command::new("rg").arg("-q").arg("--").arg(pattern).args(paths.iter()).status() {
+                        Ok(s) if s.code() == Some(1) => Ok(()),
+                        Ok(s) if s.code() == Some(0) => Err(format!("條件 {id} 發現禁止內容")),
+                        Ok(s) => Err(format!("條件 {id} 無法執行（exit {}）", s.code().unwrap_or(-1))),
+                        Err(e) => Err(format!("檢查無法執行：{e}")),
+                    }
+                }
+                ConditionKind::Manual { .. } => continue,
+            };
+            match result {
+                Ok(()) => {
+                    quality.passed.insert(id.to_string());
+                    match &cond.kind {
+                        ConditionKind::Invariant { .. } => {
+                            quality.proofs.insert(format!("invariant:{id}"));
+                        }
+                        ConditionKind::Trace { .. } => {
+                            quality.proofs.insert(format!("trace:{id}"));
+                        }
+                        _ => {}
+                    }
+                }
+                Err(reason) => failures.push(reason),
+            }
+        }
+        if failures.is_empty() {
+            Ok(quality)
+        } else {
+            Err(failures.join("；"))
+        }
+    }
+
+    /// Ratchet gate at quality recording time: compare the new
+    /// quality against the previous accepted baseline (prev, or
+    /// the current quality on a repair loop). On pass, rotate
+    /// prev <- current, current <- new, and journal the record.
+    fn record_quality(
+        &mut self,
+        order: &str,
+        stage: &str,
+        quality: crate::orderdef::Quality,
+    ) -> Result<Option<String>, KernelError> {
+        let (current, prev, conditions) = {
+            let board = self.board(order);
+            match board.get(stage) {
+                Some(t) => (t.quality.clone(), t.prev_quality.clone(), t.conditions.clone()),
+                None => return Ok(Some(Refusal::StageMissing { stage: stage.to_string() }.render())),
+            }
+        };
+        let baseline = prev.clone().unwrap_or_else(|| current.clone().unwrap_or_default());
+        if !baseline.passed.is_empty() || !baseline.proofs.is_empty() || !baseline.metrics.is_empty() {
+            let mut dirs = BTreeMap::new();
+            for c in &conditions {
+                if let crate::orderdef::ConditionKind::Measure { metric, direction, .. } = &c.kind {
+                    dirs.insert(metric.clone(), *direction);
+                }
+            }
+            let violations = crate::orderdef::ratchet_check(&baseline, &quality, &dirs);
+            if !violations.is_empty() {
+                let reasons = violations.iter().map(|v| v.render()).collect::<Vec<_>>().join("；");
+                return Ok(Some(Refusal::RatchetRefused { stage: stage.to_string(), reasons }.render()));
+            }
+        }
+        self.seq += 1;
+        let mut line = JournalLine {
+            v: 2,
+            seq: self.seq,
+            prev: self.last_hash.clone(),
+            hash: String::new(),
+            typ: "quality".to_string(),
+            order: order.to_string(),
+            kind: String::new(),
+            command_id: String::new(),
+            at: now_iso(),
+            input: None,
+            outcome: Some("ok".to_string()),
+            stage: stage.to_string(),
+            digest: String::new(),
+            payload: None,
+            intent_event: None,
+            quality: Some(quality.clone()),
+        };
+        line.hash = record_hash(&line);
+        self.last_hash = line.hash.clone();
+        self.pending.push(serde_json::to_string(&line).unwrap());
+        self.since_checkpoint += 1;
+        let state = self.order_state(order);
+        if let Some(task) = state.stages.get_mut(stage) {
+            task.prev_quality = task.quality.take();
+            task.quality = Some(quality);
+        }
+        state.version += 1;
+        state.snapshot = None;
+        Ok(None)
+    }
+
+    /// Purification check against the take-time baseline. Skipped
+    /// honestly when no fence was declared or no baseline was
+    /// captured (restart before prove): no baseline, no claim.
+    fn purify_check(&mut self, order: &str, stage: &str) -> Option<String> {
+        let touches: Vec<String> = {
+            let board = self.board(order);
+            board.get(stage).map(|t| t.touches.clone()).unwrap_or_default()
+        };
+        if touches.is_empty() {
+            return None;
+        }
+        let baseline = self.baselines.get(&(order.to_string(), stage.to_string()))?.clone();
+        let root = std::env::current_dir().ok()?;
+        let outcome = match crate::snapshot::scan(&root, &baseline, &self.dir.join("blobs")) {
+            Ok(o) => o,
+            Err(e) => return Some(format!("淨化檢查失敗：無法掃描工作區（{e}）")),
+        };
+        let touched = crate::snapshot::touched(&baseline, &outcome.manifest);
+        let allowed: std::collections::BTreeSet<String> = touches.into_iter().collect();
+        match crate::orderdef::purify(&touched, &allowed) {
+            Ok(_) => None,
+            Err(over) => Some(format!("淨化未過，越權變更：{}", over.join("、"))),
+        }
+    }
+
     /// Run the stage's recorded check, then commit and hand in on
     /// success. Runs synchronously on the actor thread (mailbox waits);
     /// asynchronous proof execution is the Step interpreter's job.
     pub fn prove_and_done(&mut self, order: &str, stage: &str) -> Result<Option<String>, KernelError> {
-        let (session, attempt, run) = {
+        let (session, attempt, run, conditions) = {
             let board = self.board(order);
             match board.get(stage) {
-                Some(t) => (t.owner.clone(), t.attempt, t.run.clone()),
+                Some(t) => (t.owner.clone(), t.attempt, t.run.clone(), t.conditions.clone()),
                 None => return Ok(Some(Refusal::StageMissing { stage: stage.to_string() }.render())),
             }
         };
-        match std::process::Command::new("sh").arg("-c").arg(&run).status() {
-            Ok(s) if s.success() => {}
-            Ok(s) => return Ok(Some(format!("檢查失敗（exit {}），不交件", s.code().unwrap_or(-1)))),
-            Err(e) => return Ok(Some(format!("檢查無法執行：{e}"))),
+        let quality = match Self::execute_conditions(&conditions, &run) {
+            Ok(q) => q,
+            Err(reason) => return Ok(Some(reason)),
+        };
+        if let Some(reason) = self.purify_check(order, stage) {
+            return Ok(Some(reason));
+        }
+        if let Some(reason) = self.record_quality(order, stage, quality)? {
+            return Ok(Some(reason));
         }
         let committed = self.send(Job {
             command_id: Self::next_command_id(),
@@ -1639,7 +1863,7 @@ impl Engine {
         feedback: std::sync::mpsc::SyncSender<Envelope>,
     ) -> Result<Option<String>, KernelError> {
         use crate::transitions::TaskState;
-        let (session, attempt, run) = {
+        let (session, attempt, run, conditions) = {
             let board = self.board(order);
             match board.get(stage) {
                 Some(t) => {
@@ -1654,7 +1878,7 @@ impl Engine {
                             Refusal::RunMissing { id: stage.to_string() }.render(),
                         ));
                     }
-                    (t.owner.clone(), t.attempt, t.run.clone())
+                    (t.owner.clone(), t.attempt, t.run.clone(), t.conditions.clone())
                 }
                 None => {
                     return Ok(Some(
@@ -1668,29 +1892,40 @@ impl Engine {
         std::thread::Builder::new()
             .name("work-system-proof".to_string())
             .spawn(move || {
-                let passed = match std::process::Command::new("sh")
-                    .arg("-c")
-                    .arg(&run)
-                    .status()
-                {
-                    Ok(s) => s.success(),
-                    Err(_) => false,
-                };
+                let result = Self::execute_conditions(&conditions, &run);
+                let passed = result.is_ok();
                 let _ = feedback.send(Envelope::ProofDone {
                     order: order_owned,
                     stage: stage_owned,
                     session,
                     attempt,
                     passed,
+                    quality: result.ok(),
                 });
             })
             .map_err(|e| KernelError::Io(IoFailure::from(e)))?;
         Ok(Some(format!("證明已在背景開始：{stage}")))
     }
 
-    fn on_proof_done(&mut self, order: &str, stage: &str, session: &str, attempt: u32, passed: bool) {
+    fn on_proof_done(
+        &mut self,
+        order: &str,
+        stage: &str,
+        session: &str,
+        attempt: u32,
+        passed: bool,
+        quality: Option<crate::orderdef::Quality>,
+    ) {
         use crate::transitions::TaskState;
         if !passed {
+            return;
+        }
+        if self.purify_check(order, stage).is_some() {
+            return;
+        }
+        if let Some(quality) = quality
+            && !matches!(self.record_quality(order, stage, quality), Ok(None))
+        {
             return;
         }
         let committed: Vec<String> = {
@@ -1810,9 +2045,7 @@ impl Engine {
         // The rename must reach disk before segment rotation can
         // drop the old segment the previous checkpoint pointed at.
         sync_dir(&self.dir)?;
-        if let Some(log) = self.mmaplog.as_mut() {
-            log.rotate().map_err(|e| KernelError::Checkpoint(IoFailure::message(e.to_string())))?;
-        } else if let Some(journal) = self.journal.as_mut() {
+        if let Some(journal) = self.journal.as_mut() {
             journal.reset()?;
         }
         self.since_checkpoint = 0;

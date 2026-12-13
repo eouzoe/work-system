@@ -209,7 +209,7 @@ pub fn decide_stage(stage: &str, format: &StageFormat) -> Vec<Violation> {
 /// their better direction. Heuristic scores are deliberately not
 /// part of this struct: they may trigger questions, never pass a
 /// gate, so they cannot be farmed for a ratchet proof.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Quality {
     pub passed: BTreeSet<String>,
     pub proofs: BTreeSet<String>,

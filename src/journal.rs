@@ -1,13 +1,13 @@
 //! Journal storage behind a trait (order 133 storageroot, first slice).
 //!
 //! The engine appends whole batches as text payloads and reads the
-//! full journal back for replay. Two implementations: FileJournal
-//! (the legacy journal.log path, still the on-disk fallback when no
-//! mmaplog segments exist) and MemoryJournal (volatile, for tests and
-//! embedding). The mmaplog path keeps its own watermark/rotation
-//! semantics and is not behind this trait yet.
+//! full journal back for replay. Three implementations: FileJournal
+//! (journal.log), MmapJournal (segment records; the current default
+//! whenever segments exist or the dir is fresh), and MemoryJournal
+//! (volatile, for tests and embedding). Flipping the production
+//! default from MmapJournal to FileJournal remains storageroot work.
 
-use crate::errors::KernelError;
+use crate::errors::{IoFailure, KernelError};
 use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -87,6 +87,57 @@ impl Journal for MemoryJournal {
 
     fn reset(&mut self) -> Result<(), KernelError> {
         self.buf.clear();
+        Ok(())
+    }
+}
+
+/// MmapLog behind the trait: each payload line becomes one segment
+/// record (rotation per record, as the engine flush always did).
+/// read_all is the volatile page-cache scan, so acks survive process
+/// death; power-loss durability holds past the sync_key watermark.
+pub struct MmapJournal {
+    log: crate::mmaplog::MmapLog,
+}
+
+impl MmapJournal {
+    pub fn open(dir: &Path) -> Result<Self, KernelError> {
+        Ok(Self {
+            log: crate::mmaplog::MmapLog::open(dir)
+                .map_err(|e| KernelError::FlushFailed(IoFailure::message(e.to_string())))?,
+        })
+    }
+}
+
+impl Journal for MmapJournal {
+    fn append(&mut self, payload: &str) -> Result<(), KernelError> {
+        for line in payload.lines() {
+            self.log
+                .append_with_rotate(line.as_bytes())
+                .map_err(|e| KernelError::FlushFailed(IoFailure::message(format!("mmaplog-append-failed:{e}"))))?;
+        }
+        Ok(())
+    }
+
+    fn sync(&mut self) -> Result<(), KernelError> {
+        self.log
+            .sync_key()
+            .map_err(|e| KernelError::FlushFailed(IoFailure::message(format!("mmaplog-sync-failed:{e}"))))?;
+        Ok(())
+    }
+
+    fn read_all(&self) -> String {
+        self.log
+            .recover_volatile()
+            .iter()
+            .map(|(_, p)| String::from_utf8_lossy(p).to_string())
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    fn reset(&mut self) -> Result<(), KernelError> {
+        self.log
+            .rotate()
+            .map_err(|e| KernelError::Checkpoint(IoFailure::message(e.to_string())))?;
         Ok(())
     }
 }

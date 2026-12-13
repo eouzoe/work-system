@@ -38,6 +38,12 @@ pub struct Task {
     pub change_defs: Vec<crate::orderdef::ChangeDef>,
     #[serde(default)]
     pub said: Vec<String>,
+    #[serde(default)]
+    pub touches: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quality: Option<crate::orderdef::Quality>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prev_quality: Option<crate::orderdef::Quality>,
 }
 
 impl Task {
@@ -60,6 +66,9 @@ impl Task {
             deliverables: Vec::new(),
             change_defs: Vec::new(),
             said: Vec::new(),
+            touches: Vec::new(),
+            quality: None,
+            prev_quality: None,
         }
     }
     pub fn tries(&self) -> u32 {
@@ -98,6 +107,7 @@ pub enum Refusal {
     IntentUndo { stage: String },
     FormatInvalid { stage: String, reasons: String },
     SaidUnclassified { stage: String, said: String },
+    RatchetRefused { stage: String, reasons: String },
 }
 
 impl Refusal {
@@ -131,6 +141,7 @@ impl Refusal {
             Refusal::SaidUnclassified { stage, said } => {
                 format!("{stage} 引用的 said:{said} 還沒分類，先到意圖那一側分類再建這一格")
             }
+            Refusal::RatchetRefused { stage, reasons } => format!("{stage} 品質棘輪不通過：{reasons}"),
             Refusal::UnprovenChange { id, change } => format!("{id} 變更 {change} 未經證明就不能交"),
             Refusal::IntentRejected { stage } => format!("{stage} 的派工意圖被拒（合法性或憑證不符）"),
             Refusal::IntentHeld { stage } => format!("{stage} 的派工意圖被保留，等待再確認"),
