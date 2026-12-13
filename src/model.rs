@@ -36,6 +36,8 @@ pub struct Task {
     pub deliverables: Vec<crate::orderdef::Deliverable>,
     #[serde(default, alias = "changeDefs")]
     pub change_defs: Vec<crate::orderdef::ChangeDef>,
+    #[serde(default)]
+    pub said: Vec<String>,
 }
 
 impl Task {
@@ -57,6 +59,7 @@ impl Task {
             conditions: Vec::new(),
             deliverables: Vec::new(),
             change_defs: Vec::new(),
+            said: Vec::new(),
         }
     }
     pub fn tries(&self) -> u32 {
@@ -94,6 +97,7 @@ pub enum Refusal {
     IntentHeld { stage: String },
     IntentUndo { stage: String },
     FormatInvalid { stage: String, reasons: String },
+    SaidUnclassified { stage: String, said: String },
 }
 
 impl Refusal {
@@ -124,6 +128,9 @@ impl Refusal {
             }
             Refusal::UnknownCommand { kind } => format!("未知命令：{kind}"),
             Refusal::FormatInvalid { stage, reasons } => format!("{stage} 格式不合格：{reasons}"),
+            Refusal::SaidUnclassified { stage, said } => {
+                format!("{stage} 引用的 said:{said} 還沒分類，先到意圖那一側分類再建這一格")
+            }
             Refusal::UnprovenChange { id, change } => format!("{id} 變更 {change} 未經證明就不能交"),
             Refusal::IntentRejected { stage } => format!("{stage} 的派工意圖被拒（合法性或憑證不符）"),
             Refusal::IntentHeld { stage } => format!("{stage} 的派工意圖被保留，等待再確認"),

@@ -1,4 +1,5 @@
 pub mod engine;
+pub mod intent;
 pub mod errors;
 pub mod journal;
 pub mod mcp;

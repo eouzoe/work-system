@@ -94,6 +94,19 @@ impl MmapLog {
                 return Err(LogError::Io("ftruncate failed".into()));
             }
             unsafe { libc::fsync(fd) };
+            // The directory entry itself must reach disk too, or a
+            // power loss can lose the segment file just created.
+            let dir_cpath = CString::new(dir.to_str().ok_or_else(|| LogError::Io("dir not utf8".into()))?)
+                .map_err(|e| LogError::Io(e.to_string()))?;
+            let dir_fd = unsafe { libc::open(dir_cpath.as_ptr(), libc::O_RDONLY | libc::O_DIRECTORY) };
+            if dir_fd < 0 {
+                return Err(LogError::Io("open dir for fsync failed".into()));
+            }
+            let rc = unsafe { libc::fsync(dir_fd) };
+            unsafe { libc::close(dir_fd) };
+            if rc != 0 {
+                return Err(LogError::Io("fsync dir after segment create failed".into()));
+            }
         }
         let base = unsafe {
             libc::mmap(

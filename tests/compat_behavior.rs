@@ -1,0 +1,132 @@
+//! Compatibility and scale behavior: v1 checkpoint readable,
+//! legacy journal.log replayable, board snapshot identity, and a
+//! 200-stage dependency chain walked to archive.
+
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use work_system_rust::engine::{AcceptCmd, ArchiveCmd, Command, Engine, Job, MergeCmd, OfferCmd, PlanCmd, TakeCmd};
+
+static COUNTER: AtomicU64 = AtomicU64::new(0);
+
+fn tempdir(tag: &str) -> PathBuf {
+    let n = COUNTER.fetch_add(1, Ordering::SeqCst);
+    let dir = std::env::temp_dir().join(format!("ws-compat-test-{}-{}-{}", std::process::id(), tag, n));
+    std::fs::create_dir_all(&dir).expect("create temp dir");
+    dir
+}
+
+fn job(order: &str, command_id: &str, command: Command) -> Job {
+    Job { command_id: command_id.to_string(), command, order: order.to_string() }
+}
+
+fn plan(stage: &str, needs: &[&str]) -> PlanCmd {
+    PlanCmd {
+        stage: stage.into(),
+        line: "feature".into(),
+        run: "true".into(),
+        outcome: "deliver".into(),
+        needs: needs.iter().map(|s| s.to_string()).collect(),
+        ..Default::default()
+    }
+}
+
+fn reopen(dir: &std::path::Path) -> Engine {
+    (0..50)
+        .find_map(|_| match Engine::open_no_sync(dir, 1_000_000_000) {
+            Ok(engine) => Some(engine),
+            Err(_) => {
+                std::thread::sleep(std::time::Duration::from_millis(100));
+                None
+            }
+        })
+        .expect("reopen after lock release")
+}
+
+#[test]
+fn v1_checkpoint_without_v_or_intent_still_loads() {
+    let dir = tempdir("v1cp");
+    {
+        let mut engine = Engine::open_no_sync(&dir, 1_000_000_000).expect("open engine");
+        assert!(engine.send(job("900", "p1", Command::Plan(plan("s1", &[])))).expect("plan").is_none());
+        engine.close().expect("close");
+    }
+    let cp_path = dir.join("checkpoint.json");
+    let mut value: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&cp_path).unwrap()).unwrap();
+    value.as_object_mut().unwrap().remove("v");
+    value.as_object_mut().unwrap().remove("intent");
+    std::fs::write(&cp_path, serde_json::to_string(&value).unwrap()).unwrap();
+
+    let mut reopened = reopen(&dir);
+    assert!(reopened.board("900").contains_key("s1"), "v1 checkpoint board recovered");
+    let _ = reopened.close();
+}
+
+#[test]
+fn legacy_journal_log_replays_and_survives_checkpoint() {
+    let dir = tempdir("legacy");
+    std::fs::write(
+        dir.join("journal.log"),
+        "{\"commandId\":\"p1\",\"input\":{\"line\":\"feature\",\"needs\":[],\"outcome\":\"o\",\"run\":\"cargo test\",\"stage\":\"s1\"},\"kind\":\"PlanStage\",\"order\":\"900\",\"outcome\":\"ok\",\"seq\":1,\"at\":\"2026-12-12T00:00:00.000Z\",\"type\":\"command\"}\n",
+    )
+    .unwrap();
+    let mut engine = Engine::open_no_sync(&dir, 1_000_000_000).expect("open legacy engine");
+    assert!(engine.board("900").contains_key("s1"), "v1 journal line replayed");
+    engine.close().expect("checkpoint on legacy journal");
+    drop(engine);
+
+    let mut reopened = reopen(&dir);
+    assert!(reopened.board("900").contains_key("s1"), "board preserved across legacy checkpoint");
+    let _ = reopened.close();
+}
+
+#[test]
+fn board_snapshot_identity_until_version_changes() {
+    let dir = tempdir("arc");
+    let mut engine = Engine::open_no_sync(&dir, 1_000_000_000).expect("open engine");
+    assert!(engine.send(job("900", "p1", Command::Plan(plan("s1", &[])))).expect("plan").is_none());
+    let first = engine.board("900");
+    let second = engine.board("900");
+    assert!(std::sync::Arc::ptr_eq(&first, &second), "unchanged version returns the same Arc");
+    assert!(engine.send(job("900", "p2", Command::Plan(plan("s2", &["s1"])))).expect("plan2").is_none());
+    let third = engine.board("900");
+    assert!(!std::sync::Arc::ptr_eq(&first, &third), "version change builds a new snapshot");
+    let _ = engine.close();
+}
+
+#[test]
+fn long_dependency_chain_walks_to_archive() {
+    let dir = tempdir("chain200");
+    let mut engine = Engine::open_no_sync(&dir, 1_000_000_000).expect("open engine");
+    for i in 0..200usize {
+        let prev = format!("s{}", i.wrapping_sub(1));
+        let needs: Vec<&str> = if i == 0 { vec![] } else { vec![prev.as_str()] };
+        let reply = engine
+            .send(job("900", &format!("p{i}"), Command::Plan(plan(&format!("s{i}"), &needs))))
+            .expect("plan accepted");
+        assert!(reply.is_none(), "plan s{i} accepted");
+    }
+    for i in 0..200usize {
+        let stage = format!("s{i}");
+        for (id, cmd) in [
+            (format!("o{i}"), Command::Offer(OfferCmd { stage: stage.clone(), session: "w".into(), intent: None })),
+            (format!("t{i}"), Command::Take(TakeCmd { stage: stage.clone(), session: "w".into(), attempt: 1 })),
+        ] {
+            let reply = engine.send(job("900", &id, cmd)).expect("step accepted");
+            assert!(reply.is_none(), "step {id} accepted");
+        }
+        assert!(engine.prove_and_done("900", &stage).expect("prove").is_none(), "prove s{i}");
+        for (id, cmd) in [
+            (format!("a{i}"), Command::Accept(AcceptCmd { stage: stage.clone() })),
+            (format!("m{i}"), Command::Merge(MergeCmd { stage: stage.clone(), commit: format!("merge-{i}") })),
+            (format!("arc{i}"), Command::Archive(ArchiveCmd { stage: stage.clone() })),
+        ] {
+            let reply = engine.send(job("900", &id, cmd)).expect("step accepted");
+            assert!(reply.is_none(), "step {id} accepted");
+        }
+    }
+    let board = engine.board("900");
+    assert_eq!(board.len(), 200);
+    assert!(board.values().all(|t| t.state.as_str() == "archived"), "whole chain archived");
+    let _ = engine.close();
+}

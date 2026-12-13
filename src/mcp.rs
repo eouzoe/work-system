@@ -118,6 +118,33 @@ struct ObserveParams {
 #[derive(Deserialize, JsonSchema)]
 struct EmptyParams {}
 
+#[derive(Deserialize, JsonSchema)]
+struct IntentClassifyParams {
+    said: String,
+    reading: String,
+    verdict: crate::intent::Verdict,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct IntentStatusParams {
+    spoken: Vec<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct PlanParams {
+    order: String,
+    stage: String,
+    line: String,
+    run: String,
+    outcome: String,
+    needs: Vec<String>,
+    said: Vec<String>,
+    conditions: Vec<crate::orderdef::ConditionDef>,
+    deliverables: Vec<crate::orderdef::Deliverable>,
+    #[serde(rename = "changeDefs", default)]
+    change_defs: Vec<crate::orderdef::ChangeDef>,
+}
+
 pub struct WorkServer {
     engine: EngineHandle,
 }
@@ -176,6 +203,61 @@ impl WorkServer {
     #[tool(name = "work_status", description = "看一張單的派工板（每段狀態、持有者、結果）")]
     fn work_status(&self, Parameters(p): Parameters<StatusParams>) -> String {
         self.board_text(&p.order)
+    }
+
+    #[tool(name = "work_intent_classify", description = "把一句原話分類成意圖節點（開新節點、掛既有節點、或判無關）")]
+    fn work_intent_classify(&self, Parameters(p): Parameters<IntentClassifyParams>) -> String {
+        let event = crate::intent::Event::Classified {
+            at: String::new(),
+            by: "mcp".to_string(),
+            reading: p.reading,
+            said: p.said,
+            verdict: p.verdict,
+        };
+        match self.engine.apply_intent(event) {
+            Ok(None) => "ok".to_string(),
+            Ok(Some(reason)) => reason,
+            Err(e) => e.to_string(),
+        }
+    }
+
+    #[tool(name = "work_intent_status", description = "看意圖帳：已分類幾則、開著幾個節點、還欠哪些分類與完成")]
+    fn work_intent_status(&self, Parameters(p): Parameters<IntentStatusParams>) -> String {
+        let state = self.engine.intent_state();
+        let missing = crate::intent::missing(&state, &p.spoken);
+        let mut out = format!(
+            "classified={} nodes={} open={}",
+            state.classified.len(),
+            state.nodes.len(),
+            crate::intent::open_nodes(&state).len()
+        );
+        for said in &missing.said {
+            out.push_str(&format!("\n未分類 said:{said}"));
+        }
+        for loose in &missing.loose {
+            out.push_str(&format!("\n未完成 node:{} 要{}", loose.node, loose.step));
+        }
+        out
+    }
+
+    #[tool(name = "work_plan", description = "開一個新階段（格式與原話引用先過進門檢查）")]
+    fn work_plan(&self, Parameters(p): Parameters<PlanParams>) -> String {
+        self.send(
+            &p.order,
+            Command::Plan(PlanCmd {
+                stage: p.stage,
+                line: p.line,
+                run: p.run,
+                outcome: p.outcome,
+                needs: p.needs,
+                order_title: None,
+                order_line: None,
+                conditions: p.conditions,
+                deliverables: p.deliverables,
+                change_defs: p.change_defs,
+                said: p.said,
+            }),
+        )
     }
 
     #[tool(name = "work_next", description = "列出現在能接的段")]

@@ -47,6 +47,10 @@ pub struct WireInput {
     pub deliverables: Vec<crate::orderdef::Deliverable>,
     #[serde(default, rename = "changeDefs")]
     pub change_defs: Vec<crate::orderdef::ChangeDef>,
+    #[serde(default)]
+    pub said: Vec<String>,
+    #[serde(default, rename = "intentEvent", skip_serializing_if = "Option::is_none")]
+    pub intent_event: Option<crate::intent::Event>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -99,6 +103,11 @@ struct CheckpointFile {
     orders: BTreeMap<String, SavedOrder>,
     seq: u64,
     v: u32,
+    /// Intent projection checkpoint. Default keeps pre-intent
+    /// v2 checkpoints readable (their intent side replays from
+    /// journal intent events after the checkpoint seq).
+    #[serde(default)]
+    intent: crate::intent::State,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -127,6 +136,8 @@ struct JournalLine {
     digest: String,
     #[serde(default)]
     payload: Option<CapabilityPayload>,
+    #[serde(default, rename = "intentEvent", skip_serializing_if = "Option::is_none")]
+    intent_event: Option<crate::intent::Event>,
 }
 
 struct OrderState {
@@ -185,6 +196,14 @@ pub struct PlanCmd {
     pub conditions: Vec<crate::orderdef::ConditionDef>,
     pub deliverables: Vec<crate::orderdef::Deliverable>,
     pub change_defs: Vec<crate::orderdef::ChangeDef>,
+    /// Said ids this stage answers. Admission checks every id is
+    /// already classified in the intent projection of the journal.
+    pub said: Vec<String>,
+}
+
+#[derive(Clone, Debug)]
+pub struct IntentCmd {
+    pub event: Box<crate::intent::Event>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -334,6 +353,7 @@ pub enum Command {
     Expire(ExpireCmd),
     FailMerge(FailMergeCmd),
     Retract(RetractCmd),
+    Intent(IntentCmd),
 }
 
 impl Command {
@@ -353,6 +373,7 @@ impl Command {
             Command::Expire(_) => "ExpireStage",
             Command::FailMerge(_) => "FailMerge",
             Command::Retract(_) => "RetractStage",
+            Command::Intent(_) => "IntentEvent",
         }
     }
     pub fn stage(&self) -> &str {
@@ -371,6 +392,7 @@ impl Command {
             Command::Expire(c) => &c.stage,
             Command::FailMerge(c) => &c.stage,
             Command::Retract(c) => &c.stage,
+            Command::Intent(_) => "",
         }
     }
 
@@ -407,7 +429,9 @@ impl Command {
                 wire.conditions = c.conditions.clone();
                 wire.deliverables = c.deliverables.clone();
                 wire.change_defs = c.change_defs.clone();
+                wire.said = c.said.clone();
             }
+            Command::Intent(c) => wire.intent_event = Some((*c.event).clone()),
             Command::Offer(c) => wire.session = c.session.clone(),
             Command::Take(c) => {
                 wire.session = c.session.clone();
@@ -456,7 +480,9 @@ impl Command {
                 conditions: wire.conditions,
                 deliverables: wire.deliverables,
                 change_defs: wire.change_defs,
+                said: wire.said,
             }),
+            "IntentEvent" => Command::Intent(IntentCmd { event: Box::new(wire.intent_event?) }),
             "OfferStage" => Command::Offer(OfferCmd { stage: wire.stage, session: wire.session, intent: None }),
             "TakeStage" => Command::Take(TakeCmd { stage: wire.stage, session: wire.session, attempt: wire.attempt }),
             "CommitChange" => Command::Commit(CommitCmd { stage: wire.stage, session: wire.session, attempt: wire.attempt, change: wire.change }),
@@ -491,6 +517,7 @@ pub struct Job {
 }
 
 pub struct Engine {
+    intent: crate::intent::State,
     broken: Option<KernelError>,
     capabilities: HashMap<String, Capability>,
     checkpoint_every: u64,
@@ -552,6 +579,12 @@ pub fn ct_eq(a: &[u8], b: &[u8]) -> bool {
     diff == 0
 }
 
+fn sync_dir(dir: &Path) -> Result<(), KernelError> {
+    let f = std::fs::File::open(dir)?;
+    f.sync_all()?;
+    Ok(())
+}
+
 fn load_or_create_secret(path: &Path) -> Result<Vec<u8>, KernelError> {
     use std::io::Write as _;
     use std::os::unix::fs::OpenOptionsExt;
@@ -570,6 +603,9 @@ fn load_or_create_secret(path: &Path) -> Result<Vec<u8>, KernelError> {
         Ok(mut f) => {
             f.write_all(format!("{encoded}\n").as_bytes())?;
             f.sync_all()?;
+            if let Some(parent) = path.parent() {
+                sync_dir(parent)?;
+            }
             Ok(bytes.to_vec())
         }
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
@@ -628,6 +664,7 @@ impl Engine {
             (None, Some(crate::mmaplog::MmapLog::open(dir).map_err(|e| KernelError::FlushFailed(IoFailure::message(e.to_string())))?))
         };
         let mut engine = Engine {
+            intent: crate::intent::State::default(),
             broken: None,
             capabilities: HashMap::new(),
             checkpoint_every,
@@ -665,6 +702,7 @@ impl Engine {
         }
         let secret_bytes = load_or_create_secret(&dir.join("secret"))?;
         let mut engine = Engine {
+            intent: crate::intent::State::default(),
             broken: None,
             capabilities: HashMap::new(),
             checkpoint_every,
@@ -769,7 +807,15 @@ impl Engine {
             }
             self.last_hash = record.hash.clone();
             self.seq = self.seq.max(record.seq);
-            if record.typ == "credential" {
+            if record.typ == "intent" {
+                let event = record.intent_event.clone().ok_or_else(|| {
+                    KernelError::JournalCorrupt { line: i + 1, detail: "intent record without event".to_string() }
+                })?;
+                crate::intent::apply(&mut self.intent, &event).map_err(|r| KernelError::JournalCorrupt {
+                    line: i + 1,
+                    detail: format!("intent replay refused: {}", r.render()),
+                })?;
+            } else if record.typ == "credential" {
                 let payload = record.payload.ok_or_else(|| KernelError::JournalCorrupt { line: i + 1, detail: "credential without payload".to_string() })?;
                 let key = format!("{}:{}", record.order, record.stage);
                 self.capabilities.insert(key, Capability { consumed: HashSet::new(), digest: record.digest.clone(), payload, deadline: None });
@@ -835,6 +881,7 @@ impl Engine {
             checkpoint_seq = cp.seq;
             self.seq = cp.seq;
             self.last_hash = cp.hash.clone();
+            self.intent = cp.intent.clone();
             for (order, saved) in cp.orders {
                 let mut state = OrderState::new();
                 let mut dedup = HashMap::new();
@@ -869,6 +916,7 @@ impl Engine {
 
     fn blank(dir: &Path) -> Engine {
         Engine {
+            intent: crate::intent::State::default(),
             broken: None,
             capabilities: HashMap::new(),
             checkpoint_every: 0,
@@ -1052,6 +1100,7 @@ impl Engine {
                 task.conditions = p.conditions.clone();
                 task.deliverables = p.deliverables.clone();
                 task.change_defs = p.change_defs.clone();
+                task.said = p.said.clone();
                 task.line = p.line.clone();
                 task.run = p.run.clone();
                 task.outcome = p.outcome.clone();
@@ -1089,6 +1138,7 @@ impl Engine {
             Command::Release(c) => move_task!(|t: &mut Task| release(t, &c.session, c.attempt, at, &c.reason)),
             Command::Expire(c) => move_task!(|t: &mut Task| expire(t, at, &c.reason)),
             Command::FailMerge(c) => move_task!(|t: &mut Task| merge_fail(t, at, &c.reason)),
+            Command::Intent(_) => Err(Refusal::UnknownCommand { kind: "IntentEvent".to_string() }),
             Command::Retract(_) => {
                 let task = state
                     .stages
@@ -1129,6 +1179,48 @@ impl Engine {
             return Err(self.broken.clone().unwrap());
         }
         let at = now_iso();
+        if let Command::Intent(c) = &job.command {
+            // Intent events ride the same hash-chained journal as
+            // dispatch commands, in seq order, so Plan admission
+            // reads the intent projection of the same prefix.
+            let mut event = (*c.event).clone();
+            match &mut event {
+                crate::intent::Event::Advanced { at: t, .. }
+                | crate::intent::Event::Classified { at: t, .. }
+                | crate::intent::Event::Needs { at: t, .. } => {
+                    if t.is_empty() {
+                        *t = at.clone();
+                    }
+                }
+            }
+            if let Err(refusal) = crate::intent::decide(&self.intent, &event) {
+                return Ok(Some(refusal.render()));
+            }
+            self.seq += 1;
+            let mut line = JournalLine {
+                v: 2,
+                seq: self.seq,
+                prev: self.last_hash.clone(),
+                hash: String::new(),
+                typ: "intent".to_string(),
+                order: String::new(),
+                kind: "IntentEvent".to_string(),
+                command_id: job.command_id.clone(),
+                at: at.clone(),
+                input: None,
+                outcome: Some("ok".to_string()),
+                stage: String::new(),
+                digest: String::new(),
+                payload: None,
+                intent_event: Some(event.clone()),
+            };
+            line.hash = record_hash(&line);
+            self.last_hash = line.hash.clone();
+            self.pending.push(serde_json::to_string(&line).unwrap());
+            self.since_checkpoint += 1;
+            crate::intent::evolve(&mut self.intent, &event);
+            return Ok(None);
+        }
         let gated = matches!(job.command, Command::Commit(_) | Command::HandIn(_) | Command::Release(_));
         {
             let state = self.order_state(&job.order);
@@ -1170,6 +1262,17 @@ impl Engine {
                 let state = self.order_state(&job.order);
                 state.dedup.insert(job.command_id.clone(), Some(rendered.clone()));
                 return Ok(Some(rendered));
+            }
+        }
+        if let Command::Plan(p) = &job.command {
+            for said in &p.said {
+                if !self.intent.classified.contains_key(said) {
+                    let refusal = Refusal::SaidUnclassified { stage: p.stage.clone(), said: said.clone() };
+                    let rendered = refusal.render();
+                    let state = self.order_state(&job.order);
+                    state.dedup.insert(job.command_id.clone(), Some(rendered.clone()));
+                    return Ok(Some(rendered));
+                }
             }
         }
         if matches!(job.command, Command::Archive(_)) {
@@ -1216,6 +1319,7 @@ impl Engine {
                 stage: take_stage.clone(),
                 digest: minted.digest.clone(),
                 payload: Some(minted.payload.clone()),
+                intent_event: None,
             };
             line.hash = record_hash(&line);
             self.last_hash = line.hash.clone();
@@ -1239,6 +1343,7 @@ impl Engine {
             stage: String::new(),
             digest: String::new(),
             payload: None,
+            intent_event: None,
         };
         line.hash = record_hash(&line);
         self.last_hash = line.hash.clone();
@@ -1344,6 +1449,18 @@ impl Engine {
 
     pub fn send(&mut self, job: Job) -> Result<Option<String>, KernelError> {
         self.send_batch(vec![job]).into_iter().next().unwrap_or(Ok(None))
+    }
+
+    pub fn apply_intent(&mut self, event: crate::intent::Event) -> Result<Option<String>, KernelError> {
+        self.send(Job {
+            command_id: Self::next_command_id(),
+            command: Command::Intent(IntentCmd { event: Box::new(event) }),
+            order: String::new(),
+        })
+    }
+
+    pub fn intent_state(&self) -> crate::intent::State {
+        self.intent.clone()
     }
 
     /// Mint a proven change id. Production minting happens only on
@@ -1681,6 +1798,7 @@ impl Engine {
             orders,
             seq: self.seq,
             v: 2,
+            intent: self.intent.clone(),
         };
         let tmp = self.dir.join("checkpoint.json.tmp");
         {
@@ -1689,6 +1807,9 @@ impl Engine {
             f.sync_all()?;
         }
         std::fs::rename(&tmp, self.dir.join("checkpoint.json"))?;
+        // The rename must reach disk before segment rotation can
+        // drop the old segment the previous checkpoint pointed at.
+        sync_dir(&self.dir)?;
         if let Some(log) = self.mmaplog.as_mut() {
             log.rotate().map_err(|e| KernelError::Checkpoint(IoFailure::message(e.to_string())))?;
         } else if let Some(journal) = self.journal.as_mut() {
@@ -1715,6 +1836,7 @@ pub struct EngineHandle {
     join: Option<std::thread::JoinHandle<()>>,
 }
 
+#[allow(clippy::large_enum_variant)]
 pub(crate) enum Envelope {
     Job(Job, std::sync::mpsc::Sender<Result<Option<String>, KernelError>>),
     Batch(Vec<Job>, std::sync::mpsc::Sender<Vec<Result<Option<String>, KernelError>>>),
@@ -1771,6 +1893,7 @@ pub(crate) enum Envelope {
         stage: String,
         reply: std::sync::mpsc::Sender<Option<Step>>,
     },
+    IntentState(std::sync::mpsc::Sender<crate::intent::State>),
 }
 
 const QUEUE_CAPACITY: usize = 1024;
@@ -1853,6 +1976,9 @@ impl EngineHandle {
                         Envelope::NextStep { order, stage, reply } => {
                             let _ = reply.send(core.next_step(&order, &stage));
                         }
+                        Envelope::IntentState(reply) => {
+                            let _ = reply.send(core.intent_state());
+                        }
                     }
                 }
             })
@@ -1874,6 +2000,18 @@ impl EngineHandle {
 
     pub fn send(&self, job: Job) -> Result<Option<String>, KernelError> {
         self.call(|tx| Envelope::Job(job, tx))?
+    }
+
+    pub fn apply_intent(&self, event: crate::intent::Event) -> Result<Option<String>, KernelError> {
+        self.send(Job {
+            command_id: Engine::next_command_id(),
+            command: Command::Intent(IntentCmd { event: Box::new(event) }),
+            order: String::new(),
+        })
+    }
+
+    pub fn intent_state(&self) -> crate::intent::State {
+        self.call(Envelope::IntentState).expect("engine actor stopped")
     }
 
     pub fn send_batch(&self, jobs: Vec<Job>) -> Vec<Result<Option<String>, KernelError>> {

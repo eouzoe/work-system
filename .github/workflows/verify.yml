@@ -80,6 +80,22 @@ jobs:
           quint verify --backend=tlc formal/eventchain.qnt
           quint verify --backend=tlc formal/stepflow.qnt
           quint verify --backend=tlc formal/mmaplog2.qnt
+          quint verify --backend=tlc formal/intent.qnt
+
+  verus:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download pinned Verus
+        run: |
+          set -eu
+          curl -fsSL -o verus.zip "https://github.com/verus-lang/verus/releases/download/release/0.2026.12.06.d8ac11a/verus-0.2026.12.06.d8ac11a-x86-linux.zip"
+          unzip -q verus.zip -d verus-dist
+          VERUS_BIN="$(find verus-dist -name verus -type f | head -n 1)"
+          test -n "$VERUS_BIN"
+          echo "VERUS_BIN=$VERUS_BIN" >> "$GITHUB_ENV"
+      - name: Run Verus trial proofs
+        run: "\"$VERUS_BIN\" verus/router_proof.rs"
 
   kani:
     runs-on: ubuntu-latest

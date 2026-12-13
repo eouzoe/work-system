@@ -37,7 +37,10 @@ pub enum Direction {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
+// No deny_unknown_fields here: serde does not support it together
+// with flatten, and the flattened tagged enum would then reject
+// its own tag field on deserialize (found by journal replay in
+// tests/orderdef_behavior.rs).
 pub struct ConditionDef {
     pub id: String,
     #[serde(flatten)]
@@ -282,10 +285,15 @@ pub fn ratchet_check(
 }
 
 /// Purification gate: the sandbox diff (touched paths) must stay
-/// inside the fence the task was granted. Returns the sorted
-/// touched set on success, every overreach path on failure.
+/// inside the fence the task was granted. An allowed entry ending
+/// in '/' fences the whole directory prefix; anything else is an
+/// exact path. Returns the sorted touched set on success, every
+/// overreach path on failure.
 pub fn purify(touched: &BTreeSet<String>, allowed: &BTreeSet<String>) -> Result<Vec<String>, Vec<String>> {
-    let over: Vec<String> = touched.difference(allowed).cloned().collect();
+    let inside = |path: &str| {
+        allowed.iter().any(|a| a == path || (a.ends_with('/') && path.starts_with(a.as_str())))
+    };
+    let over: Vec<String> = touched.iter().filter(|p| !inside(p)).cloned().collect();
     if over.is_empty() {
         Ok(touched.iter().cloned().collect())
     } else {
@@ -371,6 +379,85 @@ mod tests {
         assert!(violations.contains(&RatchetViolation::RegressedMetric { metric: "ir".into(), old: 100, new: 120 }));
         assert!(violations.contains(&RatchetViolation::MissingMetric { metric: "mutants-killed".into() }));
         assert!(ratchet_check(&old, &old, &dirs).is_empty());
+    }
+
+    #[test]
+    fn condition_serde_roundtrip_all_kinds() {
+        let cases = vec![
+            example("a"),
+            ConditionDef { id: "b".into(), kind: ConditionKind::Property { test: "t.rs".into(), runs: 10, seed: 7 } },
+            ConditionDef { id: "c".into(), kind: ConditionKind::Invariant { spec: "s.qnt".into() } },
+            ConditionDef { id: "d".into(), kind: ConditionKind::Trace { spec: "d.qnt".into() } },
+            ConditionDef { id: "e".into(), kind: ConditionKind::Measure { metric: "ir".into(), run: "divan".into(), direction: Direction::LowerBetter, bound: 100 } },
+            ConditionDef { id: "f".into(), kind: ConditionKind::Absence { pattern: "TODO".into(), paths: vec!["src".into()] } },
+            ConditionDef { id: "g".into(), kind: ConditionKind::Manual { why: "需要人看".into() } },
+        ];
+        for case in cases {
+            let text = serde_json::to_string(&case).expect("serialize");
+            let back: ConditionDef = serde_json::from_str(&text).expect("deserialize own output");
+            assert_eq!(back, case, "roundtrip: {text}");
+        }
+    }
+
+    #[test]
+    fn every_kind_empty_field_is_caught() {
+        let cases: Vec<(ConditionDef, &str)> = vec![
+            (ConditionDef { id: "a".into(), kind: ConditionKind::Invariant { spec: " ".into() } }, "a"),
+            (ConditionDef { id: "b".into(), kind: ConditionKind::Trace { spec: String::new() } }, "b"),
+            (ConditionDef { id: "c".into(), kind: ConditionKind::Property { test: "t.rs".into(), runs: 0, seed: 1 } }, "c"),
+            (ConditionDef { id: "d".into(), kind: ConditionKind::Measure { metric: "".into(), run: "divan".into(), direction: Direction::LowerBetter, bound: 0 } }, "d"),
+            (ConditionDef { id: "e".into(), kind: ConditionKind::Absence { pattern: "TODO".into(), paths: vec![] } }, "e"),
+            (ConditionDef { id: "f".into(), kind: ConditionKind::Absence { pattern: " ".into(), paths: vec!["src".into()] } }, "f"),
+        ];
+        for (cond, id) in cases {
+            let format = StageFormat { conditions: vec![cond], ..Default::default() };
+            let violations = decide_stage("s1", &format);
+            assert!(violations.contains(&Violation::EmptyCheck { condition: id.to_string() }), "{id}: {violations:?}");
+        }
+    }
+
+    #[test]
+    fn doc_count_variants_are_caught_and_plain_grep_is_not() {
+        for run in ["rg -c 'TODO' README.md", "grep -c TODO docs/x.md", "rg --count TODO a.md", "rg -nc TODO a.md"] {
+            let format = StageFormat {
+                conditions: vec![ConditionDef { id: "m".into(), kind: ConditionKind::Measure {
+                    metric: "docs".into(), run: run.into(), direction: Direction::LowerBetter, bound: 0 } }],
+                ..Default::default()
+            };
+            assert!(decide_stage("s1", &format).contains(&Violation::DocCountMeasure { condition: "m".into() }), "{run}");
+        }
+        let format = StageFormat {
+            conditions: vec![ConditionDef { id: "m".into(), kind: ConditionKind::Measure {
+                metric: "todos".into(), run: "rg -n TODO src/main.rs".into(), direction: Direction::LowerBetter, bound: 3 } }],
+            deliverables: vec![Deliverable { path: "src/main.rs".into(), conditions: vec!["m".into()] }],
+            ..Default::default()
+        };
+        assert!(decide_stage("s1", &format).is_empty(), "counting source hits is an execution measure, not doc count");
+    }
+
+    #[test]
+    fn unknown_field_in_deliverable_is_rejected() {
+        let bad = r#"{"path":"src/lib.rs","conditions":[],"bogus":1}"#;
+        assert!(serde_json::from_str::<Deliverable>(bad).is_err());
+        let good = r#"{"path":"src/lib.rs","conditions":[]}"#;
+        assert!(serde_json::from_str::<Deliverable>(good).is_ok());
+    }
+
+    #[test]
+    fn ratchet_unregistered_metric_is_refused() {
+        let old = Quality { metrics: [("mystery".into(), 5)].into_iter().collect(), ..Default::default() };
+        let violations = ratchet_check(&old, &old, &BTreeMap::new());
+        assert!(violations.contains(&RatchetViolation::UnregisteredMetric { metric: "mystery".into() }));
+    }
+
+    #[test]
+    fn purify_directory_prefix_fence() {
+        let touched: BTreeSet<String> =
+            ["src/a.rs".into(), "src/deep/b.rs".into(), "docs/c.md".into()].into_iter().collect();
+        let allowed: BTreeSet<String> = ["src/".into(), "docs/c.md".into()].into_iter().collect();
+        assert!(purify(&touched, &allowed).is_ok());
+        let over: BTreeSet<String> = ["srcx/a.rs".into()].into_iter().collect();
+        assert_eq!(purify(&over, &allowed).unwrap_err(), vec!["srcx/a.rs".to_string()]);
     }
 
     #[test]
