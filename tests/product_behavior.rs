@@ -65,20 +65,17 @@ fn planned_engine(dir: &Path) -> Engine {
     let offer = OfferCmd {
         stage: "s1".into(),
         session: "sess-1".into(),
-        ..Default::default()
     };
     let take = TakeCmd {
         stage: "s1".into(),
         session: "sess-1".into(),
         attempt: 1,
-        ..Default::default()
     };
     let commit = CommitCmd {
         stage: "s1".into(),
         session: "sess-1".into(),
         attempt: 1,
         change: "c1".into(),
-        ..Default::default()
     };
     let handin = HandInCmd {
         stage: commit.stage.clone(),
