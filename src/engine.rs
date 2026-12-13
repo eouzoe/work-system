@@ -1357,7 +1357,7 @@ impl Engine {
     /// mailbox never blocks on the check. The result comes back as
     /// ProofDone; on pass the actor commits (when nothing is
     /// committed yet) and hands in every committed change as proven.
-    pub fn begin_prove(
+    pub(crate) fn begin_prove(
         &mut self,
         order: &str,
         stage: &str,
