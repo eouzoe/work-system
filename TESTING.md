@@ -2,7 +2,7 @@
 
 原則：規格先行。先寫 Quint 規格和不變量，跑 `quint run` 找反例、`quint verify` 穷舉，再寫 Verus 的 requires/ensures，Rust 實作是直譯，最後用 ITF 軌跡當測試餵進去對答案。每一條設計要求至少對應一條測試，對不上的要求就是缺口，明列在缺失欄，不假裝覆蓋。
 
-現況基線（2026-12-13 實查）：產品倉測試共 68 條，`cargo test` 全綠，clippy 乾淨。TS 側 cp-lab 的 76 檔驗收測試是歷史 oracle，只作差分向量來源，不算產品證據。
+現況基線（2026-12-13 實查）：產品倉測試共 74 條，`cargo test` 全綠，clippy 乾淨。TS 側 cp-lab 的 76 檔驗收測試是歷史 oracle，只作差分向量來源，不算產品證據。
 
 ## 1. 意圖層
 
@@ -14,6 +14,7 @@
 | promoted 必須指向存在的 requirement 節點 | 單元測試 | 已有 |
 | needs 成圈被拒絕 | 單元測試建環 | 已有（含自環，Quint 模擬器先抓到此反例） |
 | 未分類與未完成（requirement 未 ordered、decision 未 recorded、correction 未 learned）被 missing 列出 | 單元測試對三種節點各一 | 已有 |
+| IntentSpec 意圖閘門（blocked/defer/ready、模糊詞、freeze 釘版） | TS 案例逐條移植 + 500 隨機形狀屬性測試；Quint intentgate.qnt typecheck+模擬 | 已有（工單 140） |
 | Quint 意圖規格 `formal/intent.qnt` typecheck + 模擬無反例 | `quint typecheck` + `quint run`（2000 軌跡） | 已有；TLC 穷舉在 CI verify job |
 | cp-lab 意圖事件庫（sqlite intent_event）384 筆匯入後折疊結果與 TS 一致 | 匯入 fixture 差分測試（252 已分類、113 節點、五種 kind 計數、29 未完成） | 已有（`tests/intent_behavior.rs` + `tests/fixtures/intent_events.jsonl`） |
 

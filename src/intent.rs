@@ -416,6 +416,289 @@ pub fn open_nodes(state: &State) -> Vec<&Node> {
     state.nodes.values().filter(|n| !is_terminal(&n.state)).collect()
 }
 
+/// IntentSpec gate (port of the predecessor tools/work/intent.ts,
+/// spec-first from formal/intentgate.qnt): guarantees must cite
+/// saids and name a checker, ambiguities split into autonomous
+/// (record an assumption and proceed) and explicit (unresolved
+/// blocks as defer), vague wording is refused outright.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum Zone {
+    Autonomous,
+    Explicit,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum CheckerKind {
+    Invariant,
+    Property,
+    Example,
+    Measure,
+    Structure,
+    Absence,
+    Trace,
+    Manual,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Guarantee {
+    pub checker: CheckerKind,
+    #[serde(rename = "checkerRef")]
+    pub checker_ref: String,
+    pub id: String,
+    #[serde(rename = "manualWhy", default, skip_serializing_if = "Option::is_none")]
+    pub manual_why: Option<String>,
+    pub source: String,
+    pub statement: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Ambiguity {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assumption: Option<String>,
+    pub id: String,
+    pub question: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolution: Option<String>,
+    pub zone: Zone,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct IntentSpec {
+    pub ambiguities: Vec<Ambiguity>,
+    pub appetite: String,
+    pub guarantees: Vec<Guarantee>,
+    pub id: String,
+    #[serde(rename = "inScope")]
+    pub in_scope: Vec<String>,
+    #[serde(rename = "outOfScope")]
+    pub out_of_scope: Vec<String>,
+    pub problem: String,
+    pub said: Vec<String>,
+    pub version: i64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GateState {
+    Blocked,
+    Defer,
+    Ready,
+}
+
+impl GateState {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            GateState::Blocked => "blocked",
+            GateState::Defer => "defer",
+            GateState::Ready => "ready",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GateResult {
+    pub state: GateState,
+    pub asks: Vec<String>,
+    pub assumptions: Vec<String>,
+    pub issues: Vec<String>,
+}
+
+const VAGUE_WORDS: [&str; 11] = [
+    "適當", "盡量", "盡可能", "正常運作", "合理", "良好", "之類", "等等", "左右", "大概", "應該",
+];
+
+fn vague_hits(where_: &str, text: &str, out: &mut Vec<String>) {
+    if VAGUE_WORDS.iter().any(|w| text.contains(w)) {
+        out.push(format!("vague:{where_}"));
+    }
+}
+
+fn duplicate_ids(ids: &[String], out: &mut Vec<String>) {
+    let mut seen: HashSet<&str> = HashSet::new();
+    for id in ids {
+        if !seen.insert(id.as_str()) {
+            out.push(format!("duplicate-id:{id}"));
+        }
+    }
+}
+
+fn is_date_shape(value: &str) -> bool {
+    let b = value.as_bytes();
+    b.len() == 10
+        && b[4] == b'-'
+        && b[7] == b'-'
+        && b.iter().enumerate().all(|(i, c)| i == 4 || i == 7 || c.is_ascii_digit())
+}
+
+fn settled(a: &Ambiguity) -> bool {
+    a.resolution.as_deref().map(|r| !r.trim().is_empty()).unwrap_or(false)
+}
+
+pub fn problems(spec: &IntentSpec) -> Vec<String> {
+    let mut issues = Vec::new();
+    vague_hits("problem", &spec.problem, &mut issues);
+    for g in &spec.guarantees {
+        vague_hits(&format!("guarantee:{}", g.id), &g.statement, &mut issues);
+    }
+    for (i, s) in spec.in_scope.iter().enumerate() {
+        vague_hits(&format!("in-scope:{i}"), s, &mut issues);
+    }
+    for (i, s) in spec.out_of_scope.iter().enumerate() {
+        vague_hits(&format!("out-of-scope:{i}"), s, &mut issues);
+    }
+    for a in &spec.ambiguities {
+        vague_hits(&format!("ambiguity:{}", a.id), &a.question, &mut issues);
+    }
+    if spec.guarantees.is_empty() {
+        issues.push("guarantees-empty".to_string());
+    }
+    if spec.in_scope.is_empty() {
+        issues.push("in-scope-empty".to_string());
+    }
+    if spec.out_of_scope.is_empty() {
+        issues.push("out-of-scope-empty".to_string());
+    }
+    if !is_date_shape(&spec.appetite) {
+        issues.push(format!("appetite-not-a-date:{}", spec.appetite));
+    }
+    duplicate_ids(&spec.guarantees.iter().map(|g| g.id.clone()).collect::<Vec<_>>(), &mut issues);
+    duplicate_ids(&spec.ambiguities.iter().map(|a| a.id.clone()).collect::<Vec<_>>(), &mut issues);
+    let said_set: HashSet<&str> = spec.said.iter().map(|s| s.as_str()).collect();
+    for g in &spec.guarantees {
+        if !said_set.contains(g.source.as_str()) {
+            issues.push(format!("guarantee-source-not-in-said:{}", g.id));
+        }
+        if g.checker_ref.trim().is_empty() {
+            issues.push(format!("unfalsifiable:{}", g.id));
+        }
+        if g.checker == CheckerKind::Manual
+            && g.manual_why.as_deref().map(|w| w.trim().is_empty()).unwrap_or(true)
+        {
+            issues.push(format!("manual-without-why:{}", g.id));
+        }
+    }
+    let out_set: HashSet<&str> = spec.out_of_scope.iter().map(|s| s.trim()).collect();
+    for s in &spec.in_scope {
+        if out_set.contains(s.trim()) {
+            issues.push(format!("scope-overlap:{}", s.trim()));
+        }
+    }
+    for a in &spec.ambiguities {
+        if a.zone == Zone::Autonomous
+            && !settled(a)
+            && a.assumption.as_deref().map(|x| x.trim().is_empty()).unwrap_or(true)
+        {
+            issues.push(format!("assumption-missing:{}", a.id));
+        }
+    }
+    issues
+}
+
+pub fn gate(spec: &IntentSpec) -> GateResult {
+    let issues = problems(spec);
+    let asks: Vec<String> = spec
+        .ambiguities
+        .iter()
+        .filter(|a| a.zone == Zone::Explicit && !settled(a))
+        .map(|a| a.id.clone())
+        .collect();
+    let assumptions: Vec<String> = spec
+        .ambiguities
+        .iter()
+        .filter(|a| a.zone == Zone::Autonomous && a.resolution.is_none())
+        .map(|a| a.id.clone())
+        .collect();
+    let state = if !issues.is_empty() {
+        GateState::Blocked
+    } else if !asks.is_empty() {
+        GateState::Defer
+    } else {
+        GateState::Ready
+    };
+    GateResult { state, asks, assumptions, issues }
+}
+
+fn canonical(value: &serde_json::Value) -> String {
+    match value {
+        serde_json::Value::Null => "null".to_string(),
+        serde_json::Value::Bool(b) => b.to_string(),
+        serde_json::Value::Number(n) => n.to_string(),
+        serde_json::Value::String(s) => serde_json::to_string(s).unwrap_or_default(),
+        serde_json::Value::Array(items) => {
+            format!("[{}]", items.iter().map(canonical).collect::<Vec<_>>().join(","))
+        }
+        serde_json::Value::Object(map) => {
+            let mut keys: Vec<&String> = map.keys().collect();
+            keys.sort();
+            format!(
+                "{{{}}}",
+                keys.iter()
+                    .map(|k| format!("{}:{}", serde_json::to_string(*k).unwrap_or_default(), canonical(&map[*k])))
+                    .collect::<Vec<_>>()
+                    .join(",")
+            )
+        }
+    }
+}
+
+pub fn freeze(spec: &IntentSpec) -> (String, i64) {
+    use sha2::{Digest, Sha256};
+    let value = serde_json::to_value(spec).unwrap_or(serde_json::Value::Null);
+    let digest = Sha256::digest(canonical(&value).as_bytes());
+    (digest.iter().map(|b| format!("{b:02x}")).collect(), spec.version)
+}
+
+pub fn same_pin(a: &IntentSpec, b: &IntentSpec) -> (bool, Vec<String>) {
+    let mut reasons = Vec::new();
+    if a.id != b.id {
+        reasons.push(format!("id-mismatch:{}!={}", a.id, b.id));
+    }
+    if a.version != b.version {
+        reasons.push(format!("version-mismatch:{}!={}", a.version, b.version));
+    }
+    if freeze(a).0 != freeze(b).0 {
+        reasons.push("content-changed".to_string());
+    }
+    let ok = reasons.is_empty();
+    (ok, reasons)
+}
+
+/// Boundary decode checks mirroring the predecessor schema:
+/// said list non-empty and well-formed, guarantee sources are
+/// said ids, slug id, version at least 1.
+pub fn validate(spec: &IntentSpec) -> Result<(), String> {
+    if spec.said.is_empty() {
+        return Err("said must not be empty".to_string());
+    }
+    let said_ok = |s: &str| {
+        s.len() == 13 && s.starts_with("said:") && s[5..].chars().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+    };
+    for s in &spec.said {
+        if !said_ok(s) {
+            return Err(format!("bad said id: {s}"));
+        }
+    }
+    for g in &spec.guarantees {
+        if !said_ok(&g.source) {
+            return Err(format!("bad guarantee source: {}", g.source));
+        }
+    }
+    let slug_ok = !spec.id.is_empty()
+        && spec.id.chars().next().map(|c| c.is_ascii_lowercase() || c.is_ascii_digit()).unwrap_or(false)
+        && spec.id.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
+    if !slug_ok {
+        return Err(format!("bad intent id: {}", spec.id));
+    }
+    if spec.version < 1 {
+        return Err(format!("version below 1: {}", spec.version));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -510,5 +793,173 @@ mod tests {
         let mut state = State::default();
         apply(&mut state, &classified).unwrap();
         assert_eq!(state.nodes["intent-model"].kind, Kind::Requirement);
+    }
+
+    fn base_spec() -> IntentSpec {
+        IntentSpec {
+            ambiguities: vec![],
+            appetite: "2026-12-31".into(),
+            guarantees: vec![Guarantee {
+                checker: CheckerKind::Example,
+                checker_ref: "tools/work/intent.test.ts".into(),
+                id: "g-ready".into(),
+                manual_why: None,
+                source: "said:23b1ab91".into(),
+                statement: "未核准的不可逆效果永不執行".into(),
+            }],
+            id: "intent-demo".into(),
+            in_scope: vec!["意圖規格與關卡".into()],
+            out_of_scope: vec!["合規內核".into()],
+            problem: "代理常誤解指令，定義不清時直接做錯".into(),
+            said: vec!["said:23b1ab91".into()],
+            version: 1,
+        }
+    }
+
+    #[test]
+    fn intentgate_ready_freeze_and_pin() {
+        let spec = base_spec();
+        let result = gate(&spec);
+        assert_eq!(result.state, GateState::Ready);
+        assert!(result.issues.is_empty());
+        let (hash, version) = freeze(&spec);
+        assert_eq!(hash.len(), 64);
+        assert!(hash.chars().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()));
+        assert_eq!(version, 1);
+        assert_eq!(freeze(&spec).0, hash, "freeze is reproducible");
+        assert_eq!(same_pin(&spec, &spec), (true, vec![]));
+        let mut changed = spec.clone();
+        changed.guarantees[0].statement = "已核準的不可逆效果才執行".into();
+        let (ok, reasons) = same_pin(&spec, &changed);
+        assert!(!ok);
+        assert!(reasons.iter().any(|r| r == "content-changed"), "{reasons:?}");
+    }
+
+    #[test]
+    fn intentgate_explicit_defer_then_resolved() {
+        let mut spec = base_spec();
+        spec.ambiguities = vec![Ambiguity {
+            assumption: None,
+            id: "a-scope".into(),
+            question: "範圍含括歷史資料嗎".into(),
+            resolution: None,
+            zone: Zone::Explicit,
+        }];
+        let result = gate(&spec);
+        assert_eq!(result.state, GateState::Defer);
+        assert_eq!(result.asks, vec!["a-scope".to_string()]);
+        assert!(result.issues.is_empty());
+        spec.ambiguities[0].resolution = Some("只含括本單之後的資料".into());
+        assert_eq!(gate(&spec).state, GateState::Ready);
+    }
+
+    #[test]
+    fn intentgate_autonomous_assumption() {
+        let mut spec = base_spec();
+        spec.ambiguities = vec![Ambiguity {
+            assumption: Some("預設用本機執行，超時再升級".into()),
+            id: "a-runner".into(),
+            question: "在哪裡執行".into(),
+            resolution: None,
+            zone: Zone::Autonomous,
+        }];
+        let result = gate(&spec);
+        assert_eq!(result.state, GateState::Ready);
+        assert_eq!(result.assumptions, vec!["a-runner".to_string()]);
+        spec.ambiguities[0].assumption = None;
+        let silent = gate(&spec);
+        assert_eq!(silent.state, GateState::Blocked);
+        assert!(silent.issues.contains(&"assumption-missing:a-runner".to_string()));
+    }
+
+    #[test]
+    fn intentgate_vague_and_exact_rule_lists() {
+        let mut vague = base_spec();
+        vague.guarantees = vec![Guarantee {
+            checker: CheckerKind::Measure,
+            checker_ref: "bench".into(),
+            id: "g-slow".into(),
+            manual_why: None,
+            source: "said:23b1ab91".into(),
+            statement: "回應時間大概不超過一秒".into(),
+        }];
+        assert_eq!(gate(&vague).issues, vec!["vague:guarantee:g-slow".to_string()]);
+
+        let mut silent = base_spec();
+        silent.ambiguities = vec![Ambiguity {
+            assumption: None,
+            id: "a-runner".into(),
+            question: "在哪裡執行".into(),
+            resolution: None,
+            zone: Zone::Autonomous,
+        }];
+        assert_eq!(gate(&silent).issues, vec!["assumption-missing:a-runner".to_string()]);
+
+        let mut overlap = base_spec();
+        overlap.out_of_scope = vec!["意圖規格與關卡".into()];
+        assert_eq!(gate(&overlap).issues, vec!["scope-overlap:意圖規格與關卡".to_string()]);
+
+        let mut orphan = base_spec();
+        orphan.guarantees[0].source = "said:4823a59d".into();
+        assert_eq!(gate(&orphan).issues, vec!["guarantee-source-not-in-said:g-ready".to_string()]);
+    }
+
+    #[test]
+    fn intentgate_validate_rejects_empty_said() {
+        let mut spec = base_spec();
+        spec.said = vec![];
+        assert!(validate(&spec).is_err());
+        assert!(validate(&base_spec()).is_ok());
+    }
+
+    #[test]
+    fn intentgate_random_shapes_single_state() {
+        let mut seed: u64 = 127;
+        let mut rnd = move || {
+            seed = (seed.wrapping_mul(1103515245).wrapping_add(12345)) % 2147483648;
+            seed as f64 / 2147483648.0
+        };
+        for _ in 0..500 {
+            let mut spec = base_spec();
+            let zone = |r: f64| if r < 0.5 { Zone::Autonomous } else { Zone::Explicit };
+            let mut a1 = Ambiguity {
+                assumption: None,
+                id: "a-one".into(),
+                question: "問題一".into(),
+                resolution: None,
+                zone: zone(rnd()),
+            };
+            if rnd() < 0.5 {
+                a1.resolution = Some("已決定".into());
+            }
+            if rnd() < 0.5 {
+                a1.assumption = Some("先這樣假設".into());
+            }
+            let mut a2 = Ambiguity {
+                assumption: None,
+                id: "a-two".into(),
+                question: "問題二".into(),
+                resolution: None,
+                zone: zone(rnd()),
+            };
+            if rnd() < 0.5 {
+                a2.resolution = Some("已決定".into());
+            }
+            spec.ambiguities = vec![a1, a2];
+            if rnd() < 0.3 {
+                spec.guarantees = vec![];
+            }
+            let result = gate(&spec);
+            assert!(matches!(result.state, GateState::Ready | GateState::Defer | GateState::Blocked));
+            for ask in &result.asks {
+                assert_eq!(spec.ambiguities.iter().find(|a| &a.id == ask).unwrap().zone, Zone::Explicit);
+            }
+            if result.state == GateState::Ready {
+                assert!(result.asks.is_empty() && result.issues.is_empty());
+            }
+            if result.state == GateState::Defer {
+                assert!(!result.asks.is_empty() && result.issues.is_empty());
+            }
+        }
     }
 }
