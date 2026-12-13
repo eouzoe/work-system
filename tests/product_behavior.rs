@@ -127,6 +127,7 @@ fn replay_journal_binary_agrees_with_library() {
     let dir = tempdir("replay");
     let mut engine = planned_engine(&dir);
     engine.close().expect("close");
+    drop(engine);
 
     let out = ProcessCommand::new(binary_path())
         .args(["replay-journal", dir.to_str().expect("utf8 path"), "900"])
