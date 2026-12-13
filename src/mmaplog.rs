@@ -17,7 +17,7 @@ fn sha256(data: &[u8]) -> [u8; 32] {
 
 #[derive(Clone, Copy)]
 struct Header {
-    gen: u64,
+    generation: u64,
     committed_len: u64,
     base_seq: u64,
 }
@@ -48,7 +48,7 @@ pub struct MmapLog {
     base: *mut u8,
     fd: i32,
     tail: usize,
-    gen: u64,
+    generation: u64,
     committed_len: u64,
     synced_len: usize,
     base_seq: u64,
@@ -122,14 +122,14 @@ impl MmapLog {
             base,
             fd,
             tail: 0,
-            gen: 0,
+            generation: 0,
             committed_len: 0,
             synced_len: 0,
             base_seq: 0,
             next_seq: 0,
         };
-        let (gen, committed, _base_seq, valid_len, count) = log.scan();
-        log.gen = gen;
+        let (generation, committed, _base_seq, valid_len, count) = log.scan();
+        log.generation = generation;
         log.committed_len = committed;
         log.synced_len = committed as usize;
         log.tail = valid_len;
@@ -151,7 +151,7 @@ impl MmapLog {
             return None;
         }
         Some(Header {
-            gen: u64::from_le_bytes(bytes[8..16].try_into().unwrap()),
+            generation: u64::from_le_bytes(bytes[8..16].try_into().unwrap()),
             committed_len: u64::from_le_bytes(bytes[16..24].try_into().unwrap()),
             base_seq: u64::from_le_bytes(bytes[24..32].try_into().unwrap()),
         })
@@ -195,10 +195,10 @@ impl MmapLog {
         let best = [self.header_at(0), self.header_at(1)]
             .into_iter()
             .flatten()
-            .max_by_key(|h| h.gen)
-            .unwrap_or(Header { gen: 0, committed_len: 0, base_seq: 0 });
+            .max_by_key(|h| h.generation)
+            .unwrap_or(Header { generation: 0, committed_len: 0, base_seq: 0 });
         let (records, valid_len) = self.scan_records(SEG_LEN - DATA_START);
-        (best.gen, best.committed_len, best.base_seq, valid_len, records.len() as u64 + best.base_seq)
+        (best.generation, best.committed_len, best.base_seq, valid_len, records.len() as u64 + best.base_seq)
     }
 
     pub fn append(&mut self, payload: &[u8]) -> Result<u64, LogError> {
@@ -240,20 +240,20 @@ impl MmapLog {
             }
             self.synced_len = target;
         }
-        let new_gen = self.gen + 1;
+        let new_gen = self.generation + 1;
         self.write_header(new_gen, committed_len)?;
-        self.gen = new_gen;
+        self.generation = new_gen;
         self.committed_len = committed_len;
         Ok(())
     }
 
-    fn write_header(&self, gen: u64, committed_len: u64) -> Result<(), LogError> {
-        let slot = (gen % 2) as usize;
+    fn write_header(&self, generation: u64, committed_len: u64) -> Result<(), LogError> {
+        let slot = (generation % 2) as usize;
         let off = slot * PAGE;
         let mut hdr = [0u8; 64];
         hdr[0..4].copy_from_slice(&HDR_MAGIC.to_le_bytes());
         hdr[4..8].copy_from_slice(&HDR_VERSION.to_le_bytes());
-        hdr[8..16].copy_from_slice(&gen.to_le_bytes());
+        hdr[8..16].copy_from_slice(&generation.to_le_bytes());
         hdr[16..24].copy_from_slice(&committed_len.to_le_bytes());
         hdr[24..32].copy_from_slice(&self.next_seq.to_le_bytes());
         let digest = sha256(&hdr[0..32]);
@@ -282,8 +282,8 @@ impl MmapLog {
         self.tail = 0;
         self.committed_len = 0;
         self.synced_len = 0;
-        self.write_header(self.gen + 1, 0)?;
-        self.gen += 1;
+        self.write_header(self.generation + 1, 0)?;
+        self.generation += 1;
         unsafe {
             libc::munmap(old_base as *mut libc::c_void, SEG_LEN);
             libc::close(old_fd);
@@ -312,8 +312,8 @@ impl MmapLog {
         records
     }
 
-    pub fn gen(&self) -> u64 {
-        self.gen
+    pub fn generation(&self) -> u64 {
+        self.generation
     }
 
     pub fn committed_len(&self) -> u64 {
