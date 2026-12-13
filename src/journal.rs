@@ -2,10 +2,9 @@
 //!
 //! The engine appends whole batches as text payloads and reads the
 //! full journal back for replay. Three implementations: FileJournal
-//! (journal.log), MmapJournal (segment records; the current default
-//! whenever segments exist or the dir is fresh), and MemoryJournal
-//! (volatile, for tests and embedding). Flipping the production
-//! default from MmapJournal to FileJournal remains storageroot work.
+//! (journal.log; the production default for fresh and legacy dirs),
+//! MmapJournal (segment records; kept for dirs that already have
+//! segments), and MemoryJournal (volatile, for tests and embedding).
 
 use crate::errors::{IoFailure, KernelError};
 use std::fs::{File, OpenOptions};
@@ -19,9 +18,6 @@ pub trait Journal: Send {
     fn read_all(&self) -> String;
     /// Drop all journaled content (called after checkpoint seals it).
     fn reset(&mut self) -> Result<(), KernelError>;
-    fn is_file_journal(&self) -> bool {
-        false
-    }
 }
 
 pub struct FileJournal {
@@ -52,10 +48,6 @@ impl Journal for FileJournal {
 
     fn read_all(&self) -> String {
         std::fs::read_to_string(&self.path).unwrap_or_default()
-    }
-
-    fn is_file_journal(&self) -> bool {
-        true
     }
 
     fn reset(&mut self) -> Result<(), KernelError> {

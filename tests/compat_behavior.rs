@@ -65,6 +65,9 @@ fn v1_checkpoint_without_v_or_intent_still_loads() {
 #[test]
 fn segment_rotation_across_checkpoints_preserves_board() {
     let dir = tempdir("rotate");
+    // Pre-create a segment so this dir opens on the mmap backend
+    // (fresh dirs now default to FileJournal).
+    drop(work_system_rust::mmaplog::MmapLog::open(&dir).unwrap());
     {
         let mut engine = Engine::open_no_sync(&dir, 1).expect("open engine");
         for i in 0..3 {
@@ -125,8 +128,8 @@ fn legacy_journal_log_replays_and_survives_checkpoint() {
     let has_segment = std::fs::read_dir(&dir)
         .map(|rd| rd.flatten().any(|e| e.file_name().to_string_lossy().starts_with("seg-")))
         .unwrap_or(false);
-    assert!(has_segment, "checkpoint migrated legacy journal into segments");
-    assert!(!dir.join("journal.log").exists(), "legacy journal.log removed after migration");
+    assert!(!has_segment, "file journal is the production default now, no segment migration");
+    assert!(dir.join("journal.log").exists(), "legacy journal.log remains the live journal");
 
     let mut reopened = reopen(&dir);
     assert!(reopened.board("900").contains_key("s1"), "board preserved across legacy checkpoint");

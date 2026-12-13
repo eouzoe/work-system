@@ -309,15 +309,14 @@ fn tampered_journal_is_not_silently_accepted() {
     let mut engine = planned_engine(&dir);
     engine.close().expect("close");
 
-    let seg = std::fs::read_dir(&dir)
-        .expect("read engine dir")
-        .flatten()
-        .map(|e| e.path())
-        .find(|p| p.file_name().map(|n| n.to_string_lossy().starts_with("seg-")).unwrap_or(false))
-        .expect("a mmaplog segment exists in a fresh engine dir");
-    let file = std::fs::OpenOptions::new().write(true).open(&seg).expect("open segment");
-    file.set_len(8192).expect("truncate segment past the header");
-    drop(file);
+    // Fresh dirs use FileJournal now; the checkpoint is the
+    // sealed state, so tampering with it must be caught by its
+    // digest instead of silently loading altered stages.
+    let cp_path = dir.join("checkpoint.json");
+    let mut text = std::fs::read_to_string(&cp_path).expect("checkpoint exists");
+    let at = text.find("handed_in").expect("checkpoint contains the handed_in state");
+    text.replace_range(at..at + "handed_in".len(), "handed_ix");
+    std::fs::write(&cp_path, text).expect("write tampered checkpoint");
 
     match Engine::open_no_sync(&dir, 1_000_000_000) {
         Err(_) => {}

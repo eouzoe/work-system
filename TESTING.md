@@ -2,7 +2,7 @@
 
 原則：規格先行。先寫 Quint 規格和不變量，跑 `quint run` 找反例、`quint verify` 穷舉，再寫 Verus 的 requires/ensures，Rust 實作是直譯，最後用 ITF 軌跡當測試餵進去對答案。每一條設計要求至少對應一條測試，對不上的要求就是缺口，明列在缺失欄，不假裝覆蓋。
 
-現況基線（2026-12-13 實查）：產品倉測試共 74 條，`cargo test` 全綠，clippy 乾淨。TS 側 cp-lab 的 76 檔驗收測試是歷史 oracle，只作差分向量來源，不算產品證據。
+現況基線（2026-12-13 實查）：產品倉測試共 75 條，`cargo test` 全綠，clippy 乾淨。TS 側 cp-lab 的 76 檔驗收測試是歷史 oracle，只作差分向量來源，不算產品證據。
 
 ## 1. 意圖層
 
@@ -32,7 +32,6 @@
 | 轉移表逐格與凍結黃金表一致 | `product_behavior` golden 測試 | 已有 |
 | 拒絕句子與 TS renderRefusal 黃金對照 | 差分測試同一備案樣本逐字比 | 已有（model 黃金測試，抓到並修掉 RepairCauseMissing 多前綴一處分歧） |
 | Quint 轉移規格 TLC 穷舉（9 份 .qnt） | CI quint verify job | 已有（formal/*.qnt + verify.yml） |
-| 意圖閘門 gate 狀態 blocked/defer/ready 三態 | Rust 意圖模組建成後補 | 缺失 |
 
 缺口：舊寫法相容洞。所有呼叫端（MCP micro、CLI、TS 日誌重播）遷移完之前，強度閘只在申報了 deliverables/changeDefs 時生效。
 
@@ -42,7 +41,7 @@
 |---|---|---|
 | 一般單 prove 後交件（run 失敗拒、空變更拒） | `product_behavior` async prove 測試 | 已有 |
 | 1500 併發 job 全部回覆不丟失（舊版 1024 截斷 bug 回歸） | 壓測整合測試 | 已有（engine 單元 drain + handle 批次 1500 全收） |
-| 信箱佇列滿時回型別化拒絕，不 hang | 有界佇列測試（待接線） | 缺失 |
+| 信箱佇列滿時回型別化拒絕，不 hang | engine 單元測試（填滿 1024 佇列後下一發回 QueueFull） | 已有 |
 | LayerFS 多會話寫入隔離評估（branch per task vs 現行 agent-build overlay） | spike：本機無 layerfs 與 docker（2026-12-13 實查），先決條件未備 | 評估項：概念已由 136 落地（overlay+sccache），是否引入產品待 spike 數據 |
 | 長依賴鏈行為（功能面） | 200 段鏈完整生命週期整合測試 | 已有（功能面）；<10ms 時間閘仍缺失 |
 | offer 時意圖閘門攔截 | `product_behavior` offer intent gate | 已有 |
@@ -56,7 +55,7 @@
 | 棘輪退化被拒（掉了的通過項、倒退的指標、消失的量測） | `orderdef` 單元測試 + 修復迴圈整合測試 | 已有：prove 逐條跑條件記錄品質，HandIn 前擋倒退，Accept 前重驗 |
 | 好品質通過棘輪（含新增量測、相等值） | 單元測試 | 已有 |
 | 未登記方向的指標被拒 | 單元測試 | 已有 |
-| 淨化：越權路徑被列出、授權內全過 | `orderdef` 單元測試 | 已有（函式），未接線到 HandIn 關口 |
+| 淨化：越權路徑被列出、授權內全過 | `orderdef` 單元測試 + prove 整合測試 | 已有（prove 前以 Take 基線比對，見 §4 purify 整合行） |
 | touches 前綴語意（授權一個目錄、變更在目錄下） | 單元測試 + prove 路徑淨化 | 部分：purify 前綴語意已測，Task 已帶 touches，prove 前以 Take 時基線比對；無基線（重啟後）或未宣告 touches 時跳過 |
 | 實作者自己 Accept 被拒 | MCP 邊界測試（worker 會話驗收自己段被拒、verifier 會話通過） | 已有（mcp_behavior） |
 | 空 changes 交件被拒、未驗證變更標籤誠實 | `product_behavior` / model 測試 | 已有（NoChanges/UnprovenChange） |
@@ -74,7 +73,7 @@
 | committed 水位為 0 時只 append 未 sync 的紀錄不被當已提交 | `mmaplog` 邊界測試 | 已有（scan_records 邊界修復：第一筆不再被放行） |
 | 段輪替回收舊段（checkpoint 先落盤同步才輪替） | engine 層整合測試（多次 checkpoint 後索引推進、重開板面完整） | 已有（compat_behavior） |
 | 目錄 fsync 三處（secret、rename、segment 建立） | 程式碼審查 + VM 斷電演練 | 已落碼：secret 建立、checkpoint rename 後、segment 建立後三處同步目錄；VM 斷電實測仍缺失 |
-| 舊版 journal.log 重播、checkpoint 遷移進 segments | v1 fixture 整合測試（斷言 segment 存在、舊檔移除、板面保留） | 已有（compat_behavior） |
+| 生產預設檔案日誌（fresh 目錄走 FileJournal，既有 segments 目錄保持 mmap） | compat 整合測試（舊 journal.log 重播保留、segment 目錄輪替） | 已有；checkpoint 帶摘要驗證，篡改檢查點被拒（product_behavior） |
 | 快照掃描：gitignore 語意與 git 一致、symlink 迴圈不懸、掃描中被刪改重試 | `snapshot` 2 條單元 + 補整合 | 部分 |
 | 空倉庫 ship、ship 中途失敗 HEAD 不變 | `product_behavior` ship materializes | 部分：成功路徑已有，失敗路徑待補 |
 | MCP 引擎目錄用絕對路徑、從子目錄啟動讀得到板面 | 整合測試換 cwd 啟動 | 缺失 |

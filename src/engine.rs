@@ -112,6 +112,11 @@ struct CheckpointFile {
     /// journal intent events after the checkpoint seq).
     #[serde(default)]
     intent: crate::intent::State,
+    /// SHA-256 of this checkpoint serialized with digest empty.
+    /// Default keeps pre-digest v2 checkpoints readable (their
+    /// integrity rests on the journal hash chain alone).
+    #[serde(default)]
+    digest: String,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -669,12 +674,13 @@ impl Engine {
             .map(|rd| rd.flatten().any(|e| e.file_name().to_string_lossy().starts_with("seg-")))
             .unwrap_or(false);
         let journal_path = dir.join("journal.log");
-        let legacy_size = std::fs::metadata(&journal_path).map(|m| m.len()).unwrap_or(0);
-        let legacy = !has_segments && legacy_size > 0;
-        let journal: Option<Box<dyn crate::journal::Journal>> = if legacy {
-            Some(Box::new(crate::journal::FileJournal::open(&journal_path)?))
-        } else {
+        // Production default is FileJournal (storageroot decision:
+        // append-only file journal + group fdatasync); dirs that
+        // already carry mmap segments stay on MmapJournal.
+        let journal: Option<Box<dyn crate::journal::Journal>> = if has_segments {
             Some(Box::new(crate::journal::MmapJournal::open(dir)?))
+        } else {
+            Some(Box::new(crate::journal::FileJournal::open(&journal_path)?))
         };
         let mut engine = Engine {
             baselines: HashMap::new(),
@@ -894,6 +900,20 @@ impl Engine {
             let cp: CheckpointFile = serde_json::from_str(&text).map_err(|e| KernelError::Io(IoFailure::message(format!("checkpoint corrupt: {e}"))))?;
             if cp.v != 2 {
                 return Err(KernelError::UnsupportedVersion { version: u64::from(cp.v) });
+            }
+            if !cp.digest.is_empty() {
+                let mut probe = cp.clone();
+                probe.digest = String::new();
+                let expect = sha256_hex(
+                    serde_json::to_string(&probe)
+                        .map_err(|e| KernelError::Io(IoFailure::message(format!("checkpoint digest compute: {e}"))))?
+                        .as_bytes(),
+                );
+                if expect != cp.digest {
+                    return Err(KernelError::Checkpoint(IoFailure::message(
+                        "checkpoint digest mismatch".to_string(),
+                    )));
+                }
             }
             checkpoint_seq = cp.seq;
             self.seq = cp.seq;
@@ -2135,7 +2155,7 @@ impl Engine {
                 },
             );
         }
-        let cp = CheckpointFile {
+        let mut cp = CheckpointFile {
             capabilities: self
                 .capabilities
                 .values()
@@ -2150,7 +2170,13 @@ impl Engine {
             seq: self.seq,
             v: 2,
             intent: self.intent.clone(),
+            digest: String::new(),
         };
+        cp.digest = sha256_hex(
+            serde_json::to_string(&cp)
+                .map_err(|e| KernelError::Checkpoint(IoFailure::message(e.to_string())))?
+                .as_bytes(),
+        );
         let tmp = self.dir.join("checkpoint.json.tmp");
         {
             let mut f = OpenOptions::new().create(true).write(true).truncate(true).open(&tmp)?;
@@ -2161,24 +2187,7 @@ impl Engine {
         // The rename must reach disk before segment rotation can
         // drop the old segment the previous checkpoint pointed at.
         sync_dir(&self.dir)?;
-        let legacy = self.journal.as_ref().map(|j| j.is_file_journal()).unwrap_or(false);
-        if legacy {
-            use crate::journal::Journal as _;
-            // One-way migration: the checkpoint above already
-            // sealed the state, so replaying the legacy lines into
-            // segments preserves the full hash chain under the
-            // production backend from here on.
-            let text = self.journal.as_ref().unwrap().read_all();
-            let mut migrated = crate::journal::MmapJournal::open(&self.dir)?;
-            if !text.trim().is_empty() {
-                let payload = if text.ends_with('\n') { text } else { format!("{text}\n") };
-                migrated.append(&payload)?;
-                migrated.sync()?;
-            }
-            self.journal = Some(Box::new(migrated));
-            let _ = std::fs::remove_file(self.dir.join("journal.log"));
-            sync_dir(&self.dir)?;
-        } else if let Some(journal) = self.journal.as_mut() {
+        if let Some(journal) = self.journal.as_mut() {
             journal.reset()?;
         }
         self.since_checkpoint = 0;
@@ -2194,7 +2203,7 @@ impl Engine {
 
 /// Production entry point: a dedicated actor thread owns the core
 /// Engine behind a bounded channel. Callers receive oneshot replies;
-/// a full queue blocks the sender (backpressure) instead of growing
+/// a full queue refuses new work with QueueFull instead of growing
 /// without bound. The core Engine remains the synchronous path used
 /// by benchmarks and unit tests.
 pub struct EngineHandle {
@@ -2360,9 +2369,17 @@ impl EngineHandle {
 
     fn call<T>(&self, make: impl FnOnce(std::sync::mpsc::Sender<T>) -> Envelope) -> Result<T, KernelError> {
         let (tx, rx) = std::sync::mpsc::channel();
-        self.sender
-            .send(make(tx))
-            .map_err(|_| KernelError::Broken(IoFailure::message("engine actor stopped".to_string())))?;
+        // Bounded mailbox refuses new work when full instead of
+        // blocking the caller: a stuck actor must not hang every
+        // session behind it (backpressure test in engine tests).
+        self.sender.try_send(make(tx)).map_err(|e| match e {
+            std::sync::mpsc::TrySendError::Full(_) => {
+                KernelError::QueueFull(IoFailure::message("engine mailbox is full".to_string()))
+            }
+            std::sync::mpsc::TrySendError::Disconnected(_) => {
+                KernelError::Broken(IoFailure::message("engine actor stopped".to_string()))
+            }
+        })?;
         rx.recv()
             .map_err(|_| KernelError::Broken(IoFailure::message("engine actor stopped".to_string())))
     }
@@ -2644,6 +2661,49 @@ mod tests {
         assert!(results.iter().all(|r| matches!(r, Ok(None))));
         assert_eq!(engine.board("900").len(), 1500);
         engine.close().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn handle_queue_full_refuses_instead_of_hanging() {
+        let dir = tmpdir("queuefull");
+        let mut handle = EngineHandle::open_no_sync(&dir, 1_000_000_000).unwrap();
+        let plan = PlanCmd { stage: "s1".into(), line: "feature".into(), run: "sleep 10".into(), outcome: "slow".into(), ..Default::default() };
+        assert!(handle.send(Job { command_id: "p1".into(), command: Command::Plan(plan), order: "900".into() }).unwrap().is_none());
+        let offer_reply = handle.send(Job {
+            command_id: "o1".into(),
+            command: Command::Offer(OfferCmd { stage: "s1".into(), session: "w".into(), intent: None }),
+            order: "900".into(),
+        });
+        assert!(offer_reply.unwrap().is_none());
+        let take_reply = handle.send(Job {
+            command_id: "t1".into(),
+            command: Command::Take(TakeCmd { stage: "s1".into(), session: "w".into(), attempt: 1 }),
+            order: "900".into(),
+        });
+        assert!(take_reply.unwrap().is_none());
+        // Occupy the actor with a 3-second sync prove.
+        let (tx, rx) = std::sync::mpsc::channel();
+        handle
+            .sender
+            .send(Envelope::ProveAndDone { order: "900".into(), stage: "s1".into(), reply: tx })
+            .unwrap();
+        // Fill the bounded mailbox while the actor is busy.
+        for _ in 0..QUEUE_CAPACITY {
+            let (btx, _brx) = std::sync::mpsc::channel();
+            handle.sender.try_send(Envelope::Board("900".into(), btx)).expect("queue has room");
+        }
+        let err = handle
+            .send(Job {
+                command_id: "overflow".into(),
+                command: Command::Offer(OfferCmd { stage: "s1".into(), session: "w2".into(), intent: None }),
+                order: "900".into(),
+            })
+            .unwrap_err();
+        assert!(matches!(err, KernelError::QueueFull(_)), "full mailbox refuses typed: {err:?}");
+        let proved = rx.recv_timeout(std::time::Duration::from_secs(30)).expect("actor finishes prove");
+        assert!(proved.unwrap().is_none(), "queued prove still completes after drain");
+        handle.close().unwrap();
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -65,6 +65,7 @@ pub enum KernelError {
     Checkpoint(IoFailure),
     FlushFailed(IoFailure),
     Broken(IoFailure),
+    QueueFull(IoFailure),
     Ship(IoFailure),
     Snapshot(IoFailure),
 }
@@ -93,6 +94,7 @@ impl fmt::Display for KernelError {
             KernelError::Checkpoint(e) => write!(f, "checkpoint failed: {e}"),
             KernelError::FlushFailed(e) => write!(f, "flush failed: {e}"),
             KernelError::Broken(e) => write!(f, "engine broken: {e}"),
+            KernelError::QueueFull(e) => write!(f, "queue full: {e}"),
             KernelError::Ship(e) => write!(f, "ship failed: {e}"),
             KernelError::Snapshot(e) => write!(f, "snapshot failed: {e}"),
         }
