@@ -3,7 +3,7 @@ use crate::model::*;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
-use std::fs::{File, OpenOptions};
+use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
@@ -480,7 +480,7 @@ pub struct Engine {
     capabilities: HashMap<String, Capability>,
     checkpoint_every: u64,
     dir: PathBuf,
-    journal: Option<File>,
+    journal: Option<Box<dyn crate::journal::Journal>>,
     mmaplog: Option<crate::mmaplog::MmapLog>,
     jobs: VecDeque<Job>,
     last_hash: String,
@@ -606,7 +606,7 @@ impl Engine {
         let legacy = !has_segments && legacy_size > 0;
         let (journal, mmaplog) = if legacy {
             (
-                Some(OpenOptions::new().create(true).append(true).open(&journal_path)?),
+                Some(Box::new(crate::journal::FileJournal::open(&journal_path)?) as Box<dyn crate::journal::Journal>),
                 None,
             )
         } else {
@@ -638,6 +638,37 @@ impl Engine {
         Ok(engine)
     }
 
+    /// Volatile-journal engine for tests and embedding: records live
+    /// in a MemoryJournal; only checkpoint.json and the secret are
+    /// persisted under dir. Reopening with open_memory recovers from
+    /// the checkpoint alone.
+    pub fn open_memory(dir: &Path, checkpoint_every: u64) -> Result<Engine, KernelError> {
+        std::fs::create_dir_all(dir)?;
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
+        }
+        let secret_bytes = load_or_create_secret(&dir.join("secret"))?;
+        let mut engine = Engine {
+            broken: None,
+            capabilities: HashMap::new(),
+            checkpoint_every,
+            dir: dir.to_path_buf(),
+            journal: Some(Box::new(crate::journal::MemoryJournal::new())),
+            mmaplog: None,
+            jobs: VecDeque::new(),
+            last_hash: ZERO_HASH.to_string(),
+            orders: HashMap::new(),
+            pending: Vec::new(),
+            secret_bytes,
+            seq: 0,
+            since_checkpoint: 0,
+            sync_key_nodes: false,
+        };
+        engine.recover()?;
+        Ok(engine)
+    }
+
     fn order_state(&mut self, order: &str) -> &mut OrderState {
         self.orders.entry(order.to_string()).or_insert_with(OrderState::new)
     }
@@ -653,6 +684,8 @@ impl Engine {
                 .map(|(_, p)| String::from_utf8_lossy(p).to_string())
                 .collect::<Vec<_>>()
                 .join("\n")
+        } else if let Some(journal) = &self.journal {
+            journal.read_all()
         } else {
             std::fs::read_to_string(self.dir.join("journal.log")).unwrap_or_default()
         }
@@ -1241,10 +1274,10 @@ impl Engine {
                     }
                 } else if let Some(journal) = self.journal.as_mut() {
                     let payload = format!("{}\n", self.pending.join("\n"));
-                    match journal.write_all(payload.as_bytes()) {
+                    match journal.append(&payload) {
                         Ok(()) => {}
                         Err(e) => {
-                            flush_error = Some(KernelError::FlushFailed(IoFailure::from(e)));
+                            flush_error = Some(KernelError::FlushFailed(IoFailure::message(e.to_string())));
                             self.broken = flush_error.clone();
                         }
                     }
@@ -1618,11 +1651,8 @@ impl Engine {
         std::fs::rename(&tmp, self.dir.join("checkpoint.json"))?;
         if let Some(log) = self.mmaplog.as_mut() {
             log.rotate().map_err(|e| KernelError::Checkpoint(IoFailure::message(e.to_string())))?;
-        } else {
-            let mut file = OpenOptions::new().write(true).truncate(true).open(self.dir.join("journal.log"))?;
-            file.write_all(&[])?;
-            drop(file);
-            self.journal = Some(OpenOptions::new().create(true).append(true).open(self.dir.join("journal.log"))?);
+        } else if let Some(journal) = self.journal.as_mut() {
+            journal.reset()?;
         }
         self.since_checkpoint = 0;
         self.last_hash = cp.hash;

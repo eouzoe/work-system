@@ -259,6 +259,30 @@ fn archive_is_gated_by_replay_verification() {
 }
 
 #[test]
+fn memory_journal_engine_replays_in_memory() {
+    let dir = tempdir("memory-journal");
+    let mut engine = Engine::open_memory(&dir, 1_000_000_000).expect("open memory engine");
+    let planned = engine
+        .send(job(
+            "900",
+            "p1",
+            Command::Plan(PlanCmd {
+                stage: "s1".into(),
+                line: "feature".into(),
+                run: "true".into(),
+                outcome: "deliver".into(),
+                ..Default::default()
+            }),
+        ))
+        .expect("send accepted");
+    assert!(planned.is_none());
+    assert_eq!(board_state(&mut engine, "900", "s1"), "ready");
+    let verified = engine.verify_replay("900").expect("memory replay verifies");
+    assert!(verified.is_none(), "memory journal replays to the live board: {verified:?}");
+    let _ = engine.close();
+}
+
+#[test]
 fn replay_journal_binary_agrees_with_library() {
     let dir = tempdir("replay");
     let mut engine = planned_engine(&dir);
