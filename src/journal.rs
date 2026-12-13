@@ -19,6 +19,9 @@ pub trait Journal: Send {
     fn read_all(&self) -> String;
     /// Drop all journaled content (called after checkpoint seals it).
     fn reset(&mut self) -> Result<(), KernelError>;
+    fn is_file_journal(&self) -> bool {
+        false
+    }
 }
 
 pub struct FileJournal {
@@ -49,6 +52,10 @@ impl Journal for FileJournal {
 
     fn read_all(&self) -> String {
         std::fs::read_to_string(&self.path).unwrap_or_default()
+    }
+
+    fn is_file_journal(&self) -> bool {
+        true
     }
 
     fn reset(&mut self) -> Result<(), KernelError> {

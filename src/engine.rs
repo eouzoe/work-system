@@ -2132,7 +2132,24 @@ impl Engine {
         // The rename must reach disk before segment rotation can
         // drop the old segment the previous checkpoint pointed at.
         sync_dir(&self.dir)?;
-        if let Some(journal) = self.journal.as_mut() {
+        let legacy = self.journal.as_ref().map(|j| j.is_file_journal()).unwrap_or(false);
+        if legacy {
+            use crate::journal::Journal as _;
+            // One-way migration: the checkpoint above already
+            // sealed the state, so replaying the legacy lines into
+            // segments preserves the full hash chain under the
+            // production backend from here on.
+            let text = self.journal.as_ref().unwrap().read_all();
+            let mut migrated = crate::journal::MmapJournal::open(&self.dir)?;
+            if !text.trim().is_empty() {
+                let payload = if text.ends_with('\n') { text } else { format!("{text}\n") };
+                migrated.append(&payload)?;
+                migrated.sync()?;
+            }
+            self.journal = Some(Box::new(migrated));
+            let _ = std::fs::remove_file(self.dir.join("journal.log"));
+            sync_dir(&self.dir)?;
+        } else if let Some(journal) = self.journal.as_mut() {
             journal.reset()?;
         }
         self.since_checkpoint = 0;

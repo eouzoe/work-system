@@ -74,6 +74,11 @@ fn legacy_journal_log_replays_and_survives_checkpoint() {
     assert!(engine.board("900").contains_key("s1"), "v1 journal line replayed");
     engine.close().expect("checkpoint on legacy journal");
     drop(engine);
+    let has_segment = std::fs::read_dir(&dir)
+        .map(|rd| rd.flatten().any(|e| e.file_name().to_string_lossy().starts_with("seg-")))
+        .unwrap_or(false);
+    assert!(has_segment, "checkpoint migrated legacy journal into segments");
+    assert!(!dir.join("journal.log").exists(), "legacy journal.log removed after migration");
 
     let mut reopened = reopen(&dir);
     assert!(reopened.board("900").contains_key("s1"), "board preserved across legacy checkpoint");

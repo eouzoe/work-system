@@ -72,7 +72,7 @@
 | committed 水位為 0 時只 append 未 sync 的紀錄不被當已提交 | `mmaplog` 邊界測試 | 部分（136 審計點名，需確認覆蓋） |
 | 段輪替不刪未被 checkpoint 覆蓋的歷史 | engine 層整合測試（大 payload 寫爆一段、不關機重開） | 缺失（審計點名） |
 | 目錄 fsync 三處（secret、rename、segment 建立） | 程式碼審查 + VM 斷電演練 | 已落碼：secret 建立、checkpoint rename 後、segment 建立後三處同步目錄；VM 斷電實測仍缺失 |
-| 舊版 journal.log 重播與 checkpoint 後板面保留 | v1 fixture 整合測試 | 已有（legacy 路徑重播+保留）；遷移到 segments 本體仍缺失，舊路徑目前原地保留 |
+| 舊版 journal.log 重播、checkpoint 遷移進 segments | v1 fixture 整合測試（斷言 segment 存在、舊檔移除、板面保留） | 已有（compat_behavior） |
 | 快照掃描：gitignore 語意與 git 一致、symlink 迴圈不懸、掃描中被刪改重試 | `snapshot` 2 條單元 + 補整合 | 部分 |
 | 空倉庫 ship、ship 中途失敗 HEAD 不變 | `product_behavior` ship materializes | 部分：成功路徑已有，失敗路徑待補 |
 | MCP 引擎目錄用絕對路徑、從子目錄啟動讀得到板面 | 整合測試換 cwd 啟動 | 缺失 |

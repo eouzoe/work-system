@@ -95,7 +95,10 @@ jobs:
           test -n "$VERUS_BIN"
           echo "VERUS_BIN=$VERUS_BIN" >> "$GITHUB_ENV"
       - name: Run Verus trial proofs
-        run: "\"$VERUS_BIN\" verus/router_proof.rs"
+        run: |
+          set -eu
+          "$VERUS_BIN" verus/router_proof.rs
+          "$VERUS_BIN" verus/ratchet_proof.rs
 
   kani:
     runs-on: ubuntu-latest
@@ -121,3 +124,19 @@ jobs:
           rustup run nightly-2026-12-12 cargo miri --version
       - run: rustup run nightly-2026-12-12 cargo miri setup
       - run: sh scripts/check-miri.sh
+
+  copy-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build and test a clean copy in its own target dir
+        run: |
+          set -eu
+          COPY="$RUNNER_TEMP/ws-copy"
+          mkdir -p "$COPY"
+          tar --exclude='./target' --exclude='./.git' --exclude='./.jj' \
+              --exclude='./.devenv' --exclude='./.work-system-rust' --exclude='./.wsrust' \
+              -cf - . | tar -xf - -C "$COPY"
+          test ! -e "$COPY/target"
+          cargo test --manifest-path "$COPY/Cargo.toml"
