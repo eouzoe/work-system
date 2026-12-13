@@ -2,7 +2,7 @@
 
 原則：規格先行。先寫 Quint 規格和不變量，跑 `quint run` 找反例、`quint verify` 穷舉，再寫 Verus 的 requires/ensures，Rust 實作是直譯，最後用 ITF 軌跡當測試餵進去對答案。每一條設計要求至少對應一條測試，對不上的要求就是缺口，明列在缺失欄，不假裝覆蓋。
 
-現況基線（2026-12-13 實查）：產品倉測試共 67 條，`cargo test` 全綠，clippy 乾淨。TS 側 cp-lab 的 76 檔驗收測試是歷史 oracle，只作差分向量來源，不算產品證據。
+現況基線（2026-12-13 實查）：產品倉測試共 68 條，`cargo test` 全綠，clippy 乾淨。TS 側 cp-lab 的 76 檔驗收測試是歷史 oracle，只作差分向量來源，不算產品證據。
 
 ## 1. 意圖層
 
@@ -25,7 +25,7 @@
 | 合法定義走完整條到歸檔 | 同上，Plan→Offer→Take→Commit→HandIn→Accept→Merge→Archive | 已有 |
 | 舊寫法（無條件申報）仍可過關 | 同上 legacy 測試 | 已有（相容洞，見缺口） |
 | 條件序列化往返七種全過 | `orderdef` 單元 roundtrip 測試 | 已有 |
-| 每種條件的空欄位都被抓 | 逐種類型單元測試 | 已有（六種類型逐一） |
+| 每種條件的空欄位都被抓、Property runs 上限 100 | 逐種類型單元測試 | 已有（六種類型逐一 + runs=0 與 runs=1000 兩界） |
 | doc-count 量測變體被拒（rg -c、grep --count、-n 混合旗標） | 單元測試枚舉寫法 | 已有（含 -nc 與非 md 的反例） |
 | 未知欄位拒絕（ConditionDef flatten 已知限制除外，明列） | 單元測試故意多寫欄位 | 部分：Deliverable/ChangeDef 有 deny，ConditionDef variant 未知欄位目前放行，缺口 |
 | 轉移表逐格與凍結黃金表一致 | `product_behavior` golden 測試 | 已有 |
@@ -94,7 +94,7 @@
 |---|---|---|
 | Quint 9 份規格 typecheck + TLC/Apalache | CI verify job | 已有 |
 | Kani harness（router route_is_total 等） | CI kani job | 已有 |
-| Verus 證 fold/decide 全稱性質 | prove 段實驗 | 缺失（進行中） |
+| Verus 證明（棘輪算術 + decide 合取核心鏡像） | CI verus job 跑 verus/*.rs | 部分：ratchet_proof 與 decide_proof 已進 CI；fold/intent 全稱證明待補 |
 | Miri 跑 unsafe 面（mmaplog raw pointer） | CI miri job（nightly 釘版） | 已有 |
 | 突變殺傷：改動行存活突變為零 | cargo-mutants --in-diff | 缺失（guard2 段） |
 | 條件強度憲法：每產物/變更至少一執行型條件 | Plan 進門 decide | 已有（申報時生效） |

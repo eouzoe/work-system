@@ -83,6 +83,7 @@ pub enum Violation {
     NoExecutionCondition { owner: String },
     DocCountMeasure { condition: String },
     ManualWithoutWhy { condition: String },
+    RunsOutOfRange { condition: String, runs: u32 },
 }
 
 impl Violation {
@@ -105,6 +106,9 @@ impl Violation {
             }
             Violation::ManualWithoutWhy { condition } => {
                 format!("人工條件 {condition} 沒寫為什麼只能人工檢查")
+            }
+            Violation::RunsOutOfRange { condition, runs } => {
+                format!("條件 {condition} 的 runs={runs} 超過上限 100，證明迴圈不許無界")
             }
         }
     }
@@ -154,6 +158,8 @@ pub fn decide_stage(stage: &str, format: &StageFormat) -> Vec<Violation> {
                 check_field(&cond.id, test, &mut out);
                 if *runs == 0 {
                     out.push(Violation::EmptyCheck { condition: cond.id.clone() });
+                } else if *runs > 100 {
+                    out.push(Violation::RunsOutOfRange { condition: cond.id.clone(), runs: *runs });
                 }
             }
             ConditionKind::Invariant { spec } | ConditionKind::Trace { spec } => {
@@ -458,6 +464,21 @@ mod tests {
         assert!(purify(&touched, &allowed).is_ok());
         let over: BTreeSet<String> = ["srcx/a.rs".into()].into_iter().collect();
         assert_eq!(purify(&over, &allowed).unwrap_err(), vec!["srcx/a.rs".to_string()]);
+    }
+
+    #[test]
+    fn runs_out_of_range_is_caught() {
+        let format = StageFormat {
+            conditions: vec![ConditionDef {
+                id: "c-prop".into(),
+                kind: ConditionKind::Property { test: "cargo test".into(), runs: 1000, seed: 1 },
+            }],
+            deliverables: vec![Deliverable { path: "src/lib.rs".into(), conditions: vec!["c-prop".into()] }],
+            ..Default::default()
+        };
+        let violations = decide_stage("s1", &format);
+        assert!(violations.contains(&Violation::RunsOutOfRange { condition: "c-prop".into(), runs: 1000 }), "{violations:?}");
+        assert_eq!(violations[0].render(), "條件 c-prop 的 runs=1000 超過上限 100，證明迴圈不許無界");
     }
 
     #[test]

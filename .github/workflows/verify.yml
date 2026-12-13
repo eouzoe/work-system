@@ -99,6 +99,7 @@ jobs:
           set -eu
           "$VERUS_BIN" verus/router_proof.rs
           "$VERUS_BIN" verus/ratchet_proof.rs
+          "$VERUS_BIN" verus/decide_proof.rs
 
   kani:
     runs-on: ubuntu-latest
