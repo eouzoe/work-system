@@ -132,7 +132,7 @@ fn async_prove_hands_in_committed_changes() {
     use work_system_rust::engine::{EngineHandle, Step};
 
     let dir = tempdir("async-prove");
-    let handle = EngineHandle::open_no_sync(&dir, 1_000_000_000).expect("open handle");
+    let mut handle = EngineHandle::open_no_sync(&dir, 1_000_000_000).expect("open handle");
     let send = |id: &str, cmd: Command| {
         let reply = handle.send(job("900", id, cmd)).expect("send accepted");
         assert!(reply.is_none(), "plain lifecycle steps return no reply payload");
