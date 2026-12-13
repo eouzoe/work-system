@@ -1274,19 +1274,19 @@ impl EngineHandle {
     }
 
     pub fn stats(&self) -> (u64, usize, usize) {
-        self.call(|tx| Envelope::Stats(tx)).expect("engine actor stopped")
+        self.call(Envelope::Stats).expect("engine actor stopped")
     }
 
     pub fn order_ids(&self) -> Vec<String> {
-        self.call(|tx| Envelope::OrderIds(tx)).expect("engine actor stopped")
+        self.call(Envelope::OrderIds).expect("engine actor stopped")
     }
 
     pub fn checkpoint(&self) -> Result<(), KernelError> {
-        self.call(|tx| Envelope::Checkpoint(tx))?
+        self.call(Envelope::Checkpoint)?
     }
 
     pub fn close(&mut self) -> Result<(), KernelError> {
-        let result = self.call(|tx| Envelope::Close(tx))?;
+        let result = self.call(Envelope::Close)?;
         if let Some(join) = self.join.take() {
             let _ = join.join();
         }
