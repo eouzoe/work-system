@@ -1100,6 +1100,160 @@ impl Engine {
         self.send_batch(vec![job]).into_iter().next().unwrap_or(Ok(None))
     }
 
+    fn next_command_id() -> String {
+        let mut b = [0u8; 8];
+        getrandom::fill(&mut b).expect("getrandom");
+        hex_encode(&b)
+    }
+
+    /// Hand in the stage's latest committed change. The owner, attempt
+    /// and change are read from the board inside the engine; when the
+    /// stage has committed nothing, the refusal is NoChanges rather
+    /// than an invented change id.
+    pub fn done_stage(&mut self, order: &str, stage: &str) -> Result<Option<String>, KernelError> {
+        let (session, attempt, change) = {
+            let board = self.board(order);
+            match board.get(stage) {
+                Some(t) => {
+                    let Some(change) = t.changes.last().cloned() else {
+                        return Ok(Some(Refusal::NoChanges { id: stage.to_string() }.render()));
+                    };
+                    (t.owner.clone(), t.attempt, change)
+                }
+                None => return Ok(Some(Refusal::StageMissing { stage: stage.to_string() }.render())),
+            }
+        };
+        self.send(Job {
+            command_id: Self::next_command_id(),
+            command: Command::HandIn(HandInCmd {
+                stage: stage.to_string(),
+                session,
+                attempt,
+                change,
+            }),
+            order: order.to_string(),
+        })
+    }
+
+    /// Accept → Merge → Archive, each step only from its legal state.
+    pub fn settle(&mut self, order: &str, stage: &str) -> Result<Option<String>, KernelError> {
+        use crate::transitions::TaskState;
+        let steps: [(TaskState, Command); 3] = [
+            (TaskState::HandedIn, Command::Accept(AcceptCmd { stage: stage.to_string() })),
+            (
+                TaskState::Merging,
+                Command::Merge(MergeCmd {
+                    stage: stage.to_string(),
+                    commit: "engine-merge".to_string(),
+                }),
+            ),
+            (TaskState::Done, Command::Archive(ArchiveCmd { stage: stage.to_string() })),
+        ];
+        for (needed, cmd) in steps {
+            let current = self.board(order).get(stage).map(|t| t.state);
+            if current == Some(needed) {
+                let reply = self.send(Job {
+                    command_id: Self::next_command_id(),
+                    command: cmd,
+                    order: order.to_string(),
+                })?;
+                if reply.is_some() {
+                    return Ok(reply);
+                }
+            }
+        }
+        match self.board(order).get(stage).map(|t| t.state) {
+            Some(TaskState::Archived) => Ok(None),
+            Some(other) => Ok(Some(format!("{stage} 現在是 {}，還不能歸檔", other.as_str()))),
+            None => Ok(Some(Refusal::StageMissing { stage: stage.to_string() }.render())),
+        }
+    }
+
+    /// Hand in, then settle, in one engine call.
+    pub fn settle_all(&mut self, order: &str, stage: &str) -> Result<Option<String>, KernelError> {
+        let done = self.done_stage(order, stage)?;
+        if done.is_some() {
+            return Ok(done);
+        }
+        self.settle(order, stage)
+    }
+
+    pub fn release_stage(&mut self, order: &str, stage: &str, session: &str, reason: &str) -> Result<Option<String>, KernelError> {
+        let attempt = {
+            let board = self.board(order);
+            match board.get(stage) {
+                Some(t) => t.attempt,
+                None => return Ok(Some(Refusal::StageMissing { stage: stage.to_string() }.render())),
+            }
+        };
+        self.send(Job {
+            command_id: Self::next_command_id(),
+            command: Command::Release(ReleaseCmd {
+                stage: stage.to_string(),
+                session: session.to_string(),
+                attempt,
+                reason: reason.to_string(),
+            }),
+            order: order.to_string(),
+        })
+    }
+
+    /// Run the stage's recorded check, then commit and hand in on
+    /// success. Runs synchronously on the actor thread (mailbox waits);
+    /// asynchronous proof execution is the Step interpreter's job.
+    pub fn prove_and_done(&mut self, order: &str, stage: &str) -> Result<Option<String>, KernelError> {
+        let (session, attempt, run) = {
+            let board = self.board(order);
+            match board.get(stage) {
+                Some(t) => (t.owner.clone(), t.attempt, t.run.clone()),
+                None => return Ok(Some(Refusal::StageMissing { stage: stage.to_string() }.render())),
+            }
+        };
+        match std::process::Command::new("sh").arg("-c").arg(&run).status() {
+            Ok(s) if s.success() => {}
+            Ok(s) => return Ok(Some(format!("檢查失敗（exit {}），不交件", s.code().unwrap_or(-1)))),
+            Err(e) => return Ok(Some(format!("檢查無法執行：{e}"))),
+        }
+        let committed = self.send(Job {
+            command_id: Self::next_command_id(),
+            command: Command::Commit(CommitCmd {
+                stage: stage.to_string(),
+                session: session.clone(),
+                attempt,
+                change: "micro-done".to_string(),
+            }),
+            order: order.to_string(),
+        })?;
+        if committed.is_some() {
+            return Ok(committed);
+        }
+        self.send(Job {
+            command_id: Self::next_command_id(),
+            command: Command::HandIn(HandInCmd {
+                stage: stage.to_string(),
+                session,
+                attempt,
+                change: "micro-done".to_string(),
+            }),
+            order: order.to_string(),
+        })
+    }
+
+    /// Ready stages across orders, optionally filtered by line,
+    /// formatted for display at the edge.
+    pub fn ready_lines(&mut self, line: &str) -> Vec<String> {
+        let mut out = Vec::new();
+        for order in self.order_ids() {
+            let board = self.board(&order);
+            for t in board.values() {
+                if t.state.as_str() == "ready" && (line.is_empty() || t.line == line) {
+                    out.push(format!("{order}:{} ready", t.id));
+                }
+            }
+        }
+        out
+    }
+
     pub fn stats(&self) -> (u64, usize, usize) {
         let stages = self.orders.values().map(|s| s.stages.len()).sum();
         (self.seq, self.orders.len(), stages)
@@ -1195,6 +1349,37 @@ enum Envelope {
     OrderIds(std::sync::mpsc::Sender<Vec<String>>),
     Checkpoint(std::sync::mpsc::Sender<Result<(), KernelError>>),
     Close(std::sync::mpsc::Sender<Result<(), KernelError>>),
+    DoneStage {
+        order: String,
+        stage: String,
+        reply: std::sync::mpsc::Sender<Result<Option<String>, KernelError>>,
+    },
+    Settle {
+        order: String,
+        stage: String,
+        reply: std::sync::mpsc::Sender<Result<Option<String>, KernelError>>,
+    },
+    SettleAll {
+        order: String,
+        stage: String,
+        reply: std::sync::mpsc::Sender<Result<Option<String>, KernelError>>,
+    },
+    ReleaseStage {
+        order: String,
+        stage: String,
+        session: String,
+        reason: String,
+        reply: std::sync::mpsc::Sender<Result<Option<String>, KernelError>>,
+    },
+    ProveAndDone {
+        order: String,
+        stage: String,
+        reply: std::sync::mpsc::Sender<Result<Option<String>, KernelError>>,
+    },
+    ReadyLines {
+        line: String,
+        reply: std::sync::mpsc::Sender<Vec<String>>,
+    },
 }
 
 const QUEUE_CAPACITY: usize = 1024;
@@ -1236,6 +1421,30 @@ impl EngineHandle {
                         Envelope::Close(reply) => {
                             let _ = reply.send(core.close());
                             break;
+                        }
+                        Envelope::DoneStage { order, stage, reply } => {
+                            let _ = reply.send(core.done_stage(&order, &stage));
+                        }
+                        Envelope::Settle { order, stage, reply } => {
+                            let _ = reply.send(core.settle(&order, &stage));
+                        }
+                        Envelope::SettleAll { order, stage, reply } => {
+                            let _ = reply.send(core.settle_all(&order, &stage));
+                        }
+                        Envelope::ReleaseStage {
+                            order,
+                            stage,
+                            session,
+                            reason,
+                            reply,
+                        } => {
+                            let _ = reply.send(core.release_stage(&order, &stage, &session, &reason));
+                        }
+                        Envelope::ProveAndDone { order, stage, reply } => {
+                            let _ = reply.send(core.prove_and_done(&order, &stage));
+                        }
+                        Envelope::ReadyLines { line, reply } => {
+                            let _ = reply.send(core.ready_lines(&line));
                         }
                     }
                 }
@@ -1283,6 +1492,56 @@ impl EngineHandle {
 
     pub fn checkpoint(&self) -> Result<(), KernelError> {
         self.call(Envelope::Checkpoint)?
+    }
+
+    pub fn done_stage(&self, order: &str, stage: &str) -> Result<Option<String>, KernelError> {
+        self.call(|tx| Envelope::DoneStage {
+            order: order.to_string(),
+            stage: stage.to_string(),
+            reply: tx,
+        })?
+    }
+
+    pub fn settle(&self, order: &str, stage: &str) -> Result<Option<String>, KernelError> {
+        self.call(|tx| Envelope::Settle {
+            order: order.to_string(),
+            stage: stage.to_string(),
+            reply: tx,
+        })?
+    }
+
+    pub fn settle_all(&self, order: &str, stage: &str) -> Result<Option<String>, KernelError> {
+        self.call(|tx| Envelope::SettleAll {
+            order: order.to_string(),
+            stage: stage.to_string(),
+            reply: tx,
+        })?
+    }
+
+    pub fn release_stage(&self, order: &str, stage: &str, session: &str, reason: &str) -> Result<Option<String>, KernelError> {
+        self.call(|tx| Envelope::ReleaseStage {
+            order: order.to_string(),
+            stage: stage.to_string(),
+            session: session.to_string(),
+            reason: reason.to_string(),
+            reply: tx,
+        })?
+    }
+
+    pub fn prove_and_done(&self, order: &str, stage: &str) -> Result<Option<String>, KernelError> {
+        self.call(|tx| Envelope::ProveAndDone {
+            order: order.to_string(),
+            stage: stage.to_string(),
+            reply: tx,
+        })?
+    }
+
+    pub fn ready_lines(&self, line: &str) -> Vec<String> {
+        self.call(|tx| Envelope::ReadyLines {
+            line: line.to_string(),
+            reply: tx,
+        })
+        .expect("engine actor stopped")
     }
 
     pub fn close(&mut self) -> Result<(), KernelError> {

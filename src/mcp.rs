@@ -128,16 +128,7 @@ impl WorkServer {
     #[tool(name = "work_next", description = "列出現在能接的段")]
     fn work_next(&self, Parameters(p): Parameters<NextParams>) -> String {
         let line = p.line.clone().unwrap_or_default();
-        let engine = &self.engine;
-        let mut lines = Vec::new();
-        for order in engine.order_ids() {
-            let board = engine.board(&order);
-            for t in board.values() {
-                if t.state.as_str() == "ready" && (line.is_empty() || t.line == line) {
-                    lines.push(format!("{order}:{} ready", t.id));
-                }
-            }
-        }
+        let lines = self.engine.ready_lines(&line);
         if lines.is_empty() {
             "（目前沒有能接的段）".to_string()
         } else {
@@ -180,48 +171,20 @@ impl WorkServer {
 
     #[tool(name = "work_done", description = "交件（照任務驗收，通過才收）")]
     fn work_done(&self, Parameters(p): Parameters<OrderStage>) -> String {
-        let (session, attempt, change) = {
-            let engine = &self.engine;
-            let board = engine.board(&p.order);
-            match board.get(&p.stage) {
-                Some(t) => (
-                    t.owner.clone(),
-                    t.attempt,
-                    t.changes.last().cloned().unwrap_or_else(|| "done".to_string()),
-                ),
-                None => return Refusal::StageMissing { stage: p.stage.clone() }.render(),
-            }
-        };
-        self.send(
-            &p.order,
-            Command::HandIn(HandInCmd {
-                stage: p.stage.clone(),
-                session,
-                attempt,
-                change,
-            }),
-        )
+        match self.engine.done_stage(&p.order, &p.stage) {
+            Ok(None) => "ok".to_string(),
+            Ok(Some(reason)) => reason,
+            Err(e) => e.to_string(),
+        }
     }
 
     #[tool(name = "work_release", description = "把手上的段退回待做（要理由）")]
     fn work_release(&self, Parameters(p): Parameters<ReleaseParams>) -> String {
-        let attempt = {
-            let engine = &self.engine;
-            let board = engine.board(&p.order);
-            match board.get(&p.stage) {
-                Some(t) => t.attempt,
-                None => return Refusal::StageMissing { stage: p.stage.clone() }.render(),
-            }
-        };
-        self.send(
-            &p.order,
-            Command::Release(ReleaseCmd {
-                stage: p.stage.clone(),
-                session: p.session.clone(),
-                attempt,
-                reason: p.reason.clone(),
-            }),
-        )
+        match self.engine.release_stage(&p.order, &p.stage, &p.session, &p.reason) {
+            Ok(None) => "ok".to_string(),
+            Ok(Some(reason)) => reason,
+            Err(e) => e.to_string(),
+        }
     }
 
     #[tool(name = "work_accept", description = "驗收已交件的段")]
@@ -231,16 +194,20 @@ impl WorkServer {
 
     #[tool(name = "work_archive", description = "歸檔已合併的段")]
     fn work_archive(&self, Parameters(p): Parameters<OrderStage>) -> String {
-        self.settle_inner(&p.order, &p.stage)
+        match self.engine.settle(&p.order, &p.stage) {
+            Ok(None) => "ok".to_string(),
+            Ok(Some(reason)) => reason,
+            Err(e) => e.to_string(),
+        }
     }
 
     #[tool(name = "work_settle", description = "一次走完交件→驗收→歸檔")]
     fn work_settle(&self, Parameters(p): Parameters<OrderStage>) -> String {
-        let done = self.work_done(Parameters(OrderStage { order: p.order.clone(), stage: p.stage.clone() }));
-        if done != "ok" {
-            return done;
+        match self.engine.settle_all(&p.order, &p.stage) {
+            Ok(None) => "ok".to_string(),
+            Ok(Some(reason)) => reason,
+            Err(e) => e.to_string(),
         }
-        self.settle_inner(&p.order, &p.stage)
     }
 
     #[tool(name = "work_doctor", description = "驗證一個專案設定是否就位（doctor）")]
@@ -308,41 +275,11 @@ impl WorkServer {
 
     #[tool(name = "micro_done", description = "完成一顆微任務（跑指定檢查，通過才驗收入庫）")]
     fn micro_done(&self, Parameters(p): Parameters<MicroDoneParams>) -> String {
-        let (session, attempt, run) = {
-            let engine = &self.engine;
-            let board = engine.board("micro");
-            match board.get(&p.slug) {
-                Some(t) => (t.owner.clone(), t.attempt, t.run.clone()),
-                None => return Refusal::StageMissing { stage: p.slug.clone() }.render(),
-            }
-        };
-        let status = std::process::Command::new("sh").arg("-c").arg(&run).status();
-        match status {
-            Ok(s) if s.success() => {}
-            Ok(s) => return format!("檢查失敗（exit {}），不交件", s.code().unwrap_or(-1)),
-            Err(e) => return format!("檢查無法執行：{e}"),
+        match self.engine.prove_and_done("micro", &p.slug) {
+            Ok(None) => "ok".to_string(),
+            Ok(Some(reason)) => reason,
+            Err(e) => e.to_string(),
         }
-        let committed = self.send(
-            "micro",
-            Command::Commit(CommitCmd {
-                stage: p.slug.clone(),
-                session: session.clone(),
-                attempt,
-                change: "micro-done".into(),
-            }),
-        );
-        if committed != "ok" {
-            return committed;
-        }
-        self.send(
-            "micro",
-            Command::HandIn(HandInCmd {
-                stage: p.slug.clone(),
-                session,
-                attempt,
-                change: "micro-done".into(),
-            }),
-        )
     }
 
     #[tool(name = "micro_list", description = "列出進行中的微任務")]
@@ -378,40 +315,6 @@ impl WorkServer {
             }
         }
         text
-    }
-}
-
-impl WorkServer {
-    fn settle_inner(&self, order: &str, stage: &str) -> String {
-        for cmd in [
-            Command::Accept(AcceptCmd { stage: stage.to_string() }),
-            Command::Merge(MergeCmd { stage: stage.to_string(), commit: "mcp-merge".into() }),
-            Command::Archive(ArchiveCmd { stage: stage.to_string() }),
-        ] {
-            let state = {
-                let engine = &self.engine;
-                engine.board(order).get(stage).map(|t| t.state.as_str().to_string())
-            };
-            let need = matches!(
-                (&cmd, state.as_deref()),
-                (Command::Accept(_), Some("handed_in")) | (Command::Merge(_), Some("merging")) | (Command::Archive(_), Some("done"))
-            );
-            if need {
-                let r = self.send(order, cmd);
-                if r != "ok" {
-                    return r;
-                }
-            }
-        }
-        let state = {
-            let engine = &self.engine;
-            engine.board(order).get(stage).map(|t| t.state.as_str().to_string())
-        };
-        match state.as_deref() {
-            Some("archived") => "ok".to_string(),
-            Some(other) => format!("{stage} 現在是 {other}，還不能歸檔"),
-            None => Refusal::StageMissing { stage: stage.to_string() }.render(),
-        }
     }
 }
 
