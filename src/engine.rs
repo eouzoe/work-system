@@ -1560,7 +1560,7 @@ pub struct EngineHandle {
     join: Option<std::thread::JoinHandle<()>>,
 }
 
-enum Envelope {
+pub(crate) enum Envelope {
     Job(Job, std::sync::mpsc::Sender<Result<Option<String>, KernelError>>),
     Batch(Vec<Job>, std::sync::mpsc::Sender<Vec<Result<Option<String>, KernelError>>>),
     Board(String, std::sync::mpsc::Sender<std::sync::Arc<BTreeMap<String, Task>>>),
