@@ -2,7 +2,7 @@
 
 原則：規格先行。先寫 Quint 規格和不變量，跑 `quint run` 找反例、`quint verify` 穷舉，再寫 Verus 的 requires/ensures，Rust 實作是直譯，最後用 ITF 軌跡當測試餵進去對答案。每一條設計要求至少對應一條測試，對不上的要求就是缺口，明列在缺失欄，不假裝覆蓋。
 
-現況基線（2026-12-13 實查）：產品倉測試共 61 條，`cargo test` 全綠，clippy 乾淨。TS 側 cp-lab 的 76 檔驗收測試是歷史 oracle，只作差分向量來源，不算產品證據。
+現況基線（2026-12-13 實查）：產品倉測試共 65 條，`cargo test` 全綠，clippy 乾淨。TS 側 cp-lab 的 76 檔驗收測試是歷史 oracle，只作差分向量來源，不算產品證據。
 
 ## 1. 意圖層
 
@@ -51,12 +51,12 @@
 
 | 測試 | 怎麼測 | 現況 |
 |---|---|---|
-| 棘輪退化被拒（掉了的通過項、倒退的指標、消失的量測） | `orderdef` 單元測試 | 已有（函式），未接線到 Accept 關口 |
+| 棘輪退化被拒（掉了的通過項、倒退的指標、消失的量測） | `orderdef` 單元測試 + 修復迴圈整合測試 | 已有：prove 逐條跑條件記錄品質，HandIn 前擋倒退，Accept 前重驗 |
 | 好品質通過棘輪（含新增量測、相等值） | 單元測試 | 已有 |
 | 未登記方向的指標被拒 | 單元測試 | 已有 |
 | 淨化：越權路徑被列出、授權內全過 | `orderdef` 單元測試 | 已有（函式），未接線到 HandIn 關口 |
-| touches 前綴語意（授權一個目錄、變更在目錄下） | 單元測試 | 已有（purify 函式：結尾 / 為目錄前綴）；接線到 HandIn 仍缺失，Task 尚無 touches 欄位 |
-| 實作者自己 Accept 被拒（憑證範圍不含 Accept） | 整合測試換會話驗收 | 缺失（分角色憑證在 security2 節） |
+| touches 前綴語意（授權一個目錄、變更在目錄下） | 單元測試 + prove 路徑淨化 | 部分：purify 前綴語意已測，Task 已帶 touches，prove 前以 Take 時基線比對；無基線（重啟後）或未宣告 touches 時跳過 |
+| 實作者自己 Accept 被拒 | MCP 邊界測試（worker 會話驗收自己段被拒、verifier 會話通過） | 已有（mcp_behavior） |
 | 空 changes 交件被拒、未驗證變更標籤誠實 | `product_behavior` / model 測試 | 已有（NoChanges/UnprovenChange） |
 | 歸檔前重播不一致被拒 | `product_behavior` archive gated by replay | 已有 |
 
@@ -115,7 +115,7 @@
 | 測試 | 怎麼測 | 現況 |
 |---|---|---|
 | MCP 握手協議 2026-07-28、tools/list schema 與型別一致 | 協定整合測試 | 部分（binary contract lookup 已有） |
-| 未知工具、缺欄位、超大參數回 JSON-RPC 錯誤不 panic | MCP 邊界測試 | 已有（未知工具與缺欄位，mcp_behavior；超大參數待補） |
+| 未知工具、缺欄位、超大參數回 JSON-RPC 錯誤不 panic | MCP 邊界測試 | 已有（mcp_behavior：未知工具、缺欄位、1MB 參數都回應且服務不死） |
 | 會話字串偽造冒名被拒（sender-constrained） | 對抗測試 | 缺失（security2 段） |
 | 證據自報數字被拒（measured 必須來自 runner 輸出雜湊） | 對抗測試 | 缺失 |
 | 秘鑰檔競態、0600 權限、HMAC 常數時間比較 | `engine` 單元 + 檔案權限斷言 | 部分（security 已落，競態測試待補） |
@@ -125,4 +125,4 @@
 | 測試 | 怎麼測 | 現況 |
 |---|---|---|
 | 全新目錄 classify→建單→接單→prove→驗收→歸檔→重啟程序自舉恢復 | binary MCP stdio 全程測試 | 已有（mcp_behavior；驗收與實作同會話的分角色拒絕仍缺失） |
-| 乾淨克隆複製資料夾可建置、測試在獨立 target 上簽證 | 複本建置整合測試（132 shipgen 修復） | 缺失（產品倉複本測試待建） |
+| 乾淨克隆複製資料夾可建置、測試在獨立 target 上簽證 | 複本建置實跑（2026-12-13 複製原始碼到乾淨目錄、用複本自己的 target 跑全套全綠） | 部分：手動實證已有，自動化進測試套件仍缺失 |

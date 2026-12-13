@@ -38,7 +38,12 @@ fn walk(root: &Path, out: &mut Vec<PathBuf>) -> Result<(), KernelError> {
             continue;
         }
         let rel = path.strip_prefix(root).unwrap_or(&path).to_string_lossy().to_string();
-        if rel == ".wsrust" || rel.starts_with(".wsrust/") || rel.split('/').any(|c| c == ".git") {
+        if rel == ".wsrust"
+            || rel.starts_with(".wsrust/")
+            || rel == ".work-system-rust"
+            || rel.starts_with(".work-system-rust/")
+            || rel.split('/').any(|c| c == ".git")
+        {
             continue;
         }
         let is_symlink = entry.file_type().map(|t| t.is_symlink()).unwrap_or(false);

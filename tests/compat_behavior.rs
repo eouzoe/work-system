@@ -117,7 +117,7 @@ fn long_dependency_chain_walks_to_archive() {
         }
         assert!(engine.prove_and_done("900", &stage).expect("prove").is_none(), "prove s{i}");
         for (id, cmd) in [
-            (format!("a{i}"), Command::Accept(AcceptCmd { stage: stage.clone() })),
+            (format!("a{i}"), Command::Accept(AcceptCmd { stage: stage.clone(), session: String::new() })),
             (format!("m{i}"), Command::Merge(MergeCmd { stage: stage.clone(), commit: format!("merge-{i}") })),
             (format!("arc{i}"), Command::Archive(ArchiveCmd { stage: stage.clone() })),
         ] {

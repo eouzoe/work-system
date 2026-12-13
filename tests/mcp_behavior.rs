@@ -143,6 +143,23 @@ fn mcp_stdio_full_self_hosted_lifecycle() {
         "missing fields are an error, not a crash: {missing}"
     );
 
+    // Boundary: a 1MB outcome field must get an answer, not a dead server.
+    let huge = "x".repeat(1_000_000);
+    let huge_response = mcp.call(
+        "work_plan",
+        serde_json::json!({
+            "order": "boot-1", "stage": "huge", "line": "feature", "run": "true",
+            "outcome": huge, "needs": [], "said": [], "conditions": [],
+            "deliverables": [], "changeDefs": []
+        }),
+    );
+    assert!(
+        huge_response.get("result").is_some() || huge_response.get("error").is_some(),
+        "oversized call answered: {huge_response:?}"
+    );
+    let still_alive = mcp.rpc("tools/list", serde_json::json!({}));
+    assert!(still_alive.get("result").is_some(), "server alive after oversized call");
+
     // Intent side first: classify the said this order answers.
     let classified = mcp.call_text(
         "work_intent_classify",
@@ -164,7 +181,7 @@ fn mcp_stdio_full_self_hosted_lifecycle() {
             "outcome": "deliver",
             "needs": [],
             "said": ["bbbb0002"],
-            "conditions": [{"id": "c-test", "kind": "example", "run": "true"}],
+            "conditions": [{"id": "c-test", "kind": "example", "run": "echo hello-from-proof && true"}],
             "deliverables": [{"path": "src/lib.rs", "conditions": ["c-test"]}],
             "changeDefs": [{"title": "落碼", "conditions": ["c-test"]}]
         }),
@@ -187,8 +204,10 @@ fn mcp_stdio_full_self_hosted_lifecycle() {
     }
     assert!(status.contains("handed_in"), "background prove handed in: {status}");
 
-    assert_eq!(mcp.call_text("work_accept", serde_json::json!({"order": "boot-1", "stage": "impl"})), "ok");
-    assert_eq!(mcp.call_text("work_archive", serde_json::json!({"order": "boot-1", "stage": "impl"})), "ok");
+    let self_accept = mcp.call_text("work_accept", serde_json::json!({"order": "boot-1", "stage": "impl", "session": "worker-1"}));
+    assert!(self_accept.contains("不能自己驗收"), "self-accept refused through MCP: {self_accept}");
+    assert_eq!(mcp.call_text("work_accept", serde_json::json!({"order": "boot-1", "stage": "impl", "session": "verifier-1"})), "ok");
+    assert_eq!(mcp.call_text("work_archive", serde_json::json!({"order": "boot-1", "stage": "impl", "session": "verifier-1"})), "ok");
     let status = mcp.call_text("work_status", serde_json::json!({"order": "boot-1"}));
     assert!(status.contains("archived"), "archived through MCP: {status}");
 

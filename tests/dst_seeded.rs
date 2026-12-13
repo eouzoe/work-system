@@ -133,7 +133,7 @@ fn run_seed(seed: u64) {
                     attempt: 1,
                     changes: vec![engine.mint_proven(change.clone())],
                 }),
-                5 => Command::Accept(AcceptCmd { stage: stage.clone() }),
+                5 => Command::Accept(AcceptCmd { stage: stage.clone(), session: String::new() }),
                 6 => Command::Merge(MergeCmd { stage: stage.clone(), commit: format!("merge-{stage}") }),
                 _ => Command::Archive(ArchiveCmd { stage: stage.clone() }),
             };

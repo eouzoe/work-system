@@ -108,6 +108,7 @@ pub enum Refusal {
     FormatInvalid { stage: String, reasons: String },
     SaidUnclassified { stage: String, said: String },
     RatchetRefused { stage: String, reasons: String },
+    SelfAccept { stage: String, session: String },
 }
 
 impl Refusal {
@@ -142,6 +143,9 @@ impl Refusal {
                 format!("{stage} 引用的 said:{said} 還沒分類，先到意圖那一側分類再建這一格")
             }
             Refusal::RatchetRefused { stage, reasons } => format!("{stage} 品質棘輪不通過：{reasons}"),
+            Refusal::SelfAccept { stage, session } => {
+                format!("{stage} 是 {session} 自己做的，不能自己驗收，請換一個會話來驗")
+            }
             Refusal::UnprovenChange { id, change } => format!("{id} 變更 {change} 未經證明就不能交"),
             Refusal::IntentRejected { stage } => format!("{stage} 的派工意圖被拒（合法性或憑證不符）"),
             Refusal::IntentHeld { stage } => format!("{stage} 的派工意圖被保留，等待再確認"),

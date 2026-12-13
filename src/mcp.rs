@@ -131,6 +131,11 @@ struct IntentStatusParams {
 }
 
 #[derive(Deserialize, JsonSchema)]
+struct IntentImportParams {
+    events: Vec<crate::intent::Event>,
+}
+
+#[derive(Deserialize, JsonSchema)]
 struct PlanParams {
     order: String,
     stage: String,
@@ -139,6 +144,8 @@ struct PlanParams {
     outcome: String,
     needs: Vec<String>,
     said: Vec<String>,
+    #[serde(default)]
+    touches: Vec<String>,
     conditions: Vec<crate::orderdef::ConditionDef>,
     deliverables: Vec<crate::orderdef::Deliverable>,
     #[serde(rename = "changeDefs", default)]
@@ -256,8 +263,22 @@ impl WorkServer {
                 deliverables: p.deliverables,
                 change_defs: p.change_defs,
                 said: p.said,
+                touches: p.touches,
             }),
         )
+    }
+
+    #[tool(name = "work_intent_import", description = "把一批意圖事件匯入（遷移歷史用，逐筆過同一道判定）")]
+    fn work_intent_import(&self, Parameters(p): Parameters<IntentImportParams>) -> String {
+        let total = p.events.len();
+        for (i, event) in p.events.into_iter().enumerate() {
+            match self.engine.apply_intent(event) {
+                Ok(None) => {}
+                Ok(Some(reason)) => return format!("匯入停在第 {i} 筆：{reason}"),
+                Err(e) => return e.to_string(),
+            }
+        }
+        format!("ok imported={total}")
     }
 
     #[tool(name = "work_next", description = "列出現在能接的段")]
@@ -330,24 +351,28 @@ impl WorkServer {
         }
     }
 
-    #[tool(name = "work_accept", description = "驗收已交件的段")]
-    fn work_accept(&self, Parameters(p): Parameters<OrderStage>) -> String {
-        self.send(&p.order, Command::Accept(AcceptCmd { stage: p.stage.clone() }))
+    #[tool(name = "work_accept", description = "驗收已交件的段（不能是做這段的會話）")]
+    fn work_accept(&self, Parameters(p): Parameters<OrderStageSession>) -> String {
+        self.send(&p.order, Command::Accept(AcceptCmd { stage: p.stage.clone(), session: p.session.clone() }))
     }
 
-    #[tool(name = "work_archive", description = "歸檔已合併的段")]
-    fn work_archive(&self, Parameters(p): Parameters<OrderStage>) -> String {
-        match self.engine.settle(&p.order, &p.stage) {
+    #[tool(name = "work_archive", description = "歸檔已合併的段（驗收者身分會被檢查不是實作者）")]
+    fn work_archive(&self, Parameters(p): Parameters<OrderStageSession>) -> String {
+        match self.engine.settle_as(&p.order, &p.stage, &p.session) {
             Ok(None) => "ok".to_string(),
             Ok(Some(reason)) => reason,
             Err(e) => e.to_string(),
         }
     }
 
-    #[tool(name = "work_settle", description = "一次走完交件→驗收→歸檔")]
-    fn work_settle(&self, Parameters(p): Parameters<OrderStage>) -> String {
-        match self.engine.settle_all(&p.order, &p.stage) {
-            Ok(None) => "ok".to_string(),
+    #[tool(name = "work_settle", description = "一次走完交件→驗收→歸檔（驗收者不能是實作者）")]
+    fn work_settle(&self, Parameters(p): Parameters<OrderStageSession>) -> String {
+        match self.engine.done_stage(&p.order, &p.stage) {
+            Ok(None) => match self.engine.settle_as(&p.order, &p.stage, &p.session) {
+                Ok(None) => "ok".to_string(),
+                Ok(Some(reason)) => reason,
+                Err(e) => e.to_string(),
+            },
             Ok(Some(reason)) => reason,
             Err(e) => e.to_string(),
         }

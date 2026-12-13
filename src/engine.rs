@@ -296,6 +296,9 @@ pub struct HandInCmd {
 #[derive(Clone, Debug, Default)]
 pub struct AcceptCmd {
     pub stage: String,
+    /// Accepter session. Empty is the engine-internal settle
+    /// path; a named session equal to the task owner is refused.
+    pub session: String,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -347,6 +350,7 @@ pub struct RetractCmd {
 }
 
 #[derive(Clone, Debug)]
+#[allow(clippy::large_enum_variant)]
 pub enum Command {
     Plan(PlanCmd),
     Offer(OfferCmd),
@@ -442,6 +446,7 @@ impl Command {
                 wire.touches = c.touches.clone();
             }
             Command::Intent(c) => wire.intent_event = Some((*c.event).clone()),
+            Command::Accept(c) => wire.session = c.session.clone(),
             Command::Offer(c) => wire.session = c.session.clone(),
             Command::Take(c) => {
                 wire.session = c.session.clone();
@@ -507,7 +512,7 @@ impl Command {
                     wire.change.split(',').map(|s| Proven::from_proof(s.to_string())).collect()
                 },
             }),
-            "AcceptStage" => Command::Accept(AcceptCmd { stage: wire.stage }),
+            "AcceptStage" => Command::Accept(AcceptCmd { stage: wire.stage, session: wire.session }),
             "MergeStage" => Command::Merge(MergeCmd { stage: wire.stage, commit: wire.commit }),
             "ArchiveStage" => Command::Archive(ArchiveCmd { stage: wire.stage }),
             "RejectStage" => Command::Reject(RejectCmd { stage: wire.stage, reason: wire.reason }),
@@ -1289,6 +1294,47 @@ impl Engine {
                 }
             }
         }
+        if let Command::Accept(c) = &job.command
+            && !c.session.is_empty()
+        {
+            let owner = self.board(&job.order).get(&c.stage).map(|t| t.owner.clone());
+            if owner.as_deref() == Some(c.session.as_str()) {
+                let refusal = Refusal::SelfAccept { stage: c.stage.clone(), session: c.session.clone() };
+                let rendered = refusal.render();
+                let state = self.order_state(&job.order);
+                state.dedup.insert(job.command_id.clone(), Some(rendered.clone()));
+                return Ok(Some(rendered));
+            }
+        }
+        if matches!(job.command, Command::Accept(_)) {
+            let stage = job.command.stage().to_string();
+            let (prev, current, conditions) = {
+                let board = self.board(&job.order);
+                match board.get(&stage) {
+                    Some(t) => (t.prev_quality.clone(), t.quality.clone(), t.conditions.clone()),
+                    None => (None, None, Vec::new()),
+                }
+            };
+            if let (Some(prev_q), Some(cur_q)) = (&prev, &current) {
+                let mut dirs = BTreeMap::new();
+                for c in &conditions {
+                    if let crate::orderdef::ConditionKind::Measure { metric, direction, .. } = &c.kind {
+                        dirs.insert(metric.clone(), *direction);
+                    }
+                }
+                let violations = crate::orderdef::ratchet_check(prev_q, cur_q, &dirs);
+                if !violations.is_empty() {
+                    let refusal = Refusal::RatchetRefused {
+                        stage: stage.clone(),
+                        reasons: violations.iter().map(|v| v.render()).collect::<Vec<_>>().join("；"),
+                    };
+                    let rendered = refusal.render();
+                    let state = self.order_state(&job.order);
+                    state.dedup.insert(job.command_id.clone(), Some(rendered.clone()));
+                    return Ok(Some(rendered));
+                }
+            }
+        }
         if matches!(job.command, Command::Archive(_)) {
             // Archive is terminal: the journal plus checkpoint must
             // replay to exactly the live board before it seals.
@@ -1341,9 +1387,14 @@ impl Engine {
             self.pending.push(serde_json::to_string(&line).unwrap());
             self.since_checkpoint += 1;
             self.capabilities.insert(format!("{}:{}", job.order, take_stage), minted);
-            if let Ok(root) = std::env::current_dir()
-                && let Ok(outcome) =
-                    crate::snapshot::scan(&root, &BTreeMap::new(), &self.dir.join("blobs"))
+            let has_fence = self
+                .board(&job.order)
+                .get(&take_stage)
+                .map(|t| !t.touches.is_empty())
+                .unwrap_or(false);
+            let root = self.workspace_root();
+            if has_fence
+                && let Ok(outcome) = crate::snapshot::scan(&root, &BTreeMap::new(), &self.dir.join("blobs"))
             {
                 self.baselines
                     .insert((job.order.clone(), take_stage.clone()), outcome.manifest);
@@ -1366,6 +1417,7 @@ impl Engine {
             digest: String::new(),
             payload: None,
             intent_event: None,
+            quality: None,
         };
         line.hash = record_hash(&line);
         self.last_hash = line.hash.clone();
@@ -1406,8 +1458,9 @@ impl Engine {
                 batch_results.push(self.execute_job(job));
             }
             let mut flush_error: Option<KernelError> = None;
-            if !self.pending.is_empty() {
-                if let Some(journal) = self.journal.as_mut() {
+            if !self.pending.is_empty()
+                && let Some(journal) = self.journal.as_mut()
+            {
                     // One flush path for every backend. Ack levels:
                     // appends land in page cache (survive process
                     // death); only key-node batches sync so their
@@ -1429,7 +1482,6 @@ impl Engine {
                         }
                     }
                     self.pending.clear();
-                }
             }
             let checkpoint_due = flush_error.is_none() && self.since_checkpoint >= self.checkpoint_every;
             if checkpoint_due
@@ -1509,9 +1561,13 @@ impl Engine {
 
     /// Accept → Merge → Archive, each step only from its legal state.
     pub fn settle(&mut self, order: &str, stage: &str) -> Result<Option<String>, KernelError> {
+        self.settle_as(order, stage, "")
+    }
+
+    pub fn settle_as(&mut self, order: &str, stage: &str, session: &str) -> Result<Option<String>, KernelError> {
         use crate::transitions::TaskState;
         let steps: [(TaskState, Command); 3] = [
-            (TaskState::HandedIn, Command::Accept(AcceptCmd { stage: stage.to_string() })),
+            (TaskState::HandedIn, Command::Accept(AcceptCmd { stage: stage.to_string(), session: session.to_string() })),
             (
                 TaskState::Merging,
                 Command::Merge(MergeCmd {
@@ -1580,7 +1636,17 @@ impl Engine {
     ) -> Result<crate::orderdef::Quality, String> {
         use crate::orderdef::{ConditionKind, Direction, Quality};
         fn sh_status(cmd: &str) -> Result<bool, String> {
-            match std::process::Command::new("sh").arg("-c").arg(cmd).status() {
+            // Stdout/stderr must never inherit the server's stdio
+            // transport: a proof command's output would corrupt
+            // the JSON-RPC stream (found live against the cp-lab
+            // production board switch).
+            match std::process::Command::new("sh")
+                .arg("-c")
+                .arg(cmd)
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status()
+            {
                 Ok(s) => Ok(s.success()),
                 Err(e) => Err(format!("檢查無法執行：{e}")),
             }
@@ -1590,7 +1656,13 @@ impl Engine {
             if fallback_run.trim().is_empty() {
                 return Ok(quality);
             }
-            return match std::process::Command::new("sh").arg("-c").arg(fallback_run).status() {
+            return match std::process::Command::new("sh")
+                .arg("-c")
+                .arg(fallback_run)
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status()
+            {
                 Ok(s) if s.success() => {
                     quality.passed.insert("run".to_string());
                     Ok(quality)
@@ -1615,6 +1687,8 @@ impl Engine {
                             .arg("-c")
                             .arg(test)
                             .env("WS_SEED", (seed + u64::from(i)).to_string())
+                            .stdout(std::process::Stdio::null())
+                            .stderr(std::process::Stdio::null())
                             .status();
                         match s {
                             Ok(st) if st.success() => {}
@@ -1765,6 +1839,19 @@ impl Engine {
     /// Purification check against the take-time baseline. Skipped
     /// honestly when no fence was declared or no baseline was
     /// captured (restart before prove): no baseline, no claim.
+    fn workspace_root(&self) -> PathBuf {
+        let is_engine_dir = self
+            .dir
+            .file_name()
+            .map(|n| n == ".work-system-rust")
+            .unwrap_or(false);
+        if is_engine_dir {
+            self.dir.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| self.dir.clone())
+        } else {
+            self.dir.clone()
+        }
+    }
+
     fn purify_check(&mut self, order: &str, stage: &str) -> Option<String> {
         let touches: Vec<String> = {
             let board = self.board(order);
@@ -1774,7 +1861,7 @@ impl Engine {
             return None;
         }
         let baseline = self.baselines.get(&(order.to_string(), stage.to_string()))?.clone();
-        let root = std::env::current_dir().ok()?;
+        let root = self.workspace_root();
         let outcome = match crate::snapshot::scan(&root, &baseline, &self.dir.join("blobs")) {
             Ok(o) => o,
             Err(e) => return Some(format!("淨化檢查失敗：無法掃描工作區（{e}）")),
@@ -2086,6 +2173,7 @@ pub(crate) enum Envelope {
     Settle {
         order: String,
         stage: String,
+        session: String,
         reply: std::sync::mpsc::Sender<Result<Option<String>, KernelError>>,
     },
     SettleAll {
@@ -2120,6 +2208,7 @@ pub(crate) enum Envelope {
         session: String,
         attempt: u32,
         passed: bool,
+        quality: Option<crate::orderdef::Quality>,
     },
     NextStep {
         order: String,
@@ -2173,8 +2262,8 @@ impl EngineHandle {
                         Envelope::DoneStage { order, stage, reply } => {
                             let _ = reply.send(core.done_stage(&order, &stage));
                         }
-                        Envelope::Settle { order, stage, reply } => {
-                            let _ = reply.send(core.settle(&order, &stage));
+                        Envelope::Settle { order, stage, session, reply } => {
+                            let _ = reply.send(core.settle_as(&order, &stage, &session));
                         }
                         Envelope::SettleAll { order, stage, reply } => {
                             let _ = reply.send(core.settle_all(&order, &stage));
@@ -2203,8 +2292,9 @@ impl EngineHandle {
                             session,
                             attempt,
                             passed,
+                            quality,
                         } => {
-                            core.on_proof_done(&order, &stage, &session, attempt, passed);
+                            core.on_proof_done(&order, &stage, &session, attempt, passed, quality);
                         }
                         Envelope::NextStep { order, stage, reply } => {
                             let _ = reply.send(core.next_step(&order, &stage));
@@ -2281,9 +2371,14 @@ impl EngineHandle {
     }
 
     pub fn settle(&self, order: &str, stage: &str) -> Result<Option<String>, KernelError> {
+        self.settle_as(order, stage, "")
+    }
+
+    pub fn settle_as(&self, order: &str, stage: &str, session: &str) -> Result<Option<String>, KernelError> {
         self.call(|tx| Envelope::Settle {
             order: order.to_string(),
             stage: stage.to_string(),
+            session: session.to_string(),
             reply: tx,
         })?
     }

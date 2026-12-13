@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use work_system_rust::engine::{
-    AcceptCmd, ArchiveCmd, Command, CommitCmd, Engine, HandInCmd, Job, MergeCmd, OfferCmd, PlanCmd, TakeCmd,
+    AcceptCmd, ArchiveCmd, Command, CommitCmd, Engine, HandInCmd, Job, MergeCmd, OfferCmd, PlanCmd, RejectCmd, TakeCmd,
 };
 use work_system_rust::orderdef::{ChangeDef, ConditionDef, ConditionKind, Deliverable, Direction};
 
@@ -95,7 +95,7 @@ fn valid_definition_walks_full_lifecycle_and_survives_reopen() {
     };
     for (id, cmd) in [
         ("h1", Command::HandIn(handin)),
-        ("a1", Command::Accept(AcceptCmd { stage: "s1".into() })),
+        ("a1", Command::Accept(AcceptCmd { stage: "s1".into(), session: String::new() })),
         ("m1", Command::Merge(MergeCmd { stage: "s1".into(), commit: "merge-1".into() })),
         ("arc1", Command::Archive(ArchiveCmd { stage: "s1".into() })),
     ] {
@@ -127,6 +127,119 @@ fn valid_definition_walks_full_lifecycle_and_survives_reopen() {
     assert_eq!(task.state.as_str(), "archived");
     assert_eq!(task.conditions, vec![example_condition()], "format survives reopen");
     let _ = reopened.close();
+}
+
+fn offer_take(engine: &mut Engine, order: &str, stage: &str, session: &str, attempt: u32, tag: &str) {
+    for (id, cmd) in [
+        (format!("o{tag}"), Command::Offer(OfferCmd { stage: stage.into(), session: session.into(), intent: None })),
+        (format!("t{tag}"), Command::Take(TakeCmd { stage: stage.into(), session: session.into(), attempt })),
+    ] {
+        let reply = engine.send(job(order, &id, cmd)).expect("step accepted");
+        assert!(reply.is_none(), "step {id} accepted");
+    }
+}
+
+#[test]
+fn per_condition_failure_blocks_prove() {
+    let dir = tempdir("condfail");
+    let mut engine = Engine::open_no_sync(&dir, 1_000_000_000).expect("open engine");
+    let plan = PlanCmd {
+        stage: "s1".into(),
+        line: "feature".into(),
+        run: "true".into(),
+        outcome: "deliver".into(),
+        conditions: vec![
+            ConditionDef { id: "c-ok".into(), kind: ConditionKind::Example { run: "true".into() } },
+            ConditionDef { id: "c-bad".into(), kind: ConditionKind::Example { run: "false".into() } },
+        ],
+        deliverables: vec![Deliverable { path: "src/lib.rs".into(), conditions: vec!["c-ok".into(), "c-bad".into()] }],
+        ..Default::default()
+    };
+    assert!(engine.send(job("900", "p1", Command::Plan(plan))).expect("plan").is_none());
+    offer_take(&mut engine, "900", "s1", "sess-1", 1, "1");
+    let refusal = engine.prove_and_done("900", "s1").expect("prove returns a reply").expect("failing condition must refuse prove");
+    assert!(refusal.contains("條件 c-bad 失敗"), "named failing condition: {refusal}");
+    assert_eq!(engine.board("900")["s1"].state.as_str(), "taken", "stage stays taken, never handed in");
+    assert!(engine.board("900")["s1"].quality.is_none(), "no quality recorded on failed prove");
+    let _ = engine.close();
+}
+
+#[test]
+fn measure_ratchet_blocks_regression_on_repair_loop() {
+    let dir = tempdir("ratchet");
+    let metric_file = dir.join("metric.txt");
+    std::fs::write(&metric_file, "10").unwrap();
+    let mut engine = Engine::open_no_sync(&dir, 1_000_000_000).expect("open engine");
+    let plan = PlanCmd {
+        stage: "s1".into(),
+        line: "feature".into(),
+        run: "true".into(),
+        outcome: "deliver".into(),
+        conditions: vec![ConditionDef {
+            id: "c-measure".into(),
+            kind: ConditionKind::Measure {
+                metric: "n".into(),
+                run: format!("cat {}", metric_file.display()),
+                direction: Direction::LowerBetter,
+                bound: 100,
+            },
+        }],
+        deliverables: vec![Deliverable { path: "src/lib.rs".into(), conditions: vec!["c-measure".into()] }],
+        ..Default::default()
+    };
+    assert!(engine.send(job("900", "p1", Command::Plan(plan))).expect("plan").is_none());
+    offer_take(&mut engine, "900", "s1", "sess-1", 1, "1");
+    assert!(engine.prove_and_done("900", "s1").expect("prove").is_none(), "first prove passes at n=10");
+    {
+        let board = engine.board("900");
+        let quality = board["s1"].quality.as_ref().expect("quality recorded");
+        assert_eq!(quality.metrics.get("n"), Some(&10));
+        assert!(quality.passed.contains("c-measure"));
+    }
+    let rejected = engine
+        .send(job("900", "rej1", Command::Reject(RejectCmd { stage: "s1".into(), reason: "回來再看".into() })))
+        .expect("reject");
+    assert!(rejected.is_none());
+    std::fs::write(&metric_file, "20").unwrap();
+    offer_take(&mut engine, "900", "s1", "sess-1", 2, "2");
+    let refusal = engine.prove_and_done("900", "s1").expect("prove returns a reply").expect("regressed metric must refuse");
+    assert!(refusal.contains("品質棘輪不通過"), "ratchet gate named: {refusal}");
+    assert!(refusal.contains("指標 n 從 10 變成 20"), "regression named: {refusal}");
+    assert_eq!(engine.board("900")["s1"].state.as_str(), "taken");
+    let _ = engine.close();
+}
+
+#[test]
+fn purify_gate_blocks_overreach_outside_touches() {
+    let ws = tempdir("purify");
+    std::fs::create_dir_all(ws.join("src")).unwrap();
+    std::fs::write(ws.join("src/a.rs"), "one").unwrap();
+    let engine_dir = ws.join(".work-system-rust");
+    let mut engine = Engine::open_no_sync(&engine_dir, 1_000_000_000).expect("open engine");
+    let mut plan = PlanCmd {
+        stage: "s1".into(),
+        line: "feature".into(),
+        run: "true".into(),
+        outcome: "deliver".into(),
+        touches: vec!["src/".into()],
+        ..Default::default()
+    };
+    assert!(engine.send(job("900", "p1", Command::Plan(plan.clone()))).expect("plan").is_none());
+    offer_take(&mut engine, "900", "s1", "sess-1", 1, "1");
+
+    std::fs::write(ws.join("src/a.rs"), "two").unwrap();
+    std::fs::write(ws.join("outside.txt"), "x").unwrap();
+    let refusal = engine.prove_and_done("900", "s1").expect("prove returns a reply").expect("overreach must refuse");
+    assert!(refusal.contains("淨化未過"), "purify gate named: {refusal}");
+    assert!(refusal.contains("outside.txt"), "overreach path named: {refusal}");
+    assert_eq!(engine.board("900")["s1"].state.as_str(), "taken");
+
+    std::fs::remove_file(ws.join("outside.txt")).unwrap();
+    assert!(engine.prove_and_done("900", "s1").expect("prove").is_none(), "clean diff passes purification");
+    assert_eq!(engine.board("900")["s1"].state.as_str(), "handed_in");
+    plan.stage = "unused".into();
+    let _ = plan;
+    let _ = engine.close();
 }
 
 #[test]

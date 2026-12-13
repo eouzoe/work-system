@@ -97,6 +97,26 @@ fn historical_unfinished_count_matches_predecessor() {
 }
 
 #[test]
+fn historical_import_into_fresh_engine_then_gate_opens() {
+    let dir = tempdir("import");
+    let mut engine = Engine::open_no_sync(&dir, 1_000_000_000).expect("open engine");
+    let events = load_fixture();
+    for (i, event) in events.into_iter().enumerate() {
+        let reply = engine.apply_intent(event).unwrap_or_else(|e| panic!("import event {i}: {e:?}"));
+        assert!(reply.is_none(), "import event {i} accepted: {reply:?}");
+    }
+    let state = engine.intent_state();
+    assert_eq!(state.classified.len(), 252);
+    assert_eq!(state.nodes.len(), 113);
+    // A said classified in November now passes the Plan gate.
+    let planned = engine
+        .send(job("boot-1", "p-imported", Command::Plan(stage_plan("impl", "407e1f24"))))
+        .expect("send accepted");
+    assert!(planned.is_none(), "historical said passes gate after import");
+    let _ = engine.close();
+}
+
+#[test]
 fn plan_gate_requires_classified_said() {
     let dir = tempdir("gate");
     let mut engine = Engine::open_no_sync(&dir, 1_000_000_000).expect("open engine");
@@ -175,7 +195,7 @@ fn self_hosting_full_loop_through_handle() {
     assert!(send("t1", Command::Take(TakeCmd { stage: "impl".into(), session: "worker-1".into(), attempt: 1 })).is_none());
     assert!(handle.prove_and_done("boot-1", "impl").expect("prove").is_none(), "prove runs the check and hands in");
     assert_eq!(handle.board("boot-1")["impl"].state.as_str(), "handed_in");
-    assert!(send("a1", Command::Accept(AcceptCmd { stage: "impl".into() })).is_none());
+    assert!(send("a1", Command::Accept(AcceptCmd { stage: "impl".into(), session: String::new() })).is_none());
     assert!(send("m1", Command::Merge(MergeCmd { stage: "impl".into(), commit: "merge-boot".into() })).is_none());
     assert!(send("arc1", Command::Archive(ArchiveCmd { stage: "impl".into() })).is_none());
     assert_eq!(handle.board("boot-1")["impl"].state.as_str(), "archived");
