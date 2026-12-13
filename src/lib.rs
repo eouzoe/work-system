@@ -1,4 +1,5 @@
 pub mod engine;
+pub mod errors;
 pub mod mcp;
 pub mod mmaplog;
 pub mod model;

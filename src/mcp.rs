@@ -103,7 +103,7 @@ impl WorkServer {
         match engine.send(job) {
             Ok(None) => "ok".to_string(),
             Ok(Some(reason)) => reason,
-            Err(e) => e,
+            Err(e) => e.to_string(),
         }
     }
 

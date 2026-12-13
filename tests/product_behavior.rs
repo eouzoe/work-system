@@ -236,7 +236,6 @@ fn binary_ship_materializes_a_commit() {
 }
 
 #[test]
-#[ignore = "known gap until the storage-root stage: checkpoint failures are swallowed by let _ = self.checkpoint() in send paths; this test must turn red until that is fixed"]
 fn checkpoint_failure_surfaces_as_error() {
     let dir = tempdir("checkpoint-error");
     let mut engine = Engine::open_no_sync(&dir, 1).expect("open engine");

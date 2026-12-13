@@ -1,3 +1,4 @@
+use crate::errors::{IoFailure, KernelError};
 use crate::model::*;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -403,7 +404,7 @@ pub struct Job {
 }
 
 pub struct Engine {
-    broken: Option<String>,
+    broken: Option<KernelError>,
     capabilities: HashMap<String, Capability>,
     checkpoint_every: u64,
     dir: PathBuf,
@@ -464,35 +465,35 @@ pub fn ct_eq(a: &[u8], b: &[u8]) -> bool {
     diff == 0
 }
 
-fn load_or_create_secret(path: &Path) -> Result<Vec<u8>, String> {
+fn load_or_create_secret(path: &Path) -> Result<Vec<u8>, KernelError> {
     use std::io::Write as _;
     use std::os::unix::fs::OpenOptionsExt;
     if path.exists() {
-        let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
-        let bytes = hex_decode(&text)?;
+        let text = std::fs::read_to_string(path)?;
+        let bytes = hex_decode(&text).map_err(|_| KernelError::SecretCorrupt)?;
         if bytes.len() != 32 {
-            return Err("secret corrupt: expected 32 bytes".to_string());
+            return Err(KernelError::SecretCorrupt);
         }
         return Ok(bytes);
     }
     let mut bytes = [0u8; 32];
-    getrandom::fill(&mut bytes).map_err(|e| format!("getrandom failed: {e}"))?;
+    getrandom::fill(&mut bytes).map_err(|e| KernelError::Io(IoFailure::new(std::io::ErrorKind::Other, format!("getrandom failed: {e}"))))?;
     let encoded = hex_encode(&bytes);
     match OpenOptions::new().write(true).create_new(true).mode(0o600).open(path) {
         Ok(mut f) => {
-            f.write_all(format!("{encoded}\n").as_bytes()).map_err(|e| e.to_string())?;
-            f.sync_all().map_err(|e| e.to_string())?;
+            f.write_all(format!("{encoded}\n").as_bytes())?;
+            f.sync_all()?;
             Ok(bytes.to_vec())
         }
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-            let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
-            let existing = hex_decode(&text)?;
+            let text = std::fs::read_to_string(path)?;
+            let existing = hex_decode(&text).map_err(|_| KernelError::SecretCorrupt)?;
             if existing.len() != 32 {
-                return Err("secret corrupt: expected 32 bytes".to_string());
+                return Err(KernelError::SecretCorrupt);
             }
             Ok(existing)
         }
-        Err(e) => Err(e.to_string()),
+        Err(e) => Err(KernelError::Io(e.into())),
     }
 }
 
@@ -546,8 +547,8 @@ fn now_iso() -> String {
 }
 
 impl Engine {
-    pub fn open(dir: &Path, checkpoint_every: u64) -> Result<Engine, String> {
-        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    pub fn open(dir: &Path, checkpoint_every: u64) -> Result<Engine, KernelError> {
+        std::fs::create_dir_all(dir)?;
         {
             use std::os::unix::fs::PermissionsExt;
             let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
@@ -562,11 +563,11 @@ impl Engine {
         let legacy = !has_segments && legacy_size > 0;
         let (journal, mmaplog) = if legacy {
             (
-                Some(OpenOptions::new().create(true).append(true).open(&journal_path).map_err(|e| e.to_string())?),
+                Some(OpenOptions::new().create(true).append(true).open(&journal_path)?),
                 None,
             )
         } else {
-            (None, Some(crate::mmaplog::MmapLog::open(dir).map_err(|e| e.to_string())?))
+            (None, Some(crate::mmaplog::MmapLog::open(dir).map_err(|e| KernelError::FlushFailed(IoFailure::message(e)))?))
         };
         let mut engine = Engine {
             broken: None,
@@ -588,7 +589,7 @@ impl Engine {
         Ok(engine)
     }
 
-    pub fn open_no_sync(dir: &Path, checkpoint_every: u64) -> Result<Engine, String> {
+    pub fn open_no_sync(dir: &Path, checkpoint_every: u64) -> Result<Engine, KernelError> {
         let mut engine = Engine::open(dir, checkpoint_every)?;
         engine.sync_key_nodes = false;
         Ok(engine)
@@ -614,7 +615,7 @@ impl Engine {
         }
     }
 
-    fn replay_journal(&mut self, text: &str, checkpoint_seq: u64) -> Result<(), String> {
+    fn replay_journal(&mut self, text: &str, checkpoint_seq: u64) -> Result<(), KernelError> {
         let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
         for (i, raw) in lines.iter().enumerate() {
             let value: serde_json::Value = match serde_json::from_str(raw) {
@@ -623,7 +624,7 @@ impl Engine {
                     if i + 1 == lines.len() {
                         break;
                     }
-                    return Err(format!("journal corrupt at line {}", i + 1));
+                    return Err(KernelError::JournalCorrupt { line: i + 1, detail: "unparseable record".to_string() });
                 }
             };
             let version = value.get("v").and_then(|v| v.as_u64()).unwrap_or(1);
@@ -637,7 +638,7 @@ impl Engine {
                 let order = value.get("order").and_then(|v| v.as_str()).unwrap_or("").to_string();
                 if typ == "credential" {
                     let payload: CapabilityPayload = serde_json::from_value(value.get("payload").cloned().unwrap_or(serde_json::Value::Null))
-                        .map_err(|e| format!("v1 credential corrupt: {e}"))?;
+                        .map_err(|e| KernelError::JournalCorrupt { line: i + 1, detail: format!("v1 credential corrupt: {e}") })?;
                     let stage = value.get("stage").and_then(|v| v.as_str()).unwrap_or("").to_string();
                     let digest = value.get("digest").and_then(|v| v.as_str()).unwrap_or("").to_string();
                     let key = format!("{}:{}", order, stage);
@@ -651,10 +652,9 @@ impl Engine {
                         .map(|v| serde_json::from_value(v.clone()).unwrap_or_default())
                         .unwrap_or_default();
                     let command = Command::from_kind_str(&kind, input.clone())
-                        .ok_or_else(|| format!("journal replay diverged at seq {}: {}", seq, Refusal::UnknownCommand { kind: kind.clone() }.render()))?;
+                        .ok_or_else(|| KernelError::Refusal(Refusal::UnknownCommand { kind: kind.clone() }))?;
                     let state = self.order_state(&order);
-                    Self::apply_fold(state, &command, &at)
-                        .map_err(|r| format!("journal replay diverged at seq {}: {}", seq, r.render()))?;
+                    Self::apply_fold(state, &command, &at).map_err(KernelError::Refusal)?;
                     state.version += 1;
                     state.dedup.insert(command_id, None);
                     if matches!(kind.as_str(), "CommitChange" | "HandIn" | "ReleaseStage") {
@@ -667,28 +667,27 @@ impl Engine {
                 continue;
             }
             if version != 2 {
-                return Err(format!("journal version {} unsupported", version));
+                return Err(KernelError::UnsupportedVersion { version });
             }
-            let record: JournalLine = serde_json::from_value(value).map_err(|e| format!("journal corrupt at line {}: {}", i + 1, e))?;
+            let record: JournalLine = serde_json::from_value(value).map_err(|e| KernelError::JournalCorrupt { line: i + 1, detail: e.to_string() })?;
             if record.seq <= checkpoint_seq {
                 continue;
             }
             if record.prev != self.last_hash || record.hash != record_hash(&record) {
-                return Err(format!("journal hash chain broken at seq {}", record.seq));
+                return Err(KernelError::HashChainBroken { seq: record.seq });
             }
             self.last_hash = record.hash.clone();
             self.seq = self.seq.max(record.seq);
             if record.typ == "credential" {
-                let payload = record.payload.ok_or("credential without payload")?;
+                let payload = record.payload.ok_or_else(|| KernelError::JournalCorrupt { line: i + 1, detail: "credential without payload".to_string() })?;
                 let key = format!("{}:{}", record.order, record.stage);
                 self.capabilities.insert(key, Capability { consumed: HashSet::new(), digest: record.digest.clone(), payload });
             } else {
                 let input = record.input.clone().unwrap_or_default();
                 let command = Command::from_kind_str(&record.kind, input.clone())
-                    .ok_or_else(|| format!("journal replay diverged at seq {}: {}", record.seq, Refusal::UnknownCommand { kind: record.kind.clone() }.render()))?;
+                    .ok_or_else(|| KernelError::Refusal(Refusal::UnknownCommand { kind: record.kind.clone() }))?;
                 let state = self.order_state(&record.order);
-                Self::apply_fold(state, &command, &record.at)
-                    .map_err(|r| format!("journal replay diverged at seq {}: {}", record.seq, r.render()))?;
+                Self::apply_fold(state, &command, &record.at).map_err(KernelError::Refusal)?;
                 state.version += 1;
                 state.dedup.insert(record.command_id.clone(), None);
                 if matches!(record.kind.as_str(), "CommitChange" | "HandIn" | "ReleaseStage") {
@@ -702,14 +701,14 @@ impl Engine {
         Ok(())
     }
 
-    fn recover(&mut self) -> Result<(), String> {
+    fn recover(&mut self) -> Result<(), KernelError> {
         let mut checkpoint_seq = 0u64;
         let cp_path = self.dir.join("checkpoint.json");
         if cp_path.exists() {
-            let text = std::fs::read_to_string(&cp_path).map_err(|e| e.to_string())?;
-            let peek: serde_json::Value = serde_json::from_str(&text).map_err(|e| format!("checkpoint corrupt: {e}"))?;
+            let text = std::fs::read_to_string(&cp_path)?;
+            let peek: serde_json::Value = serde_json::from_str(&text).map_err(|e| KernelError::Io(IoFailure::message(format!("checkpoint corrupt: {e}"))))?;
             if peek.get("v").is_none() {
-                let v1: V1Checkpoint = serde_json::from_value(peek).map_err(|e| format!("checkpoint v1 corrupt: {e}"))?;
+                let v1: V1Checkpoint = serde_json::from_value(peek).map_err(|e| KernelError::Io(IoFailure::message(format!("checkpoint v1 corrupt: {e}"))))?;
                 checkpoint_seq = v1.seq;
                 self.seq = v1.seq;
                 for (order, saved) in v1.orders {
@@ -734,9 +733,9 @@ impl Engine {
                     return Ok(());
                 }
             }
-            let cp: CheckpointFile = serde_json::from_str(&text).map_err(|e| format!("checkpoint corrupt: {e}"))?;
+            let cp: CheckpointFile = serde_json::from_str(&text).map_err(|e| KernelError::Io(IoFailure::message(format!("checkpoint corrupt: {e}"))))?;
             if cp.v != 2 {
-                return Err(format!("checkpoint version {} unsupported", cp.v));
+                return Err(KernelError::UnsupportedVersion { version: cp.v });
             }
             checkpoint_seq = cp.seq;
             self.seq = cp.seq;
@@ -959,7 +958,7 @@ impl Engine {
         }
     }
 
-    fn execute_job(&mut self, job: &Job) -> Result<Option<String>, String> {
+    fn execute_job(&mut self, job: &Job) -> Result<Option<String>, KernelError> {
         if self.broken.is_some() {
             return Err(self.broken.clone().unwrap());
         }
@@ -1053,25 +1052,25 @@ impl Engine {
         Ok(None)
     }
 
-    pub fn send_batch(&mut self, jobs: Vec<Job>) -> Vec<Result<Option<String>, String>> {
+    pub fn send_batch(&mut self, jobs: Vec<Job>) -> Vec<Result<Option<String>, KernelError>> {
         for job in jobs {
             self.jobs.push_back(job);
         }
         let mut results = Vec::new();
         while !self.jobs.is_empty() {
             let batch: Vec<Job> = self.jobs.drain(..MAX_DRAIN_JOBS.min(self.jobs.len())).collect();
-            let mut batch_results: Vec<Result<Option<String>, String>> = Vec::with_capacity(batch.len());
+            let mut batch_results: Vec<Result<Option<String>, KernelError>> = Vec::with_capacity(batch.len());
             for job in &batch {
                 batch_results.push(self.execute_job(job));
             }
-            let mut flush_error: Option<String> = None;
+            let mut flush_error: Option<KernelError> = None;
             if !self.pending.is_empty() {
                 if let Some(log) = self.mmaplog.as_mut() {
                     let pending = std::mem::take(&mut self.pending);
-                    let mut err: Option<String> = None;
+                    let mut err: Option<KernelError> = None;
                     for line in &pending {
                         if let Err(e) = log.append_with_rotate(line.as_bytes()) {
-                            err = Some(format!("mmaplog-append-failed:{e}"));
+                            err = Some(KernelError::FlushFailed(IoFailure::message(format!("mmaplog-append-failed:{e}"))));
                             break;
                         }
                     }
@@ -1082,7 +1081,7 @@ impl Engine {
                     if err.is_none() && key_node
                         && let Err(e) = log.sync_key()
                     {
-                        err = Some(format!("mmaplog-sync-failed:{e}"));
+                        err = Some(KernelError::FlushFailed(IoFailure::message(format!("mmaplog-sync-failed:{e}"))));
                     }
                     if let Some(e) = err {
                         flush_error = Some(e.clone());
@@ -1093,7 +1092,7 @@ impl Engine {
                     match journal.write_all(payload.as_bytes()) {
                         Ok(()) => {}
                         Err(e) => {
-                            flush_error = Some(format!("journal-write-failed:{e}"));
+                            flush_error = Some(KernelError::FlushFailed(IoFailure::from(e)));
                             self.broken = flush_error.clone();
                         }
                     }
@@ -1101,6 +1100,12 @@ impl Engine {
                 }
             }
             let checkpoint_due = flush_error.is_none() && self.since_checkpoint >= self.checkpoint_every;
+            if checkpoint_due
+                && let Err(e) = self.checkpoint()
+            {
+                self.broken = Some(e.clone());
+                flush_error = Some(e);
+            }
             for r in batch_results {
                 if let Some(e) = &flush_error {
                     results.push(Err(e.clone()));
@@ -1108,14 +1113,11 @@ impl Engine {
                     results.push(r);
                 }
             }
-            if checkpoint_due {
-                let _ = self.checkpoint();
-            }
         }
         results
     }
 
-    pub fn send(&mut self, job: Job) -> Result<Option<String>, String> {
+    pub fn send(&mut self, job: Job) -> Result<Option<String>, KernelError> {
         self.send_batch(vec![job]).into_iter().next().unwrap_or(Ok(None))
     }
 
@@ -1143,7 +1145,7 @@ impl Engine {
         snap
     }
 
-    pub fn checkpoint(&mut self) -> Result<(), String> {
+    pub fn checkpoint(&mut self) -> Result<(), KernelError> {
         let mut orders = BTreeMap::new();
         for (order, state) in &self.orders {
             orders.insert(
@@ -1172,25 +1174,25 @@ impl Engine {
         };
         let tmp = self.dir.join("checkpoint.json.tmp");
         {
-            let mut f = OpenOptions::new().create(true).write(true).truncate(true).open(&tmp).map_err(|e| e.to_string())?;
-            f.write_all(serde_json::to_string(&cp).map_err(|e| e.to_string())?.as_bytes()).map_err(|e| e.to_string())?;
-            f.sync_all().map_err(|e| e.to_string())?;
+            let mut f = OpenOptions::new().create(true).write(true).truncate(true).open(&tmp)?;
+            f.write_all(serde_json::to_string(&cp).map_err(|e| KernelError::Checkpoint(IoFailure::message(e.to_string())))?.as_bytes())?;
+            f.sync_all()?;
         }
-        std::fs::rename(&tmp, self.dir.join("checkpoint.json")).map_err(|e| e.to_string())?;
+        std::fs::rename(&tmp, self.dir.join("checkpoint.json"))?;
         if let Some(log) = self.mmaplog.as_mut() {
-            log.rotate().map_err(|e| e.to_string())?;
+            log.rotate().map_err(|e| KernelError::Checkpoint(IoFailure::message(e)))?;
         } else {
-            let mut file = OpenOptions::new().write(true).truncate(true).open(self.dir.join("journal.log")).map_err(|e| e.to_string())?;
-            file.write_all(&[]).map_err(|e| e.to_string())?;
+            let mut file = OpenOptions::new().write(true).truncate(true).open(self.dir.join("journal.log"))?;
+            file.write_all(&[])?;
             drop(file);
-            self.journal = Some(OpenOptions::new().create(true).append(true).open(self.dir.join("journal.log")).map_err(|e| e.to_string())?);
+            self.journal = Some(OpenOptions::new().create(true).append(true).open(self.dir.join("journal.log"))?);
         }
         self.since_checkpoint = 0;
         self.last_hash = cp.hash;
         Ok(())
     }
 
-    pub fn close(&mut self) -> Result<(), String> {
+    pub fn close(&mut self) -> Result<(), KernelError> {
         let _ = self.send_batch(Vec::new());
         self.checkpoint()
     }
