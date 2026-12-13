@@ -9,8 +9,11 @@ use std::path::{Path, PathBuf};
 pub const MAX_DRAIN_JOBS: usize = 1024;
 const ZERO_HASH: &str = "0000000000000000000000000000000000000000000000000000000000000000000000000000";
 
+/// Wire DTO for journal/MCP serialization only. Commands never carry
+/// this bag; each variant below has its own input type so a typo'd
+/// field is a compile error, not an empty string at runtime.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
-pub struct Input {
+pub struct WireInput {
     #[serde(default)]
     pub stage: String,
     #[serde(default)]
@@ -104,7 +107,7 @@ struct JournalLine {
     #[serde(default)]
     at: String,
     #[serde(default)]
-    input: Option<Input>,
+    input: Option<WireInput>,
     #[serde(default)]
     outcome: Option<String>,
     #[serde(default)]
@@ -159,22 +162,115 @@ impl OrderState {
     }
 }
 
+#[derive(Clone, Debug, Default)]
+pub struct PlanCmd {
+    pub stage: String,
+    pub line: String,
+    pub run: String,
+    pub outcome: String,
+    pub needs: Vec<String>,
+    pub order_title: Option<String>,
+    pub order_line: Option<String>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct OfferCmd {
+    pub stage: String,
+    pub session: String,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct TakeCmd {
+    pub stage: String,
+    pub session: String,
+    pub attempt: u32,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct CommitCmd {
+    pub stage: String,
+    pub session: String,
+    pub attempt: u32,
+    pub change: String,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct HandInCmd {
+    pub stage: String,
+    pub session: String,
+    pub attempt: u32,
+    pub change: String,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct AcceptCmd {
+    pub stage: String,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct MergeCmd {
+    pub stage: String,
+    pub commit: String,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct ArchiveCmd {
+    pub stage: String,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct RejectCmd {
+    pub stage: String,
+    pub reason: String,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct RepairCmd {
+    pub stage: String,
+    pub cause: String,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct ReleaseCmd {
+    pub stage: String,
+    pub session: String,
+    pub attempt: u32,
+    pub reason: String,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct ExpireCmd {
+    pub stage: String,
+    pub reason: String,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct FailMergeCmd {
+    pub stage: String,
+    pub reason: String,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct RetractCmd {
+    pub stage: String,
+}
+
 #[derive(Clone, Debug)]
 pub enum Command {
-    Plan(Input),
-    Offer(Input),
-    Take(Input),
-    Commit(Input),
-    HandIn(Input),
-    Accept(Input),
-    Merge(Input),
-    Archive(Input),
-    Reject(Input),
-    Repair(Input),
-    Release(Input),
-    Expire(Input),
-    FailMerge(Input),
-    Retract(Input),
+    Plan(PlanCmd),
+    Offer(OfferCmd),
+    Take(TakeCmd),
+    Commit(CommitCmd),
+    HandIn(HandInCmd),
+    Accept(AcceptCmd),
+    Merge(MergeCmd),
+    Archive(ArchiveCmd),
+    Reject(RejectCmd),
+    Repair(RepairCmd),
+    Release(ReleaseCmd),
+    Expire(ExpireCmd),
+    FailMerge(FailMergeCmd),
+    Retract(RetractCmd),
 }
 
 impl Command {
@@ -196,40 +292,105 @@ impl Command {
             Command::Retract(_) => "RetractStage",
         }
     }
-    pub fn input(&self) -> &Input {
+    pub fn stage(&self) -> &str {
         match self {
-            Command::Plan(i)
-            | Command::Offer(i)
-            | Command::Take(i)
-            | Command::Commit(i)
-            | Command::HandIn(i)
-            | Command::Accept(i)
-            | Command::Merge(i)
-            | Command::Archive(i)
-            | Command::Reject(i)
-            | Command::Repair(i)
-            | Command::Release(i)
-            | Command::Expire(i)
-            | Command::FailMerge(i)
-            | Command::Retract(i) => i,
+            Command::Plan(c) => &c.stage,
+            Command::Offer(c) => &c.stage,
+            Command::Take(c) => &c.stage,
+            Command::Commit(c) => &c.stage,
+            Command::HandIn(c) => &c.stage,
+            Command::Accept(c) => &c.stage,
+            Command::Merge(c) => &c.stage,
+            Command::Archive(c) => &c.stage,
+            Command::Reject(c) => &c.stage,
+            Command::Repair(c) => &c.stage,
+            Command::Release(c) => &c.stage,
+            Command::Expire(c) => &c.stage,
+            Command::FailMerge(c) => &c.stage,
+            Command::Retract(c) => &c.stage,
         }
     }
-    pub fn from_kind_str(kind: &str, input: Input) -> Option<Command> {
+
+    /// (stage, session, attempt, change) for capability-gated commands.
+    /// Release carries no change id; its slot stays empty exactly as the
+    /// legacy bag-shaped input behaved.
+    pub fn gated_fields(&self) -> Option<(&str, &str, u32, &str)> {
+        match self {
+            Command::Commit(c) => Some((&c.stage, &c.session, c.attempt, &c.change)),
+            Command::HandIn(c) => Some((&c.stage, &c.session, c.attempt, &c.change)),
+            Command::Release(c) => Some((&c.stage, &c.session, c.attempt, "")),
+            _ => None,
+        }
+    }
+
+    pub fn to_wire(&self) -> WireInput {
+        let mut wire = WireInput {
+            stage: self.stage().to_string(),
+            ..Default::default()
+        };
+        match self {
+            Command::Plan(c) => {
+                wire.line = c.line.clone();
+                wire.run = c.run.clone();
+                wire.outcome = c.outcome.clone();
+                wire.needs = c.needs.clone();
+                wire.order_title = c.order_title.clone();
+                wire.order_line = c.order_line.clone();
+            }
+            Command::Offer(c) => wire.session = c.session.clone(),
+            Command::Take(c) => {
+                wire.session = c.session.clone();
+                wire.attempt = c.attempt;
+            }
+            Command::Commit(c) => {
+                wire.session = c.session.clone();
+                wire.attempt = c.attempt;
+                wire.change = c.change.clone();
+            }
+            Command::HandIn(c) => {
+                wire.session = c.session.clone();
+                wire.attempt = c.attempt;
+                wire.change = c.change.clone();
+            }
+            Command::Merge(c) => wire.commit = c.commit.clone(),
+            Command::Reject(c) => wire.reason = c.reason.clone(),
+            Command::Repair(c) => wire.cause = c.cause.clone(),
+            Command::Release(c) => {
+                wire.session = c.session.clone();
+                wire.attempt = c.attempt;
+                wire.reason = c.reason.clone();
+            }
+            Command::Expire(c) => wire.reason = c.reason.clone(),
+            Command::FailMerge(c) => wire.reason = c.reason.clone(),
+            _ => {}
+        }
+        wire
+    }
+
+    pub fn from_kind_str(kind: &str, wire: WireInput) -> Option<Command> {
         Some(match kind {
-            "PlanStage" => Command::Plan(input),
-            "OfferStage" => Command::Offer(input),
-            "TakeStage" => Command::Take(input),
-            "CommitChange" => Command::Commit(input),
-            "HandIn" => Command::HandIn(input),
-            "AcceptStage" => Command::Accept(input),
-            "MergeStage" => Command::Merge(input),
-            "ArchiveStage" => Command::Archive(input),
-            "RejectStage" => Command::Reject(input),
-            "RepairStage" => Command::Repair(input),
-            "ReleaseStage" => Command::Release(input),
-            "ExpireStage" => Command::Expire(input),
-            "FailMerge" => Command::FailMerge(input),
-            "RetractStage" => Command::Retract(input),
+            "PlanStage" => Command::Plan(PlanCmd {
+                stage: wire.stage,
+                line: wire.line,
+                run: wire.run,
+                outcome: wire.outcome,
+                needs: wire.needs,
+                order_title: wire.order_title,
+                order_line: wire.order_line,
+            }),
+            "OfferStage" => Command::Offer(OfferCmd { stage: wire.stage, session: wire.session }),
+            "TakeStage" => Command::Take(TakeCmd { stage: wire.stage, session: wire.session, attempt: wire.attempt }),
+            "CommitChange" => Command::Commit(CommitCmd { stage: wire.stage, session: wire.session, attempt: wire.attempt, change: wire.change }),
+            "HandIn" => Command::HandIn(HandInCmd { stage: wire.stage, session: wire.session, attempt: wire.attempt, change: wire.change }),
+            "AcceptStage" => Command::Accept(AcceptCmd { stage: wire.stage }),
+            "MergeStage" => Command::Merge(MergeCmd { stage: wire.stage, commit: wire.commit }),
+            "ArchiveStage" => Command::Archive(ArchiveCmd { stage: wire.stage }),
+            "RejectStage" => Command::Reject(RejectCmd { stage: wire.stage, reason: wire.reason }),
+            "RepairStage" => Command::Repair(RepairCmd { stage: wire.stage, cause: wire.cause }),
+            "ReleaseStage" => Command::Release(ReleaseCmd { stage: wire.stage, session: wire.session, attempt: wire.attempt, reason: wire.reason }),
+            "ExpireStage" => Command::Expire(ExpireCmd { stage: wire.stage, reason: wire.reason }),
+            "FailMerge" => Command::FailMerge(FailMergeCmd { stage: wire.stage, reason: wire.reason }),
+            "RetractStage" => Command::Retract(RetractCmd { stage: wire.stage }),
             _ => return None,
         })
     }
@@ -485,7 +646,7 @@ impl Engine {
                     let kind = value.get("kind").and_then(|v| v.as_str()).unwrap_or("").to_string();
                     let command_id = value.get("commandId").and_then(|v| v.as_str()).unwrap_or("").to_string();
                     let at = value.get("at").and_then(|v| v.as_str()).unwrap_or("").to_string();
-                    let input: Input = value
+                    let input: WireInput = value
                         .get("input")
                         .map(|v| serde_json::from_value(v.clone()).unwrap_or_default())
                         .unwrap_or_default();
@@ -684,8 +845,7 @@ impl Engine {
     }
 
     fn apply_fold(state: &mut OrderState, command: &Command, at: &str) -> Result<(), Refusal> {
-        let inp = command.input();
-        let stage = inp.stage.clone();
+        let stage = command.stage().to_string();
         macro_rules! move_task {
             ($f:expr) => {{
                 {
@@ -700,11 +860,11 @@ impl Engine {
             }};
         }
         match command {
-            Command::Plan(_) => {
+            Command::Plan(p) => {
                 if state.stages.contains_key(&stage) {
                     return Err(Refusal::DuplicateStage { stage: stage.clone() });
                 }
-                if let (Some(in_title), Some(st)) = (&inp.order_title, &state.stamp_title) {
+                if let (Some(in_title), Some(st)) = (&p.order_title, &state.stamp_title) {
                     if in_title != st {
                         return Err(Refusal::FingerprintMismatch {
                             incoming: in_title.clone(),
@@ -712,7 +872,7 @@ impl Engine {
                         });
                     }
                 }
-                if let (Some(in_line), Some(sl)) = (&inp.order_line, &state.stamp_line) {
+                if let (Some(in_line), Some(sl)) = (&p.order_line, &state.stamp_line) {
                     if in_line != sl {
                         return Err(Refusal::FingerprintMismatch {
                             incoming: in_line.clone(),
@@ -720,7 +880,7 @@ impl Engine {
                         });
                     }
                 }
-                let missing: Vec<String> = inp
+                let missing: Vec<String> = p
                     .needs
                     .iter()
                     .filter(|n| !state.stages.contains_key(*n))
@@ -730,40 +890,40 @@ impl Engine {
                     return Err(Refusal::NeedsMissing { missing: missing.join("、") });
                 }
                 let mut task = Task::new(&stage);
-                task.line = inp.line.clone();
-                task.run = inp.run.clone();
-                task.outcome = inp.outcome.clone();
-                task.needs = inp.needs.clone();
-                task.order_title = inp.order_title.clone().or_else(|| state.stamp_title.clone());
-                task.order_line = inp.order_line.clone().or_else(|| state.stamp_line.clone());
+                task.line = p.line.clone();
+                task.run = p.run.clone();
+                task.outcome = p.outcome.clone();
+                task.needs = p.needs.clone();
+                task.order_title = p.order_title.clone().or_else(|| state.stamp_title.clone());
+                task.order_line = p.order_line.clone().or_else(|| state.stamp_line.clone());
                 refresh(&mut task, &state.settled_ids);
                 if task.state.is_settled() {
                     state.settled_ids.insert(stage.clone());
                 }
                 if state.stamp_title.is_none() {
-                    state.stamp_title = inp.order_title.clone();
+                    state.stamp_title = p.order_title.clone();
                 }
                 if state.stamp_line.is_none() {
-                    state.stamp_line = inp.order_line.clone();
+                    state.stamp_line = p.order_line.clone();
                 }
-                for need in &inp.needs {
+                for need in &p.needs {
                     state.dependents.entry(need.clone()).or_default().insert(stage.clone());
                 }
                 state.stages.insert(stage, task);
                 Ok(())
             }
-            Command::Offer(_) => move_task!(|t: &mut Task| offer(t, &inp.session, at)),
-            Command::Take(_) => move_task!(|t: &mut Task| take(t, &inp.session, inp.attempt, at)),
-            Command::Commit(_) => move_task!(|t: &mut Task| commit(t, &inp.session, inp.attempt, at, &inp.change)),
-            Command::HandIn(_) => move_task!(|t: &mut Task| hand_in(t, &inp.session, inp.attempt, at, &inp.change)),
+            Command::Offer(c) => move_task!(|t: &mut Task| offer(t, &c.session, at)),
+            Command::Take(c) => move_task!(|t: &mut Task| take(t, &c.session, c.attempt, at)),
+            Command::Commit(c) => move_task!(|t: &mut Task| commit(t, &c.session, c.attempt, at, &c.change)),
+            Command::HandIn(c) => move_task!(|t: &mut Task| hand_in(t, &c.session, c.attempt, at, &c.change)),
             Command::Accept(_) => move_task!(|t: &mut Task| accept(t, at)),
-            Command::Merge(_) => move_task!(|t: &mut Task| merge(t, at, &inp.commit)),
+            Command::Merge(c) => move_task!(|t: &mut Task| merge(t, at, &c.commit)),
             Command::Archive(_) => move_task!(|t: &mut Task| archive(t, at)),
-            Command::Reject(_) => move_task!(|t: &mut Task| reject(t, at, &inp.reason)),
-            Command::Repair(_) => move_task!(|t: &mut Task| repair(t, at, &inp.cause)),
-            Command::Release(_) => move_task!(|t: &mut Task| release(t, &inp.session, inp.attempt, at, &inp.reason)),
-            Command::Expire(_) => move_task!(|t: &mut Task| expire(t, at, &inp.reason)),
-            Command::FailMerge(_) => move_task!(|t: &mut Task| merge_fail(t, at, &inp.reason)),
+            Command::Reject(c) => move_task!(|t: &mut Task| reject(t, at, &c.reason)),
+            Command::Repair(c) => move_task!(|t: &mut Task| repair(t, at, &c.cause)),
+            Command::Release(c) => move_task!(|t: &mut Task| release(t, &c.session, c.attempt, at, &c.reason)),
+            Command::Expire(c) => move_task!(|t: &mut Task| expire(t, at, &c.reason)),
+            Command::FailMerge(c) => move_task!(|t: &mut Task| merge_fail(t, at, &c.reason)),
             Command::Retract(_) => {
                 let task = state
                     .stages
@@ -812,7 +972,8 @@ impl Engine {
             }
         }
         if gated {
-            if let Some(reason) = self.capability_refusal(&job.order, &job.command.input().stage, &job.command.input().session, job.command.input().attempt, job.command.kind(), &job.command.input().change, &at) {
+            let (gstage, gsession, gattempt, gchange) = job.command.gated_fields().expect("gated commands carry gated fields");
+            if let Some(reason) = self.capability_refusal(&job.order, gstage, gsession, gattempt, job.command.kind(), gchange, &at) {
                 let state = self.order_state(&job.order);
                 state.dedup.insert(job.command_id.clone(), Some(reason.clone()));
                 return Ok(Some(reason));
@@ -829,7 +990,12 @@ impl Engine {
             return Ok(Some(rendered));
         }
         if matches!(job.command, Command::Take(_)) {
-            let minted = self.mint_capability(&job.order, &job.command.input().stage, &job.command.input().session, job.command.input().attempt, &at);
+            let take_stage = job.command.stage().to_string();
+            let (take_session, take_attempt) = match &job.command {
+                Command::Take(c) => (c.session.clone(), c.attempt),
+                _ => unreachable!("mint block runs only for Take"),
+            };
+            let minted = self.mint_capability(&job.order, &take_stage, &take_session, take_attempt, &at);
             self.seq += 1;
             let mut line = JournalLine {
                 v: 2,
@@ -843,7 +1009,7 @@ impl Engine {
                 at: String::new(),
                 input: None,
                 outcome: None,
-                stage: job.command.input().stage.clone(),
+                stage: take_stage.clone(),
                 digest: minted.digest.clone(),
                 payload: Some(minted.payload.clone()),
             };
@@ -851,7 +1017,7 @@ impl Engine {
             self.last_hash = line.hash.clone();
             self.pending.push(serde_json::to_string(&line).unwrap());
             self.since_checkpoint += 1;
-            self.capabilities.insert(format!("{}:{}", job.order, job.command.input().stage), minted);
+            self.capabilities.insert(format!("{}:{}", job.order, take_stage), minted);
         }
         self.seq += 1;
         let mut line = JournalLine {
@@ -864,7 +1030,7 @@ impl Engine {
             kind: job.command.kind().to_string(),
             command_id: job.command_id.clone(),
             at: at.clone(),
-            input: Some(job.command.input().clone()),
+            input: Some(job.command.to_wire()),
             outcome: Some("ok".to_string()),
             stage: String::new(),
             digest: String::new(),
@@ -875,9 +1041,10 @@ impl Engine {
         self.pending.push(serde_json::to_string(&line).unwrap());
         self.since_checkpoint += 1;
         if gated {
-            let key = format!("{}:{}", job.order, job.command.input().stage);
+            let (gstage, _, _, gchange) = job.command.gated_fields().expect("gated commands carry gated fields");
+            let key = format!("{}:{}", job.order, gstage);
             if let Some(cap) = self.capabilities.get_mut(&key) {
-                cap.consumed.insert(format!("{}:{}", job.command.kind(), job.command.input().change));
+                cap.consumed.insert(format!("{}:{}", job.command.kind(), gchange));
             }
         }
         let state = self.order_state(&job.order);
@@ -1043,7 +1210,7 @@ mod tests {
     fn plan(stage: &str, needs: &[&str]) -> Job {
         Job {
             command_id: format!("plan-{stage}"),
-            command: Command::Plan(Input {
+            command: Command::Plan(PlanCmd {
                 stage: stage.to_string(),
                 line: "feature".to_string(),
                 run: "cargo test".to_string(),
@@ -1071,10 +1238,10 @@ mod tests {
         let mut engine = Engine::open(&dir, 1000).unwrap();
         let jobs = vec![
             plan("s1", &[]),
-            Job { command_id: "offer1".into(), command: Command::Offer(Input { stage: "s1".into(), session: "plan-opencode".into(), ..Default::default() }), order: "900".into() },
-            Job { command_id: "take1".into(), command: Command::Take(Input { stage: "s1".into(), session: "plan-opencode".into(), attempt: 1, ..Default::default() }), order: "900".into() },
-            Job { command_id: "commit1".into(), command: Command::Commit(Input { stage: "s1".into(), session: "plan-opencode".into(), attempt: 1, change: "change-1".into(), ..Default::default() }), order: "900".into() },
-            Job { command_id: "handin1".into(), command: Command::HandIn(Input { stage: "s1".into(), session: "plan-opencode".into(), attempt: 1, change: "change-1".into(), ..Default::default() }), order: "900".into() },
+            Job { command_id: "offer1".into(), command: Command::Offer(OfferCmd { stage: "s1".into(), session: "plan-opencode".into(), ..Default::default() }), order: "900".into() },
+            Job { command_id: "take1".into(), command: Command::Take(TakeCmd { stage: "s1".into(), session: "plan-opencode".into(), attempt: 1, ..Default::default() }), order: "900".into() },
+            Job { command_id: "commit1".into(), command: Command::Commit(CommitCmd { stage: "s1".into(), session: "plan-opencode".into(), attempt: 1, change: "change-1".into(), ..Default::default() }), order: "900".into() },
+            Job { command_id: "handin1".into(), command: Command::HandIn(HandInCmd { stage: "s1".into(), session: "plan-opencode".into(), attempt: 1, change: "change-1".into(), ..Default::default() }), order: "900".into() },
         ];
         let results = engine.send_batch(jobs);
         assert!(results.iter().all(|r| matches!(r, Ok(None))), "results: {results:?}");
@@ -1084,7 +1251,7 @@ mod tests {
 
         let mut reopened = Engine::open(&dir, 1000).unwrap();
         assert_eq!(reopened.board("900")["s1"].state, TaskState::HandedIn);
-        let dup = reopened.send(Job { command_id: "commit1".into(), command: Command::Commit(Input { stage: "s1".into(), session: "plan-opencode".into(), attempt: 1, change: "change-1".into(), ..Default::default() }), order: "900".into() });
+        let dup = reopened.send(Job { command_id: "commit1".into(), command: Command::Commit(CommitCmd { stage: "s1".into(), session: "plan-opencode".into(), attempt: 1, change: "change-1".into(), ..Default::default() }), order: "900".into() });
         assert!(matches!(dup, Ok(None)), "dedup replay must return original outcome: {dup:?}");
         assert_eq!(reopened.board("900")["s1"].changes.len(), 1);
         reopened.close().unwrap();
@@ -1167,7 +1334,7 @@ mod tests {
         let jobs: Vec<Job> = (0..1500)
             .map(|i| Job {
                 command_id: format!("plan-d{i}"),
-                command: Command::Plan(Input {
+                command: Command::Plan(PlanCmd {
                     stage: format!("d{i}"),
                     line: "plan".into(),
                     run: "bun test".into(),

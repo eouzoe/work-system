@@ -1,4 +1,4 @@
-use crate::engine::{Command, Engine, Input, Job};
+use crate::engine::{AcceptCmd, ArchiveCmd, Command, CommitCmd, Engine, HandInCmd, Job, MergeCmd, OfferCmd, PlanCmd, ReleaseCmd, TakeCmd};
 use crate::model::Refusal;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::{tool, tool_router};
@@ -150,7 +150,7 @@ impl WorkServer {
     fn work_offer(&self, Parameters(p): Parameters<OrderStageSession>) -> String {
         self.send(
             &p.order,
-            Command::Offer(Input { stage: p.stage.clone(), session: p.session.clone(), ..Default::default() }),
+            Command::Offer(OfferCmd { stage: p.stage.clone(), session: p.session.clone(), ..Default::default() }),
         )
     }
 
@@ -166,7 +166,7 @@ impl WorkServer {
         };
         let r = self.send(
             &p.order,
-            Command::Take(Input {
+            Command::Take(TakeCmd {
                 stage: p.stage.clone(),
                 session: p.session.clone(),
                 attempt,
@@ -196,7 +196,7 @@ impl WorkServer {
         };
         self.send(
             &p.order,
-            Command::HandIn(Input {
+            Command::HandIn(HandInCmd {
                 stage: p.stage.clone(),
                 session,
                 attempt,
@@ -218,7 +218,7 @@ impl WorkServer {
         };
         self.send(
             &p.order,
-            Command::Release(Input {
+            Command::Release(ReleaseCmd {
                 stage: p.stage.clone(),
                 session: p.session.clone(),
                 attempt,
@@ -230,7 +230,7 @@ impl WorkServer {
 
     #[tool(name = "work_accept", description = "驗收已交件的段")]
     fn work_accept(&self, Parameters(p): Parameters<OrderStage>) -> String {
-        self.send(&p.order, Command::Accept(Input { stage: p.stage.clone(), ..Default::default() }))
+        self.send(&p.order, Command::Accept(AcceptCmd { stage: p.stage.clone(), ..Default::default() }))
     }
 
     #[tool(name = "work_archive", description = "歸檔已合併的段")]
@@ -280,7 +280,7 @@ impl WorkServer {
         };
         let planned = self.send(
             "micro",
-            Command::Plan(Input {
+            Command::Plan(PlanCmd {
                 stage: p.slug.clone(),
                 line: "micro".into(),
                 run: p.check.clone(),
@@ -293,7 +293,7 @@ impl WorkServer {
         }
         let offered = self.send(
             "micro",
-            Command::Offer(Input { stage: p.slug.clone(), session: session.clone(), ..Default::default() }),
+            Command::Offer(OfferCmd { stage: p.slug.clone(), session: session.clone(), ..Default::default() }),
         );
         if offered != "ok" {
             return offered;
@@ -328,7 +328,7 @@ impl WorkServer {
         }
         let committed = self.send(
             "micro",
-            Command::Commit(Input {
+            Command::Commit(CommitCmd {
                 stage: p.slug.clone(),
                 session: session.clone(),
                 attempt,
@@ -341,7 +341,7 @@ impl WorkServer {
         }
         self.send(
             "micro",
-            Command::HandIn(Input {
+            Command::HandIn(HandInCmd {
                 stage: p.slug.clone(),
                 session,
                 attempt,
@@ -390,9 +390,9 @@ impl WorkServer {
 impl WorkServer {
     fn settle_inner(&self, order: &str, stage: &str) -> String {
         for cmd in [
-            Command::Accept(Input { stage: stage.to_string(), ..Default::default() }),
-            Command::Merge(Input { stage: stage.to_string(), commit: "mcp-merge".into(), ..Default::default() }),
-            Command::Archive(Input { stage: stage.to_string(), ..Default::default() }),
+            Command::Accept(AcceptCmd { stage: stage.to_string(), ..Default::default() }),
+            Command::Merge(MergeCmd { stage: stage.to_string(), commit: "mcp-merge".into(), ..Default::default() }),
+            Command::Archive(ArchiveCmd { stage: stage.to_string(), ..Default::default() }),
         ] {
             let state = {
                 let mut engine = self.engine.lock().unwrap();

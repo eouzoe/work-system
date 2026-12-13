@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command as ProcessCommand;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use work_system_rust::engine::{Command, Engine, Input, Job};
+use work_system_rust::engine::{Command, CommitCmd, Engine, HandInCmd, Job, OfferCmd, PlanCmd, TakeCmd};
 use work_system_rust::transitions::TRANSITIONS;
 
 static COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -34,25 +34,25 @@ fn job(order: &str, command_id: &str, command: Command) -> Job {
 
 fn planned_engine(dir: &Path) -> Engine {
     let mut engine = Engine::open_no_sync(dir, 1_000_000_000).expect("open engine");
-    let plan = Input {
+    let plan = PlanCmd {
         stage: "s1".into(),
         line: "feature".into(),
         run: "cargo test".into(),
         outcome: "deliver".into(),
         ..Default::default()
     };
-    let offer = Input {
+    let offer = OfferCmd {
         stage: "s1".into(),
         session: "sess-1".into(),
         ..Default::default()
     };
-    let take = Input {
+    let take = TakeCmd {
         stage: "s1".into(),
         session: "sess-1".into(),
         attempt: 1,
         ..Default::default()
     };
-    let commit = Input {
+    let commit = CommitCmd {
         stage: "s1".into(),
         session: "sess-1".into(),
         attempt: 1,
@@ -216,7 +216,7 @@ fn checkpoint_failure_surfaces_as_error() {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).expect("chmod dir");
     }
-    let plan = Input {
+    let plan = PlanCmd {
         stage: "s1".into(),
         line: "feature".into(),
         run: "cargo test".into(),

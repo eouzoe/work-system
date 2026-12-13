@@ -1,5 +1,5 @@
 use std::collections::HashSet;
-use work_system_rust::engine::{Command, Engine, Input, Job};
+use work_system_rust::engine::{Command, CommitCmd, Engine, HandInCmd, Job, OfferCmd, PlanCmd, TakeCmd, WireInput};
 use work_system_rust::model::Task;
 use work_system_rust::transitions::{legal_from, TaskState, TRANSITIONS};
 
@@ -32,12 +32,12 @@ fn fold_fuzz(seed: u64, runs: u64) {
         let stage = format!("s{}", rnd() % 5);
         let _ = engine.send(Job {
             command_id: "plan".into(),
-            command: Command::Plan(Input { stage: stage.clone(), run: "cargo test".into(), ..Default::default() }),
+            command: Command::Plan(PlanCmd { stage: stage.clone(), run: "cargo test".into(), ..Default::default() }),
             order: order.clone(),
         });
         for step in 0..40 {
             let kind = kinds[(rnd() as usize) % kinds.len()];
-            let input = Input {
+            let input = WireInput {
                 stage: stage.clone(),
                 session: "fuzz".into(),
                 attempt: (rnd() % 3) as u32,
@@ -184,11 +184,11 @@ fn bench1000(base: &str) {
         let stage = format!("s{i}");
         let session = "bench".to_string();
         let jobs = [
-            Job { command_id: format!("p{i}"), command: Command::Plan(Input { stage: stage.clone(), line: "feature".into(), run: "cargo test".into(), outcome: "bench".into(), ..Default::default() }), order: "900".into() },
-            Job { command_id: format!("o{i}"), command: Command::Offer(Input { stage: stage.clone(), session: session.clone(), ..Default::default() }), order: "900".into() },
-            Job { command_id: format!("t{i}"), command: Command::Take(Input { stage: stage.clone(), session: session.clone(), attempt: 1, ..Default::default() }), order: "900".into() },
-            Job { command_id: format!("c{i}"), command: Command::Commit(Input { stage: stage.clone(), session: session.clone(), attempt: 1, change: "change-1".into(), ..Default::default() }), order: "900".into() },
-            Job { command_id: format!("h{i}"), command: Command::HandIn(Input { stage: stage.clone(), session: session.clone(), attempt: 1, change: "change-1".into(), ..Default::default() }), order: "900".into() },
+            Job { command_id: format!("p{i}"), command: Command::Plan(PlanCmd { stage: stage.clone(), line: "feature".into(), run: "cargo test".into(), outcome: "bench".into(), ..Default::default() }), order: "900".into() },
+            Job { command_id: format!("o{i}"), command: Command::Offer(OfferCmd { stage: stage.clone(), session: session.clone(), ..Default::default() }), order: "900".into() },
+            Job { command_id: format!("t{i}"), command: Command::Take(TakeCmd { stage: stage.clone(), session: session.clone(), attempt: 1, ..Default::default() }), order: "900".into() },
+            Job { command_id: format!("c{i}"), command: Command::Commit(CommitCmd { stage: stage.clone(), session: session.clone(), attempt: 1, change: "change-1".into(), ..Default::default() }), order: "900".into() },
+            Job { command_id: format!("h{i}"), command: Command::HandIn(HandInCmd { stage: stage.clone(), session: session.clone(), attempt: 1, change: "change-1".into(), ..Default::default() }), order: "900".into() },
         ];
         for job in jobs {
             let t0 = Instant::now();
@@ -211,7 +211,7 @@ fn bench1000(base: &str) {
     let jobs2: Vec<Job> = (0..1000)
         .map(|i| Job {
             command_id: format!("p{i}"),
-            command: Command::Plan(Input { stage: format!("s{i}"), line: "feature".into(), run: "cargo test".into(), outcome: "bench".into(), ..Default::default() }),
+            command: Command::Plan(PlanCmd { stage: format!("s{i}"), line: "feature".into(), run: "cargo test".into(), outcome: "bench".into(), ..Default::default() }),
             order: "900".into(),
         })
         .collect();
@@ -228,7 +228,7 @@ fn bench1000(base: &str) {
         let jobs: Vec<Job> = (0..total)
             .map(|i| Job {
                 command_id: format!("p{i}"),
-                command: Command::Plan(Input { stage: format!("s{i}"), line: "feature".into(), run: "cargo test".into(), outcome: "bench".into(), ..Default::default() }),
+                command: Command::Plan(PlanCmd { stage: format!("s{i}"), line: "feature".into(), run: "cargo test".into(), outcome: "bench".into(), ..Default::default() }),
                 order: "900".into(),
             })
             .collect();
@@ -346,28 +346,28 @@ fn perflong(dir: &str) {
     engine
         .send(Job {
             command_id: "p".into(),
-            command: Command::Plan(Input { stage: "long".into(), line: "feature".into(), run: "cargo test".into(), outcome: "perf".into(), ..Default::default() }),
+            command: Command::Plan(PlanCmd { stage: "long".into(), line: "feature".into(), run: "cargo test".into(), outcome: "perf".into(), ..Default::default() }),
             order: "perf".into(),
         })
         .unwrap();
     engine
         .send(Job {
             command_id: "o".into(),
-            command: Command::Offer(Input { stage: "long".into(), session: "bench".into(), ..Default::default() }),
+            command: Command::Offer(OfferCmd { stage: "long".into(), session: "bench".into(), ..Default::default() }),
             order: "perf".into(),
         })
         .unwrap();
     engine
         .send(Job {
             command_id: "t".into(),
-            command: Command::Take(Input { stage: "long".into(), session: "bench".into(), attempt: 1, ..Default::default() }),
+            command: Command::Take(TakeCmd { stage: "long".into(), session: "bench".into(), attempt: 1, ..Default::default() }),
             order: "perf".into(),
         })
         .unwrap();
     let commits: Vec<Job> = (0..1000)
         .map(|i| Job {
             command_id: format!("c{i}"),
-            command: Command::Commit(Input {
+            command: Command::Commit(CommitCmd {
                 stage: "long".into(),
                 session: "bench".into(),
                 attempt: 1,
@@ -385,7 +385,7 @@ fn perflong(dir: &str) {
     engine
         .send(Job {
             command_id: "h".into(),
-            command: Command::HandIn(Input { stage: "long".into(), session: "bench".into(), attempt: 1, change: "change-999".into(), ..Default::default() }),
+            command: Command::HandIn(HandInCmd { stage: "long".into(), session: "bench".into(), attempt: 1, change: "change-999".into(), ..Default::default() }),
             order: "perf".into(),
         })
         .unwrap();
@@ -396,7 +396,7 @@ fn perflong(dir: &str) {
     let plans: Vec<Job> = (0..1000)
         .map(|i| Job {
             command_id: format!("cp{i}"),
-            command: Command::Plan(Input {
+            command: Command::Plan(PlanCmd {
                 stage: format!("s{i}"),
                 line: "feature".into(),
                 run: "cargo test".into(),
