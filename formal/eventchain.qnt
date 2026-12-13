@@ -83,6 +83,7 @@ module eventchain {
   var checkpointSeq: int
   var checkpointHash: List[int]
   var tampered: bool
+  var tamperKind: str
   var tamperIndex: int
   var verifyOk: bool
   var firstBad: int
@@ -94,6 +95,7 @@ module eventchain {
     checkpointSeq' = 0,
     checkpointHash' = [],
     tampered' = false,
+    tamperKind' = "",
     tamperIndex' = -1,
     verifyOk' = false,
     firstBad' = -2,
@@ -115,6 +117,7 @@ module eventchain {
       checkpointSeq' = checkpointSeq,
       checkpointHash' = checkpointHash,
       tampered' = tampered,
+      tamperKind' = tamperKind,
       tamperIndex' = tamperIndex,
       verifyOk' = verifyOk,
       firstBad' = firstBad,
@@ -133,8 +136,9 @@ module eventchain {
     checkpointHash' = foldStateOf(payloads),
     payloads' = payloads,
     stored' = stored,
-    tampered' = false,
-    tamperIndex' = -1,
+    tampered' = if (tamperKind == "checkpoint") false else tampered,
+    tamperKind' = if (tamperKind == "checkpoint") "" else tamperKind,
+    tamperIndex' = if (tamperKind == "checkpoint") -1 else tamperIndex,
     verifyOk' = verifyOk,
     firstBad' = firstBad,
     done' = done,
@@ -152,6 +156,7 @@ module eventchain {
       checkpointSeq' = checkpointSeq,
       checkpointHash' = checkpointHash,
       tampered' = true,
+      tamperKind' = "payload",
       tamperIndex' = i,
       verifyOk' = verifyOk,
       firstBad' = firstBad,
@@ -169,6 +174,7 @@ module eventchain {
       checkpointHash' = checkpointHash,
       payloads' = payloads,
       tampered' = true,
+      tamperKind' = "hash",
       tamperIndex' = i,
       verifyOk' = verifyOk,
       firstBad' = firstBad,
@@ -182,6 +188,7 @@ module eventchain {
     checkpointSeq > 0,
     checkpointHash' = checkpointHash.concat([999]),
     tampered' = true,
+    tamperKind' = "checkpoint",
     tamperIndex' = checkpointSeq,
     payloads' = payloads,
     stored' = stored,
@@ -206,6 +213,7 @@ module eventchain {
       checkpointSeq' = checkpointSeq,
       checkpointHash' = checkpointHash,
       tampered' = tampered,
+      tamperKind' = tamperKind,
       tamperIndex' = tamperIndex,
     }
   }
@@ -217,6 +225,7 @@ module eventchain {
     checkpointSeq' = checkpointSeq,
     checkpointHash' = checkpointHash,
     tampered' = tampered,
+    tamperKind' = tamperKind,
     tamperIndex' = tamperIndex,
     verifyOk' = verifyOk,
     firstBad' = firstBad,
