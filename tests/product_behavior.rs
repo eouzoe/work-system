@@ -249,7 +249,7 @@ fn archive_is_gated_by_replay_verification() {
     let before = engine.verify_replay("900").expect("replay verifies");
     assert!(before.is_none(), "live board replays cleanly before archive: {before:?}");
 
-    let settled = engine.settle_all("900", "s1").expect("settle_all accepted");
+    let settled = engine.settle("900", "s1").expect("settle accepted");
     assert!(settled.is_none(), "settle archives when replay agrees: {settled:?}");
     assert_eq!(board_state(&mut engine, "900", "s1"), "archived");
 
