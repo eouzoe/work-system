@@ -745,6 +745,11 @@ impl Engine {
     }
 
     fn recover(&mut self) -> Result<(), KernelError> {
+        let text = self.journal_text();
+        self.recover_from(&text)
+    }
+
+    fn recover_from(&mut self, journal_text: &str) -> Result<(), KernelError> {
         let mut checkpoint_seq = 0u64;
         let cp_path = self.dir.join("checkpoint.json");
         if cp_path.exists() {
@@ -768,8 +773,7 @@ impl Engine {
                 }
                 let cp_done = true;
                 if cp_done {
-                    let text2 = self.journal_text();
-                    self.replay_journal(&text2, checkpoint_seq)?;
+                    self.replay_journal(journal_text, checkpoint_seq)?;
                     for state in self.orders.values_mut() {
                         state.rebuild_indexes();
                     }
@@ -808,12 +812,61 @@ impl Engine {
                 );
             }
         }
-        let text = self.journal_text();
-        self.replay_journal(&text, checkpoint_seq)?;
+        self.replay_journal(journal_text, checkpoint_seq)?;
         for state in self.orders.values_mut() {
             state.rebuild_indexes();
         }
         Ok(())
+    }
+
+    fn blank(dir: &Path) -> Engine {
+        Engine {
+            broken: None,
+            capabilities: HashMap::new(),
+            checkpoint_every: 0,
+            dir: dir.to_path_buf(),
+            journal: None,
+            mmaplog: None,
+            jobs: VecDeque::new(),
+            last_hash: ZERO_HASH.to_string(),
+            orders: HashMap::new(),
+            pending: Vec::new(),
+            secret_bytes: Vec::new(),
+            seq: 0,
+            since_checkpoint: 0,
+            sync_key_nodes: false,
+        }
+    }
+
+    /// Replay checkpoint + journal into a scratch engine and compare
+    /// one order's board (state, changes, owner, attempt per stage)
+    /// against the live board. Returns Some(reason) on divergence.
+    pub fn verify_replay(&self, order: &str) -> Result<Option<String>, KernelError> {
+        let text = self.journal_text();
+        let mut scratch = Self::blank(&self.dir);
+        scratch.recover_from(&text)?;
+        match (self.orders.get(order), scratch.orders.get(order)) {
+            (None, None) => Ok(None),
+            (Some(cur), Some(rep)) => {
+                if cur.stages.len() != rep.stages.len() {
+                    return Ok(Some(format!("{order} 重放後的段數不一致")));
+                }
+                for (id, task) in &cur.stages {
+                    let agrees = matches!(
+                        rep.stages.get(id),
+                        Some(rt) if rt.state == task.state
+                            && rt.changes == task.changes
+                            && rt.owner == task.owner
+                            && rt.attempt == task.attempt
+                    );
+                    if !agrees {
+                        return Ok(Some(format!("{order}:{id} 重放後的狀態不一致")));
+                    }
+                }
+                Ok(None)
+            }
+            _ => Ok(Some(format!("{order} 重放後訂單消失"))),
+        }
     }
 
     fn mint_capability(&self, order: &str, stage: &str, session: &str, attempt: u32, at: &str) -> Capability {
@@ -1039,21 +1092,32 @@ impl Engine {
                 }
             }
         }
-        if let Command::Offer(c) = &job.command {
-            if let Some(intent) = &c.intent {
-                use crate::router::Route;
-                let refused = match crate::router::route_anomaly(intent) {
-                    Route::Proceed | Route::ProceedAssumed => None,
-                    Route::Reject => Some(Refusal::IntentRejected { stage: c.stage.clone() }),
-                    Route::HoldAsk => Some(Refusal::IntentHeld { stage: c.stage.clone() }),
-                    Route::Undo => Some(Refusal::IntentUndo { stage: c.stage.clone() }),
-                };
-                if let Some(refusal) = refused {
-                    let rendered = refusal.render();
-                    let state = self.order_state(&job.order);
-                    state.dedup.insert(job.command_id.clone(), Some(rendered.clone()));
-                    return Ok(Some(rendered));
-                }
+        if let Command::Offer(c) = &job.command
+            && let Some(intent) = &c.intent
+        {
+            use crate::router::Route;
+            let refused = match crate::router::route_anomaly(intent) {
+                Route::Proceed | Route::ProceedAssumed => None,
+                Route::Reject => Some(Refusal::IntentRejected { stage: c.stage.clone() }),
+                Route::HoldAsk => Some(Refusal::IntentHeld { stage: c.stage.clone() }),
+                Route::Undo => Some(Refusal::IntentUndo { stage: c.stage.clone() }),
+            };
+            if let Some(refusal) = refused {
+                let rendered = refusal.render();
+                let state = self.order_state(&job.order);
+                state.dedup.insert(job.command_id.clone(), Some(rendered.clone()));
+                return Ok(Some(rendered));
+            }
+        }
+        if matches!(job.command, Command::Archive(_)) {
+            // Archive is terminal: the journal plus checkpoint must
+            // replay to exactly the live board before it seals.
+            // verify_replay errors (corrupt journal) propagate as
+            // KernelError; divergence refuses the archive.
+            if let Some(reason) = self.verify_replay(&job.order)? {
+                let state = self.order_state(&job.order);
+                state.dedup.insert(job.command_id.clone(), Some(reason.clone()));
+                return Ok(Some(reason));
             }
         }
         let fold_result = {
