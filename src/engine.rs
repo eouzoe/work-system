@@ -864,21 +864,21 @@ impl Engine {
                 if state.stages.contains_key(&stage) {
                     return Err(Refusal::DuplicateStage { stage: stage.clone() });
                 }
-                if let (Some(in_title), Some(st)) = (&p.order_title, &state.stamp_title) {
-                    if in_title != st {
-                        return Err(Refusal::FingerprintMismatch {
-                            incoming: in_title.clone(),
-                            stamped: st.clone(),
-                        });
-                    }
+                if let (Some(in_title), Some(st)) = (&p.order_title, &state.stamp_title)
+                    && in_title != st
+                {
+                    return Err(Refusal::FingerprintMismatch {
+                        incoming: in_title.clone(),
+                        stamped: st.clone(),
+                    });
                 }
-                if let (Some(in_line), Some(sl)) = (&p.order_line, &state.stamp_line) {
-                    if in_line != sl {
-                        return Err(Refusal::FingerprintMismatch {
-                            incoming: in_line.clone(),
-                            stamped: sl.clone(),
-                        });
-                    }
+                if let (Some(in_line), Some(sl)) = (&p.order_line, &state.stamp_line)
+                    && in_line != sl
+                {
+                    return Err(Refusal::FingerprintMismatch {
+                        incoming: in_line.clone(),
+                        stamped: sl.clone(),
+                    });
                 }
                 let missing: Vec<String> = p
                     .needs
@@ -1079,10 +1079,10 @@ impl Engine {
                     // process death). Only key-node batches sync_key so
                     // their acks also survive power loss.
                     let key_node = self.sync_key_nodes && batch.iter().any(|j| matches!(j.command, Command::Take(_) | Command::HandIn(_) | Command::Accept(_) | Command::Merge(_) | Command::Archive(_)));
-                    if err.is_none() && key_node {
-                        if let Err(e) = log.sync_key() {
-                            err = Some(format!("mmaplog-sync-failed:{e}"));
-                        }
+                    if err.is_none() && key_node
+                        && let Err(e) = log.sync_key()
+                    {
+                        err = Some(format!("mmaplog-sync-failed:{e}"));
                     }
                     if let Some(e) = err {
                         flush_error = Some(e.clone());
@@ -1132,10 +1132,10 @@ impl Engine {
 
     pub fn board(&mut self, order: &str) -> std::sync::Arc<BTreeMap<String, Task>> {
         let state = self.order_state(order);
-        if state.snapshot_version == state.version {
-            if let Some(snap) = &state.snapshot {
-                return snap.clone();
-            }
+        if state.snapshot_version == state.version
+            && let Some(snap) = &state.snapshot
+        {
+            return snap.clone();
         }
         let snap = std::sync::Arc::new(state.stages.clone());
         state.snapshot = Some(snap.clone());
@@ -1238,10 +1238,10 @@ mod tests {
         let mut engine = Engine::open(&dir, 1000).unwrap();
         let jobs = vec![
             plan("s1", &[]),
-            Job { command_id: "offer1".into(), command: Command::Offer(OfferCmd { stage: "s1".into(), session: "plan-opencode".into(), ..Default::default() }), order: "900".into() },
-            Job { command_id: "take1".into(), command: Command::Take(TakeCmd { stage: "s1".into(), session: "plan-opencode".into(), attempt: 1, ..Default::default() }), order: "900".into() },
-            Job { command_id: "commit1".into(), command: Command::Commit(CommitCmd { stage: "s1".into(), session: "plan-opencode".into(), attempt: 1, change: "change-1".into(), ..Default::default() }), order: "900".into() },
-            Job { command_id: "handin1".into(), command: Command::HandIn(HandInCmd { stage: "s1".into(), session: "plan-opencode".into(), attempt: 1, change: "change-1".into(), ..Default::default() }), order: "900".into() },
+            Job { command_id: "offer1".into(), command: Command::Offer(OfferCmd { stage: "s1".into(), session: "plan-opencode".into() }), order: "900".into() },
+            Job { command_id: "take1".into(), command: Command::Take(TakeCmd { stage: "s1".into(), session: "plan-opencode".into(), attempt: 1 }), order: "900".into() },
+            Job { command_id: "commit1".into(), command: Command::Commit(CommitCmd { stage: "s1".into(), session: "plan-opencode".into(), attempt: 1, change: "change-1".into() }), order: "900".into() },
+            Job { command_id: "handin1".into(), command: Command::HandIn(HandInCmd { stage: "s1".into(), session: "plan-opencode".into(), attempt: 1, change: "change-1".into() }), order: "900".into() },
         ];
         let results = engine.send_batch(jobs);
         assert!(results.iter().all(|r| matches!(r, Ok(None))), "results: {results:?}");
@@ -1251,7 +1251,7 @@ mod tests {
 
         let mut reopened = Engine::open(&dir, 1000).unwrap();
         assert_eq!(reopened.board("900")["s1"].state, TaskState::HandedIn);
-        let dup = reopened.send(Job { command_id: "commit1".into(), command: Command::Commit(CommitCmd { stage: "s1".into(), session: "plan-opencode".into(), attempt: 1, change: "change-1".into(), ..Default::default() }), order: "900".into() });
+        let dup = reopened.send(Job { command_id: "commit1".into(), command: Command::Commit(CommitCmd { stage: "s1".into(), session: "plan-opencode".into(), attempt: 1, change: "change-1".into() }), order: "900".into() });
         assert!(matches!(dup, Ok(None)), "dedup replay must return original outcome: {dup:?}");
         assert_eq!(reopened.board("900")["s1"].changes.len(), 1);
         reopened.close().unwrap();

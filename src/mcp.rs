@@ -150,7 +150,7 @@ impl WorkServer {
     fn work_offer(&self, Parameters(p): Parameters<OrderStageSession>) -> String {
         self.send(
             &p.order,
-            Command::Offer(OfferCmd { stage: p.stage.clone(), session: p.session.clone(), ..Default::default() }),
+            Command::Offer(OfferCmd { stage: p.stage.clone(), session: p.session.clone() }),
         )
     }
 
@@ -170,7 +170,6 @@ impl WorkServer {
                 stage: p.stage.clone(),
                 session: p.session.clone(),
                 attempt,
-                ..Default::default()
             }),
         );
         if r == "ok" {
@@ -201,7 +200,6 @@ impl WorkServer {
                 session,
                 attempt,
                 change,
-                ..Default::default()
             }),
         )
     }
@@ -223,14 +221,13 @@ impl WorkServer {
                 session: p.session.clone(),
                 attempt,
                 reason: p.reason.clone(),
-                ..Default::default()
             }),
         )
     }
 
     #[tool(name = "work_accept", description = "驗收已交件的段")]
     fn work_accept(&self, Parameters(p): Parameters<OrderStage>) -> String {
-        self.send(&p.order, Command::Accept(AcceptCmd { stage: p.stage.clone(), ..Default::default() }))
+        self.send(&p.order, Command::Accept(AcceptCmd { stage: p.stage.clone() }))
     }
 
     #[tool(name = "work_archive", description = "歸檔已合併的段")]
@@ -293,7 +290,7 @@ impl WorkServer {
         }
         let offered = self.send(
             "micro",
-            Command::Offer(OfferCmd { stage: p.slug.clone(), session: session.clone(), ..Default::default() }),
+            Command::Offer(OfferCmd { stage: p.slug.clone(), session: session.clone() }),
         );
         if offered != "ok" {
             return offered;
@@ -333,7 +330,6 @@ impl WorkServer {
                 session: session.clone(),
                 attempt,
                 change: "micro-done".into(),
-                ..Default::default()
             }),
         );
         if committed != "ok" {
@@ -346,7 +342,6 @@ impl WorkServer {
                 session,
                 attempt,
                 change: "micro-done".into(),
-                ..Default::default()
             }),
         )
     }
@@ -390,9 +385,9 @@ impl WorkServer {
 impl WorkServer {
     fn settle_inner(&self, order: &str, stage: &str) -> String {
         for cmd in [
-            Command::Accept(AcceptCmd { stage: stage.to_string(), ..Default::default() }),
-            Command::Merge(MergeCmd { stage: stage.to_string(), commit: "mcp-merge".into(), ..Default::default() }),
-            Command::Archive(ArchiveCmd { stage: stage.to_string(), ..Default::default() }),
+            Command::Accept(AcceptCmd { stage: stage.to_string() }),
+            Command::Merge(MergeCmd { stage: stage.to_string(), commit: "mcp-merge".into() }),
+            Command::Archive(ArchiveCmd { stage: stage.to_string() }),
         ] {
             let state = {
                 let mut engine = self.engine.lock().unwrap();

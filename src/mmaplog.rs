@@ -31,10 +31,10 @@ fn list_segments(dir: &Path) -> Vec<u64> {
     if let Ok(rd) = std::fs::read_dir(dir) {
         for e in rd.flatten() {
             let name = e.file_name().to_string_lossy().to_string();
-            if let Some(rest) = name.strip_prefix("seg-").and_then(|s| s.strip_suffix(".bin")) {
-                if let Ok(idx) = rest.parse::<u64>() {
-                    out.push(idx);
-                }
+            if let Some(rest) = name.strip_prefix("seg-").and_then(|s| s.strip_suffix(".bin"))
+                && let Ok(idx) = rest.parse::<u64>()
+            {
+                out.push(idx);
             }
         }
     }
