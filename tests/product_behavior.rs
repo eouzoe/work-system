@@ -9,7 +9,7 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::Command as ProcessCommand;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use work_system_rust::engine::{Command, Engine, Input, Job};
@@ -102,7 +102,7 @@ fn replay_journal_binary_agrees_with_library() {
     let mut engine = planned_engine(&dir);
     engine.close().expect("close");
 
-    let out = Command::new(env!("CARGO_BIN_EXE_work_system_rust"))
+    let out = ProcessCommand::new(env!("CARGO_BIN_EXE_work-system-rust"))
         .args(["replay-journal", dir.to_str().expect("utf8 path"), "900"])
         .output()
         .expect("spawn replay-journal");
@@ -161,7 +161,7 @@ fn transitions_match_committed_golden_table() {
 
 #[test]
 fn binary_contract_lookup() {
-    let ok = Command::new(env!("CARGO_BIN_EXE_work_system_rust"))
+    let ok = ProcessCommand::new(env!("CARGO_BIN_EXE_work-system-rust"))
         .args(["contract", "src/engine.rs"])
         .current_dir(env!("CARGO_MANIFEST_DIR"))
         .output()
@@ -170,7 +170,7 @@ fn binary_contract_lookup() {
     let stdout = String::from_utf8_lossy(&ok.stdout);
     assert!(stdout.contains("system"), "contract prints the owning system: {stdout}");
 
-    let miss = Command::new(env!("CARGO_BIN_EXE_work_system_rust"))
+    let miss = ProcessCommand::new(env!("CARGO_BIN_EXE_work-system-rust"))
         .args(["contract", "bogus/xyz.rs"])
         .current_dir(env!("CARGO_MANIFEST_DIR"))
         .output()
@@ -182,7 +182,7 @@ fn binary_contract_lookup() {
 fn binary_ship_materializes_a_commit() {
     let dir = tempdir("ship");
     let run = |args: &[&str]| {
-        let out = Command::new("git")
+        let out = ProcessCommand::new("git")
             .args(args)
             .current_dir(&dir)
             .output()
@@ -197,7 +197,7 @@ fn binary_ship_materializes_a_commit() {
     run(&["add", "."]);
     run(&["commit", "-q", "-m", "base"]);
 
-    let out = Command::new(env!("CARGO_BIN_EXE_work_system_rust"))
+    let out = ProcessCommand::new(env!("CARGO_BIN_EXE_work-system-rust"))
         .args(["ship-materialize", dir.to_str().expect("utf8 path"), "handin one"])
         .output()
         .expect("spawn ship-materialize");
