@@ -14,6 +14,8 @@ use std::path::{Path, PathBuf};
 
 pub trait Journal: Send {
     fn append(&mut self, payload: &str) -> Result<(), KernelError>;
+    /// fdatasync-grade durability point for key-node batches.
+    fn sync(&mut self) -> Result<(), KernelError>;
     fn read_all(&self) -> String;
     /// Drop all journaled content (called after checkpoint seals it).
     fn reset(&mut self) -> Result<(), KernelError>;
@@ -37,6 +39,11 @@ impl FileJournal {
 impl Journal for FileJournal {
     fn append(&mut self, payload: &str) -> Result<(), KernelError> {
         self.file.write_all(payload.as_bytes())?;
+        Ok(())
+    }
+
+    fn sync(&mut self) -> Result<(), KernelError> {
+        self.file.sync_data()?;
         Ok(())
     }
 
@@ -67,6 +74,10 @@ impl MemoryJournal {
 impl Journal for MemoryJournal {
     fn append(&mut self, payload: &str) -> Result<(), KernelError> {
         self.buf.push_str(payload);
+        Ok(())
+    }
+
+    fn sync(&mut self) -> Result<(), KernelError> {
         Ok(())
     }
 

@@ -1275,7 +1275,17 @@ impl Engine {
                 } else if let Some(journal) = self.journal.as_mut() {
                     let payload = format!("{}\n", self.pending.join("\n"));
                     match journal.append(&payload) {
-                        Ok(()) => {}
+                        Ok(()) => {
+                            // Same ack levels as the mmap path: only
+                            // key-node batches reach fdatasync.
+                            let key_node = self.sync_key_nodes && batch.iter().any(|j| matches!(j.command, Command::Take(_) | Command::HandIn(_) | Command::Accept(_) | Command::Merge(_) | Command::Archive(_)));
+                            if key_node
+                                && let Err(e) = journal.sync()
+                            {
+                                flush_error = Some(KernelError::FlushFailed(IoFailure::message(e.to_string())));
+                                self.broken = flush_error.clone();
+                            }
+                        }
                         Err(e) => {
                             flush_error = Some(KernelError::FlushFailed(IoFailure::message(e.to_string())));
                             self.broken = flush_error.clone();
