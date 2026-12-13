@@ -1,3 +1,4 @@
+use crate::errors::{IoFailure, KernelError};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
@@ -27,11 +28,11 @@ fn sha256_hex(data: &[u8]) -> String {
     h.finalize().iter().map(|b| format!("{b:02x}")).collect()
 }
 
-fn walk(root: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
+fn walk(root: &Path, out: &mut Vec<PathBuf>) -> Result<(), KernelError> {
     let mut builder = ignore::WalkBuilder::new(root);
     builder.standard_filters(true).hidden(false).follow_links(false).parents(false).hidden(false).require_git(false);
     for entry in builder.build() {
-        let entry = entry.map_err(|e| e.to_string())?;
+        let entry = entry.map_err(|e| KernelError::Snapshot(IoFailure::message(e.to_string())))?;
         let path = entry.path().to_path_buf();
         if path == root {
             continue;
@@ -49,17 +50,21 @@ fn walk(root: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
     Ok(())
 }
 
-pub fn scan(root: &Path, baseline: &BTreeMap<String, ManifestEntry>, blob_dir: &Path) -> Result<ScanOutcome, String> {
+pub fn scan(root: &Path, baseline: &BTreeMap<String, ManifestEntry>, blob_dir: &Path) -> Result<ScanOutcome, KernelError> {
     let mut files = Vec::new();
     walk(root, &mut files)?;
     let mut outcome = ScanOutcome::default();
     for path in files {
-        let rel = path.strip_prefix(root).map_err(|e| e.to_string())?.to_string_lossy().to_string();
+        let rel = path
+            .strip_prefix(root)
+            .map_err(|e| KernelError::Snapshot(IoFailure::message(format!("strip prefix {}: {e}", path.display()))))?
+            .to_string_lossy()
+            .to_string();
         let is_symlink = std::fs::symlink_metadata(&path).map(|m| m.file_type().is_symlink()).unwrap_or(false);
         let meta = if is_symlink {
-            std::fs::symlink_metadata(&path).map_err(|e| e.to_string())?
+            std::fs::symlink_metadata(&path).map_err(|e| KernelError::Snapshot(IoFailure::from(e)))?
         } else {
-            std::fs::metadata(&path).map_err(|e| e.to_string())?
+            std::fs::metadata(&path).map_err(|e| KernelError::Snapshot(IoFailure::from(e)))?
         };
         let entry_now = ManifestEntry {
             size: meta.len(),
@@ -76,16 +81,16 @@ pub fn scan(root: &Path, baseline: &BTreeMap<String, ManifestEntry>, blob_dir: &
             entry.hash = b.hash.clone();
             outcome.reused += 1;
         } else if is_symlink {
-            let target = std::fs::read_link(&path).map_err(|e| e.to_string())?;
+            let target = std::fs::read_link(&path).map_err(|e| KernelError::Snapshot(IoFailure::from(e)))?;
             entry.hash = Some(sha256_hex(target.to_string_lossy().as_bytes()));
             outcome.hashed += 1;
         } else {
-            let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
+            let bytes = std::fs::read(&path).map_err(|e| KernelError::Snapshot(IoFailure::from(e)))?;
             let hash = sha256_hex(&bytes);
             let blob_path = blob_dir.join(&hash[..2]).join(&hash);
             if !blob_path.exists() {
-                std::fs::create_dir_all(blob_path.parent().unwrap()).map_err(|e| e.to_string())?;
-                std::fs::write(&blob_path, &bytes).map_err(|e| e.to_string())?;
+                std::fs::create_dir_all(blob_path.parent().unwrap()).map_err(|e| KernelError::Snapshot(IoFailure::from(e)))?;
+                std::fs::write(&blob_path, &bytes).map_err(|e| KernelError::Snapshot(IoFailure::from(e)))?;
             }
             entry.hash = Some(hash);
             outcome.hashed += 1;
