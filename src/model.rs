@@ -30,6 +30,12 @@ pub struct Task {
     pub round: u32,
     pub run: String,
     pub state: TaskState,
+    #[serde(default)]
+    pub conditions: Vec<crate::orderdef::ConditionDef>,
+    #[serde(default)]
+    pub deliverables: Vec<crate::orderdef::Deliverable>,
+    #[serde(default, alias = "changeDefs")]
+    pub change_defs: Vec<crate::orderdef::ChangeDef>,
 }
 
 impl Task {
@@ -48,6 +54,9 @@ impl Task {
             round: 0,
             run: String::new(),
             state: TaskState::Blocked,
+            conditions: Vec::new(),
+            deliverables: Vec::new(),
+            change_defs: Vec::new(),
         }
     }
     pub fn tries(&self) -> u32 {
@@ -84,6 +93,7 @@ pub enum Refusal {
     IntentRejected { stage: String },
     IntentHeld { stage: String },
     IntentUndo { stage: String },
+    FormatInvalid { stage: String, reasons: String },
 }
 
 impl Refusal {
@@ -113,6 +123,7 @@ impl Refusal {
                 format!("還有段在等 {stage}（{dependents}）：先處理依賴")
             }
             Refusal::UnknownCommand { kind } => format!("未知命令：{kind}"),
+            Refusal::FormatInvalid { stage, reasons } => format!("{stage} 格式不合格：{reasons}"),
             Refusal::UnprovenChange { id, change } => format!("{id} 變更 {change} 未經證明就不能交"),
             Refusal::IntentRejected { stage } => format!("{stage} 的派工意圖被拒（合法性或憑證不符）"),
             Refusal::IntentHeld { stage } => format!("{stage} 的派工意圖被保留，等待再確認"),

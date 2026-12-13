@@ -1,0 +1,146 @@
+//! Behavior tests for the typed order-definition format at the
+//! Plan gate: weak definitions are refused with every violation
+//! listed, valid definitions walk the full lifecycle, and the
+//! declared format survives checkpoint/reopen on the board.
+
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use work_system_rust::engine::{
+    AcceptCmd, ArchiveCmd, Command, CommitCmd, Engine, HandInCmd, Job, MergeCmd, OfferCmd, PlanCmd, TakeCmd,
+};
+use work_system_rust::orderdef::{ChangeDef, ConditionDef, ConditionKind, Deliverable, Direction};
+
+static COUNTER: AtomicU64 = AtomicU64::new(0);
+
+fn tempdir(tag: &str) -> PathBuf {
+    let n = COUNTER.fetch_add(1, Ordering::SeqCst);
+    let dir = std::env::temp_dir().join(format!("ws-orderdef-test-{}-{}-{}", std::process::id(), tag, n));
+    std::fs::create_dir_all(&dir).expect("create temp dir");
+    dir
+}
+
+fn job(order: &str, command_id: &str, command: Command) -> Job {
+    Job { command_id: command_id.to_string(), command, order: order.to_string() }
+}
+
+fn example_condition() -> ConditionDef {
+    ConditionDef { id: "c-test".into(), kind: ConditionKind::Example { run: "true".into() } }
+}
+
+#[test]
+fn weak_definition_is_refused_at_the_gate_with_all_violations() {
+    let dir = tempdir("weak");
+    let mut engine = Engine::open_no_sync(&dir, 1_000_000_000).expect("open engine");
+    let plan = PlanCmd {
+        stage: "s1".into(),
+        line: "feature".into(),
+        run: "true".into(),
+        outcome: "deliver".into(),
+        conditions: vec![
+            ConditionDef {
+                id: "c-doc".into(),
+                kind: ConditionKind::Measure {
+                    metric: "docs".into(),
+                    run: "rg -c 'TODO' README.md".into(),
+                    direction: Direction::LowerBetter,
+                    bound: 0,
+                },
+            },
+            ConditionDef { id: "c-manual".into(), kind: ConditionKind::Manual { why: String::new() } },
+        ],
+        deliverables: vec![Deliverable { path: "README.md".into(), conditions: vec!["c-doc".into()] }],
+        change_defs: vec![ChangeDef { title: "改文件".into(), conditions: vec!["c-manual".into()] }],
+        ..Default::default()
+    };
+    let reply = engine.send(job("900", "p-weak", Command::Plan(plan))).expect("send returns a reply");
+    let reason = reply.expect("weak definition must be refused, not planned");
+    assert!(reason.contains("格式不合格"), "reason names the gate: {reason}");
+    assert!(reason.contains("禁止作證據"), "doc-count measure named: {reason}");
+    assert!(reason.contains("沒寫為什麼"), "manual without why named: {reason}");
+    assert!(reason.contains("沒有執行型條件"), "missing execution evidence named: {reason}");
+    assert!(!engine.board("900").contains_key("s1"), "refused stage never reaches the board");
+    let _ = engine.close();
+}
+
+#[test]
+fn valid_definition_walks_full_lifecycle_and_survives_reopen() {
+    let dir = tempdir("valid");
+    let mut engine = Engine::open_no_sync(&dir, 1_000_000_000).expect("open engine");
+    let plan = PlanCmd {
+        stage: "s1".into(),
+        line: "feature".into(),
+        run: "true".into(),
+        outcome: "deliver".into(),
+        conditions: vec![example_condition()],
+        deliverables: vec![Deliverable { path: "src/lib.rs".into(), conditions: vec!["c-test".into()] }],
+        change_defs: vec![ChangeDef { title: "落格式".into(), conditions: vec!["c-test".into()] }],
+        ..Default::default()
+    };
+    let steps: Vec<(&str, Command)> = vec![
+        ("p1", Command::Plan(plan)),
+        ("o1", Command::Offer(OfferCmd { stage: "s1".into(), session: "sess-1".into(), intent: None })),
+        ("t1", Command::Take(TakeCmd { stage: "s1".into(), session: "sess-1".into(), attempt: 1 })),
+        ("c1", Command::Commit(CommitCmd { stage: "s1".into(), session: "sess-1".into(), attempt: 1, change: "chg-1".into() })),
+    ];
+    for (id, cmd) in steps {
+        let reply = engine.send(job("900", id, cmd)).expect("send accepted");
+        assert!(reply.is_none(), "step {id} accepted without refusal text");
+    }
+    let handin = HandInCmd {
+        stage: "s1".into(),
+        session: "sess-1".into(),
+        attempt: 1,
+        changes: vec![engine.mint_proven("chg-1".into())],
+    };
+    for (id, cmd) in [
+        ("h1", Command::HandIn(handin)),
+        ("a1", Command::Accept(AcceptCmd { stage: "s1".into() })),
+        ("m1", Command::Merge(MergeCmd { stage: "s1".into(), commit: "merge-1".into() })),
+        ("arc1", Command::Archive(ArchiveCmd { stage: "s1".into() })),
+    ] {
+        let reply = engine.send(job("900", id, cmd)).expect("send accepted");
+        assert!(reply.is_none(), "step {id} accepted without refusal text");
+    }
+    {
+        let board = engine.board("900");
+        let task = board.get("s1").expect("stage on board");
+        assert_eq!(task.state.as_str(), "archived");
+        assert_eq!(task.conditions, vec![example_condition()], "declared format rides the board");
+        assert_eq!(task.deliverables.len(), 1);
+        assert_eq!(task.change_defs.len(), 1);
+    }
+    engine.close().expect("close");
+    drop(engine);
+
+    let mut reopened = (0..50)
+        .find_map(|_| match Engine::open_no_sync(&dir, 1_000_000_000) {
+            Ok(engine) => Some(engine),
+            Err(_) => {
+                std::thread::sleep(std::time::Duration::from_millis(100));
+                None
+            }
+        })
+        .expect("reopen after drop releases the segment lock");
+    let board = reopened.board("900");
+    let task = board.get("s1").expect("stage recovered on board");
+    assert_eq!(task.state.as_str(), "archived");
+    assert_eq!(task.conditions, vec![example_condition()], "format survives reopen");
+    let _ = reopened.close();
+}
+
+#[test]
+fn legacy_plan_without_format_still_accepted() {
+    let dir = tempdir("legacy");
+    let mut engine = Engine::open_no_sync(&dir, 1_000_000_000).expect("open engine");
+    let plan = PlanCmd {
+        stage: "s1".into(),
+        line: "feature".into(),
+        run: "true".into(),
+        outcome: "deliver".into(),
+        ..Default::default()
+    };
+    let reply = engine.send(job("900", "p-legacy", Command::Plan(plan))).expect("send accepted");
+    assert!(reply.is_none(), "legacy run-string form keeps working");
+    let _ = engine.close();
+}

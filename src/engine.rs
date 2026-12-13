@@ -41,6 +41,12 @@ pub struct WireInput {
     pub order_title: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none", rename = "orderLine")]
     pub order_line: Option<String>,
+    #[serde(default)]
+    pub conditions: Vec<crate::orderdef::ConditionDef>,
+    #[serde(default)]
+    pub deliverables: Vec<crate::orderdef::Deliverable>,
+    #[serde(default, rename = "changeDefs")]
+    pub change_defs: Vec<crate::orderdef::ChangeDef>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -176,6 +182,9 @@ pub struct PlanCmd {
     pub needs: Vec<String>,
     pub order_title: Option<String>,
     pub order_line: Option<String>,
+    pub conditions: Vec<crate::orderdef::ConditionDef>,
+    pub deliverables: Vec<crate::orderdef::Deliverable>,
+    pub change_defs: Vec<crate::orderdef::ChangeDef>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -395,6 +404,9 @@ impl Command {
                 wire.needs = c.needs.clone();
                 wire.order_title = c.order_title.clone();
                 wire.order_line = c.order_line.clone();
+                wire.conditions = c.conditions.clone();
+                wire.deliverables = c.deliverables.clone();
+                wire.change_defs = c.change_defs.clone();
             }
             Command::Offer(c) => wire.session = c.session.clone(),
             Command::Take(c) => {
@@ -441,6 +453,9 @@ impl Command {
                 needs: wire.needs,
                 order_title: wire.order_title,
                 order_line: wire.order_line,
+                conditions: wire.conditions,
+                deliverables: wire.deliverables,
+                change_defs: wire.change_defs,
             }),
             "OfferStage" => Command::Offer(OfferCmd { stage: wire.stage, session: wire.session, intent: None }),
             "TakeStage" => Command::Take(TakeCmd { stage: wire.stage, session: wire.session, attempt: wire.attempt }),
@@ -1021,7 +1036,22 @@ impl Engine {
                 if !missing.is_empty() {
                     return Err(Refusal::NeedsMissing { missing: missing.join("、") });
                 }
+                let format = crate::orderdef::StageFormat {
+                    conditions: p.conditions.clone(),
+                    deliverables: p.deliverables.clone(),
+                    change_defs: p.change_defs.clone(),
+                };
+                let violations = crate::orderdef::decide_stage(&stage, &format);
+                if !violations.is_empty() {
+                    return Err(Refusal::FormatInvalid {
+                        stage: stage.clone(),
+                        reasons: violations.iter().map(|v| v.render()).collect::<Vec<_>>().join("；"),
+                    });
+                }
                 let mut task = Task::new(&stage);
+                task.conditions = p.conditions.clone();
+                task.deliverables = p.deliverables.clone();
+                task.change_defs = p.change_defs.clone();
                 task.line = p.line.clone();
                 task.run = p.run.clone();
                 task.outcome = p.outcome.clone();

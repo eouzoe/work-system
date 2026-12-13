@@ -2,6 +2,7 @@ pub mod engine;
 pub mod errors;
 pub mod journal;
 pub mod mcp;
+pub mod orderdef;
 pub mod mmaplog;
 pub mod model;
 pub mod router;

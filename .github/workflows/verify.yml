@@ -81,6 +81,18 @@ jobs:
           quint verify --backend=tlc formal/stepflow.qnt
           quint verify --backend=tlc formal/mmaplog2.qnt
 
+  kani:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install Kani
+        run: cargo install --locked kani
+      - name: Kani setup
+        run: cargo kani setup
+      - name: Run Kani proofs
+        run: cargo kani
+
   miri:
     runs-on: ubuntu-latest
     steps:

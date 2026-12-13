@@ -1,0 +1,384 @@
+//! Order-definition format: typed conditions, admission decide,
+//! quality ratchet, and purification. This module is the format
+//! layer of the six-layer loop: intent (said refs and goals) enters
+//! as typed data, the pure `decide` here is the rule layer's gate
+//! for a single stage definition, evidence (passed condition ids,
+//! proof ids, metric values) is compared by the ratchet at gates,
+//! and purification checks a sandbox diff against its fence.
+//!
+//! Compatibility rule: a stage that declares no conditions,
+//! deliverables, or change definitions is the legacy run-string
+//! form and passes decide unchanged. The strength gate applies
+//! the moment a stage declares deliverables or change
+//! definitions: each must be covered by at least one execution
+//! condition. Declared conditions are always validated.
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ConditionKind {
+    Example { run: String },
+    Property { test: String, runs: u32, seed: u64 },
+    Invariant { spec: String },
+    Trace { spec: String },
+    Measure { metric: String, run: String, direction: Direction, bound: i64 },
+    Absence { pattern: String, paths: Vec<String> },
+    Manual { why: String },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Direction {
+    LowerBetter,
+    HigherBetter,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ConditionDef {
+    pub id: String,
+    #[serde(flatten)]
+    pub kind: ConditionKind,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Deliverable {
+    pub path: String,
+    #[serde(default)]
+    pub conditions: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ChangeDef {
+    pub title: String,
+    #[serde(default)]
+    pub conditions: Vec<String>,
+}
+
+/// One stage's declared format, as carried by a Plan command.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct StageFormat {
+    #[serde(default)]
+    pub conditions: Vec<ConditionDef>,
+    #[serde(default)]
+    pub deliverables: Vec<Deliverable>,
+    #[serde(default, rename = "changeDefs")]
+    pub change_defs: Vec<ChangeDef>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Violation {
+    EmptyCheck { condition: String },
+    DuplicateCondition { condition: String },
+    UnknownConditionRef { owner: String, condition: String },
+    NoExecutionCondition { owner: String },
+    DocCountMeasure { condition: String },
+    ManualWithoutWhy { condition: String },
+}
+
+impl Violation {
+    pub fn render(&self) -> String {
+        match self {
+            Violation::EmptyCheck { condition } => {
+                format!("條件 {condition} 沒有寫要跑什麼，無法驗證")
+            }
+            Violation::DuplicateCondition { condition } => {
+                format!("條件 {condition} 重複定義")
+            }
+            Violation::UnknownConditionRef { owner, condition } => {
+                format!("{owner} 引用了不存在的條件 {condition}")
+            }
+            Violation::NoExecutionCondition { owner } => {
+                format!("{owner} 沒有執行型條件，只有文字或人工檢查，不算證據")
+            }
+            Violation::DocCountMeasure { condition } => {
+                format!("條件 {condition} 是數文件行數的量測，證明不了成立，禁止作證據")
+            }
+            Violation::ManualWithoutWhy { condition } => {
+                format!("人工條件 {condition} 沒寫為什麼只能人工檢查")
+            }
+        }
+    }
+}
+
+fn is_doc_count_run(run: &str) -> bool {
+    let has_counter = run.split_whitespace().any(|w| {
+        (w == "rg" || w == "grep")
+            || (w.starts_with('-') && w.contains('c') && w.len() > 1 && w[1..].chars().all(|c| c.is_ascii_alphabetic()))
+    });
+    let counters = run.contains("rg ") || run.contains("grep ");
+    has_counter && counters && run.contains(".md")
+}
+
+fn check_field(condition: &str, value: &str, out: &mut Vec<Violation>) {
+    if value.trim().is_empty() {
+        out.push(Violation::EmptyCheck { condition: condition.to_string() });
+    }
+}
+
+/// Execution kinds run the system under test (or a proof); absence
+/// and manual checks never count as execution evidence.
+fn is_execution(kind: &ConditionKind) -> bool {
+    match kind {
+        ConditionKind::Example { .. }
+        | ConditionKind::Property { .. }
+        | ConditionKind::Invariant { .. }
+        | ConditionKind::Trace { .. } => true,
+        ConditionKind::Measure { run, .. } => !is_doc_count_run(run),
+        ConditionKind::Absence { .. } | ConditionKind::Manual { .. } => false,
+    }
+}
+
+/// Pure admission decide for one stage definition. Returns every
+/// violation found, not just the first: the list is the minimal
+/// conflict core handed back to intent dialogue.
+pub fn decide_stage(stage: &str, format: &StageFormat) -> Vec<Violation> {
+    let mut out = Vec::new();
+    let mut by_id: BTreeMap<&str, &ConditionKind> = BTreeMap::new();
+    for cond in &format.conditions {
+        if by_id.insert(cond.id.as_str(), &cond.kind).is_some() {
+            out.push(Violation::DuplicateCondition { condition: cond.id.clone() });
+        }
+        match &cond.kind {
+            ConditionKind::Example { run } => check_field(&cond.id, run, &mut out),
+            ConditionKind::Property { test, runs, .. } => {
+                check_field(&cond.id, test, &mut out);
+                if *runs == 0 {
+                    out.push(Violation::EmptyCheck { condition: cond.id.clone() });
+                }
+            }
+            ConditionKind::Invariant { spec } | ConditionKind::Trace { spec } => {
+                check_field(&cond.id, spec, &mut out)
+            }
+            ConditionKind::Measure { metric, run, .. } => {
+                check_field(&cond.id, metric, &mut out);
+                check_field(&cond.id, run, &mut out);
+                if is_doc_count_run(run) {
+                    out.push(Violation::DocCountMeasure { condition: cond.id.clone() });
+                }
+            }
+            ConditionKind::Absence { pattern, paths } => {
+                check_field(&cond.id, pattern, &mut out);
+                if paths.is_empty() {
+                    out.push(Violation::EmptyCheck { condition: cond.id.clone() });
+                }
+            }
+            ConditionKind::Manual { why } => {
+                if why.trim().is_empty() {
+                    out.push(Violation::ManualWithoutWhy { condition: cond.id.clone() });
+                }
+            }
+        }
+        let _ = stage;
+    }
+    let covers_execution = |owner: &str, ids: &[String], out: &mut Vec<Violation>| {
+        let mut execution = false;
+        for id in ids {
+            match by_id.get(id.as_str()) {
+                Some(kind) => execution |= is_execution(kind),
+                None => out.push(Violation::UnknownConditionRef {
+                    owner: owner.to_string(),
+                    condition: id.clone(),
+                }),
+            }
+        }
+        if !execution {
+            out.push(Violation::NoExecutionCondition { owner: owner.to_string() });
+        }
+    };
+    for d in &format.deliverables {
+        covers_execution(&format!("產物 {}", d.path), &d.conditions, &mut out);
+    }
+    for c in &format.change_defs {
+        covers_execution(&format!("變更「{}」", c.title), &c.conditions, &mut out);
+    }
+    out
+}
+
+/// Quality snapshot compared at gates. Passed condition ids and
+/// proof ids may only grow; registered metrics may only move in
+/// their better direction. Heuristic scores are deliberately not
+/// part of this struct: they may trigger questions, never pass a
+/// gate, so they cannot be farmed for a ratchet proof.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Quality {
+    pub passed: BTreeSet<String>,
+    pub proofs: BTreeSet<String>,
+    pub metrics: BTreeMap<String, i64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RatchetViolation {
+    LostPass { id: String },
+    LostProof { id: String },
+    RegressedMetric { metric: String, old: i64, new: i64 },
+    MissingMetric { metric: String },
+    UnregisteredMetric { metric: String },
+}
+
+impl RatchetViolation {
+    pub fn render(&self) -> String {
+        match self {
+            RatchetViolation::LostPass { id } => format!("通過的條件 {id} 不見了，品質棘輪不許倒退"),
+            RatchetViolation::LostProof { id } => format!("證明 {id} 不見了，品質棘輪不許倒退"),
+            RatchetViolation::RegressedMetric { metric, old, new } => {
+                format!("指標 {metric} 從 {old} 變成 {new}，方向是變差")
+            }
+            RatchetViolation::MissingMetric { metric } => {
+                format!("指標 {metric} 消失了，無法確認沒有變差")
+            }
+            RatchetViolation::UnregisteredMetric { metric } => {
+                format!("指標 {metric} 沒有登記方向，先登記再談好壞")
+            }
+        }
+    }
+}
+
+pub fn ratchet_check(
+    old: &Quality,
+    new: &Quality,
+    directions: &BTreeMap<String, Direction>,
+) -> Vec<RatchetViolation> {
+    let mut out = Vec::new();
+    for id in &old.passed {
+        if !new.passed.contains(id) {
+            out.push(RatchetViolation::LostPass { id: id.clone() });
+        }
+    }
+    for id in &old.proofs {
+        if !new.proofs.contains(id) {
+            out.push(RatchetViolation::LostProof { id: id.clone() });
+        }
+    }
+    for (metric, old_value) in &old.metrics {
+        let Some(direction) = directions.get(metric) else {
+            out.push(RatchetViolation::UnregisteredMetric { metric: metric.clone() });
+            continue;
+        };
+        match new.metrics.get(metric) {
+            None => out.push(RatchetViolation::MissingMetric { metric: metric.clone() }),
+            Some(new_value) => {
+                let regressed = match direction {
+                    Direction::LowerBetter => new_value > old_value,
+                    Direction::HigherBetter => new_value < old_value,
+                };
+                if regressed {
+                    out.push(RatchetViolation::RegressedMetric {
+                        metric: metric.clone(),
+                        old: *old_value,
+                        new: *new_value,
+                    });
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Purification gate: the sandbox diff (touched paths) must stay
+/// inside the fence the task was granted. Returns the sorted
+/// touched set on success, every overreach path on failure.
+pub fn purify(touched: &BTreeSet<String>, allowed: &BTreeSet<String>) -> Result<Vec<String>, Vec<String>> {
+    let over: Vec<String> = touched.difference(allowed).cloned().collect();
+    if over.is_empty() {
+        Ok(touched.iter().cloned().collect())
+    } else {
+        Err(over)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn example(id: &str) -> ConditionDef {
+        ConditionDef { id: id.into(), kind: ConditionKind::Example { run: "cargo test".into() } }
+    }
+
+    #[test]
+    fn valid_stage_passes() {
+        let format = StageFormat {
+            conditions: vec![example("c-test")],
+            deliverables: vec![Deliverable { path: "src/lib.rs".into(), conditions: vec!["c-test".into()] }],
+            change_defs: vec![ChangeDef { title: "落格式".into(), conditions: vec!["c-test".into()] }],
+        };
+        assert!(decide_stage("s1", &format).is_empty());
+    }
+
+    #[test]
+    fn legacy_stage_without_declarations_passes() {
+        assert!(decide_stage("s1", &StageFormat::default()).is_empty());
+    }
+
+    #[test]
+    fn weak_stage_reports_every_violation() {
+        let format = StageFormat {
+            conditions: vec![
+                ConditionDef { id: "c-doc".into(), kind: ConditionKind::Measure {
+                    metric: "docs".into(), run: "rg -c 'TODO' README.md".into(),
+                    direction: Direction::LowerBetter, bound: 0 } },
+                ConditionDef { id: "c-manual".into(), kind: ConditionKind::Manual { why: "".into() } },
+            ],
+            deliverables: vec![Deliverable { path: "README.md".into(), conditions: vec!["c-doc".into(), "c-missing".into()] }],
+            change_defs: vec![ChangeDef { title: "改文件".into(), conditions: vec!["c-manual".into()] }],
+        };
+        let violations = decide_stage("s1", &format);
+        let rendered: Vec<String> = violations.iter().map(|v| v.render()).collect();
+        assert!(rendered.iter().any(|r| r.contains("數文件行數")), "{rendered:?}");
+        assert!(rendered.iter().any(|r| r.contains("禁止作證據")), "{rendered:?}");
+        assert!(rendered.iter().any(|r| r.contains("不存在的條件 c-missing")), "{rendered:?}");
+        assert!(rendered.iter().any(|r| r.contains("人工條件 c-manual 沒寫為什麼")), "{rendered:?}");
+        assert_eq!(violations.iter().filter(|v| matches!(v, Violation::NoExecutionCondition { .. })).count(), 2);
+    }
+
+    #[test]
+    fn duplicate_and_empty_checks_are_caught() {
+        let format = StageFormat {
+            conditions: vec![
+                example("dup"),
+                ConditionDef { id: "dup".into(), kind: ConditionKind::Example { run: " ".into() } },
+            ],
+            ..Default::default()
+        };
+        let violations = decide_stage("s1", &format);
+        assert!(violations.contains(&Violation::DuplicateCondition { condition: "dup".into() }));
+        assert!(violations.contains(&Violation::EmptyCheck { condition: "dup".into() }));
+    }
+
+    #[test]
+    fn ratchet_rejects_regression_and_loss() {
+        let mut dirs = BTreeMap::new();
+        dirs.insert("ir".to_string(), Direction::LowerBetter);
+        dirs.insert("mutants-killed".to_string(), Direction::HigherBetter);
+        let old = Quality {
+            passed: ["a".into(), "b".into()].into_iter().collect(),
+            proofs: ["p1".into()].into_iter().collect(),
+            metrics: [("ir".into(), 100), ("mutants-killed".into(), 40)].into_iter().collect(),
+        };
+        let new = Quality {
+            passed: ["a".into(), "c".into()].into_iter().collect(),
+            proofs: ["p1".into(), "p2".into()].into_iter().collect(),
+            metrics: [("ir".into(), 120)].into_iter().collect(),
+        };
+        let violations = ratchet_check(&old, &new, &dirs);
+        assert!(violations.contains(&RatchetViolation::LostPass { id: "b".into() }));
+        assert!(violations.contains(&RatchetViolation::RegressedMetric { metric: "ir".into(), old: 100, new: 120 }));
+        assert!(violations.contains(&RatchetViolation::MissingMetric { metric: "mutants-killed".into() }));
+        assert!(ratchet_check(&old, &old, &dirs).is_empty());
+    }
+
+    #[test]
+    fn purify_lists_every_overreach() {
+        let touched: BTreeSet<String> = ["src/a.rs".into(), "etc/passwd".into()].into_iter().collect();
+        let allowed: BTreeSet<String> = ["src/a.rs".into()].into_iter().collect();
+        assert_eq!(purify(&touched, &allowed).unwrap_err(), vec!["etc/passwd".to_string()]);
+        let ok: BTreeSet<String> = ["src/a.rs".into()].into_iter().collect();
+        assert_eq!(purify(&ok, &allowed).unwrap(), vec!["src/a.rs".to_string()]);
+    }
+}
