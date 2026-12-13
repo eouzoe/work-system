@@ -17,6 +17,12 @@ use work_system_rust::transitions::TRANSITIONS;
 
 static COUNTER: AtomicU64 = AtomicU64::new(0);
 
+fn binary_path() -> PathBuf {
+    let exe = std::env::current_exe().expect("current exe");
+    let debug_dir = exe.parent().and_then(|p| p.parent()).expect("deps dir parent");
+    debug_dir.join("work-system-rust")
+}
+
 fn tempdir(tag: &str) -> PathBuf {
     let n = COUNTER.fetch_add(1, Ordering::SeqCst);
     let dir = std::env::temp_dir().join(format!("ws-product-test-{}-{}-{}", std::process::id(), tag, n));
@@ -59,7 +65,12 @@ fn planned_engine(dir: &Path) -> Engine {
         change: "c1".into(),
         ..Default::default()
     };
-    let handin = commit.clone();
+    let handin = HandInCmd {
+        stage: commit.stage.clone(),
+        session: commit.session.clone(),
+        attempt: commit.attempt,
+        change: commit.change.clone(),
+    };
     for (id, cmd) in [
         ("cmd-plan", Command::Plan(plan)),
         ("cmd-offer", Command::Offer(offer)),
@@ -102,7 +113,7 @@ fn replay_journal_binary_agrees_with_library() {
     let mut engine = planned_engine(&dir);
     engine.close().expect("close");
 
-    let out = ProcessCommand::new(env!("CARGO_BIN_EXE_work-system-rust"))
+    let out = ProcessCommand::new(binary_path())
         .args(["replay-journal", dir.to_str().expect("utf8 path"), "900"])
         .output()
         .expect("spawn replay-journal");
@@ -160,7 +171,7 @@ fn transitions_match_committed_golden_table() {
 
 #[test]
 fn binary_contract_lookup() {
-    let ok = ProcessCommand::new(env!("CARGO_BIN_EXE_work-system-rust"))
+    let ok = ProcessCommand::new(binary_path())
         .args(["contract", "src/engine.rs"])
         .current_dir(env!("CARGO_MANIFEST_DIR"))
         .output()
@@ -169,7 +180,7 @@ fn binary_contract_lookup() {
     let stdout = String::from_utf8_lossy(&ok.stdout);
     assert!(stdout.contains("system"), "contract prints the owning system: {stdout}");
 
-    let miss = ProcessCommand::new(env!("CARGO_BIN_EXE_work-system-rust"))
+    let miss = ProcessCommand::new(binary_path())
         .args(["contract", "bogus/xyz.rs"])
         .current_dir(env!("CARGO_MANIFEST_DIR"))
         .output()
@@ -196,7 +207,7 @@ fn binary_ship_materializes_a_commit() {
     run(&["add", "."]);
     run(&["commit", "-q", "-m", "base"]);
 
-    let out = ProcessCommand::new(env!("CARGO_BIN_EXE_work-system-rust"))
+    let out = ProcessCommand::new(binary_path())
         .args(["ship-materialize", dir.to_str().expect("utf8 path"), "handin one"])
         .output()
         .expect("spawn ship-materialize");
