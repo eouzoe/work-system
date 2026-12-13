@@ -132,7 +132,12 @@ fn replay_journal_binary_agrees_with_library() {
         .args(["replay-journal", dir.to_str().expect("utf8 path"), "900"])
         .output()
         .expect("spawn replay-journal");
-    assert!(out.status.success(), "replay-journal exits zero");
+    assert!(
+        out.status.success(),
+        "replay-journal exits zero: stdout={} stderr={}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(stdout.contains("handed_in"), "replay prints the handed_in state: {stdout}");
 }
@@ -221,6 +226,7 @@ fn binary_ship_materializes_a_commit() {
     std::fs::write(dir.join("hello.txt"), "hello\n").expect("write file");
     run(&["add", "."]);
     run(&["commit", "-q", "-m", "base"]);
+    std::fs::write(dir.join("hello.txt"), "hello, changed\n").expect("modify file");
 
     let out = ProcessCommand::new(binary_path())
         .args(["ship-materialize", dir.to_str().expect("utf8 path"), "handin one"])
