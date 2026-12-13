@@ -1183,7 +1183,7 @@ impl Engine {
 /// without bound. The core Engine remains the synchronous path used
 /// by benchmarks and unit tests.
 pub struct EngineHandle {
-    sender: std::sync::mpsc::Sender<Envelope>,
+    sender: std::sync::mpsc::SyncSender<Envelope>,
     join: Option<std::thread::JoinHandle<()>>,
 }
 
@@ -1257,7 +1257,7 @@ impl EngineHandle {
     }
 
     pub fn send(&self, job: Job) -> Result<Option<String>, KernelError> {
-        self.call(|tx| Envelope::Job(job, tx))
+        self.call(|tx| Envelope::Job(job, tx))?
     }
 
     pub fn send_batch(&self, jobs: Vec<Job>) -> Vec<Result<Option<String>, KernelError>> {
