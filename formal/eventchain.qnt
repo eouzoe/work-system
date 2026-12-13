@@ -111,7 +111,7 @@ module eventchain {
     val prevB = if (stored.length() == 0) [] else stored[stored.length() - 1]
     all {
       not(done),
-      payloads.length() < 4,
+      payloads.length() < 3,
       payloads' = payloads.concat([p]),
       stored' = stored.concat([canonBytes(payloads.length(), p, prevB)]),
       checkpointSeq' = checkpointSeq,
@@ -186,6 +186,7 @@ module eventchain {
     not(done),
     not(tampered),
     checkpointSeq > 0,
+    checkpointSeq == payloads.length(),
     checkpointHash' = checkpointHash.concat([999]),
     tampered' = true,
     tamperKind' = "checkpoint",
