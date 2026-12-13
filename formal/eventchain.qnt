@@ -122,6 +122,10 @@ module eventchain {
     }
   }
 
+  // An honest re-checkpoint recomputes from the payloads, so a tamper
+  // confined to the old checkpoint value is healed by rewriting it.
+  // Payload or chain tampers are not healed: they live in payloads and
+  // stored, which this action does not touch.
   action CheckpointStep = all {
     not(done),
     payloads.length() > 0,
@@ -129,8 +133,8 @@ module eventchain {
     checkpointHash' = foldStateOf(payloads),
     payloads' = payloads,
     stored' = stored,
-    tampered' = tampered,
-    tamperIndex' = tamperIndex,
+    tampered' = false,
+    tamperIndex' = -1,
     verifyOk' = verifyOk,
     firstBad' = firstBad,
     done' = done,

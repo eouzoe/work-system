@@ -71,9 +71,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: nightly-2026-12-12
-          components: miri, rust-src
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install the date-pinned nightly with Miri
+        run: |
+          set -eu
+          rustup toolchain install nightly-2026-12-12 --component miri,rust-src --profile minimal
+          rustup default nightly-2026-12-12
+          cargo miri --version
       - run: cargo miri setup
       - run: sh scripts/check-miri.sh
