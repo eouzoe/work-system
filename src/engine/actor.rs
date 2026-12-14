@@ -39,28 +39,41 @@ fn flush_pending_jobs(core: &mut Engine, pending: &mut Vec<(Job, JobReply)>) {
 }
 
 fn envelope_priority(core: &Engine, env: &Envelope) -> (String, u8) {
-    let (order, stage): (String, Option<String>) = match env {
-        Envelope::Job(job, _) => (job.order.clone(), Some(job.command.stage().to_string())),
-        Envelope::Batch(jobs, _) => jobs.first().map(|j| (j.order.clone(), Some(j.command.stage().to_string()))).unwrap_or_default(),
-        Envelope::Board(order, _) => (order.clone(), None),
-        Envelope::ProofDone { order, stage, .. } => (order.clone(), Some(stage.clone())),
+    fn declared_priority(command: &Command) -> Option<crate::orderdef::PriorityClass> {
+        match command {
+            Command::Plan(c) => c.priority,
+            _ => None,
+        }
+    }
+    let (order, stage, declared): (String, Option<String>, Option<crate::orderdef::PriorityClass>) = match env {
+        Envelope::Job(job, _) => (job.order.clone(), Some(job.command.stage().to_string()), declared_priority(&job.command)),
+        Envelope::Batch(jobs, _) => jobs
+            .first()
+            .map(|j| (j.order.clone(), Some(j.command.stage().to_string()), declared_priority(&j.command)))
+            .unwrap_or_default(),
+        Envelope::Board(order, _) => (order.clone(), None, None),
+        Envelope::ProofDone { order, stage, .. } => (order.clone(), Some(stage.clone()), None),
         Envelope::DoneStage { order, stage, .. }
         | Envelope::Settle { order, stage, .. }
         | Envelope::SettleAll { order, stage, .. }
         | Envelope::ReleaseStage { order, stage, .. }
         | Envelope::ProveAndDone { order, stage, .. }
         | Envelope::ProveStep { order, stage, .. }
-        | Envelope::NextStep { order, stage, .. } => (order.clone(), Some(stage.clone())),
-        _ => (String::new(), None),
+        | Envelope::NextStep { order, stage, .. } => (order.clone(), Some(stage.clone()), None),
+        _ => (String::new(), None, None),
     };
-    let prio = match &stage {
-        Some(stage_id) => core
-            .orders
-            .get(&order)
-            .and_then(|s| s.stages.get(stage_id))
-            .map(|t| core.effective_priority(t).index())
-            .unwrap_or(1),
-        None => 1,
+    let prio = if let Some(declared) = declared {
+        declared.index()
+    } else {
+        match &stage {
+            Some(stage_id) => core
+                .orders
+                .get(&order)
+                .and_then(|s| s.stages.get(stage_id))
+                .map(|t| core.effective_priority(t).index())
+                .unwrap_or(1),
+            None => 1,
+        }
     };
     (order, prio)
 }
