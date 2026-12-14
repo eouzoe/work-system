@@ -37,7 +37,7 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v6
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
         with:
           components: clippy, rustfmt
       - uses: Swatinem/rust-cache@v2
@@ -60,6 +60,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/bin"
           curl -fsSL -o "$RUNNER_TEMP/bin/quint" \
             "https://github.com/quint-co/quint/releases/download/v0.35.0/quint-linux-amd64"
+          echo "97168714b661bda7383383f1104e1482d2fc5bda245ac8f49d292c17464c0b39  $RUNNER_TEMP/bin/quint" | sha256sum -c -
           chmod +x "$RUNNER_TEMP/bin/quint"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
           export PATH="$RUNNER_TEMP/bin:$PATH"
@@ -120,6 +121,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/bin"
           curl -fsSL -o "$RUNNER_TEMP/bin/quint" \
             "https://github.com/quint-co/quint/releases/download/v0.35.0/quint-linux-amd64"
+          echo "97168714b661bda7383383f1104e1482d2fc5bda245ac8f49d292c17464c0b39  $RUNNER_TEMP/bin/quint" | sha256sum -c -
           chmod +x "$RUNNER_TEMP/bin/quint"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
           export PATH="$RUNNER_TEMP/bin:$PATH"
@@ -142,6 +144,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/bin"
           curl -fsSL -o "$RUNNER_TEMP/bin/quint" \
             "https://github.com/quint-co/quint/releases/download/v0.35.0/quint-linux-amd64"
+          echo "97168714b661bda7383383f1104e1482d2fc5bda245ac8f49d292c17464c0b39  $RUNNER_TEMP/bin/quint" | sha256sum -c -
           chmod +x "$RUNNER_TEMP/bin/quint"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
           export PATH="$RUNNER_TEMP/bin:$PATH"
@@ -164,6 +167,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/bin"
           curl -fsSL -o "$RUNNER_TEMP/bin/quint" \
             "https://github.com/quint-co/quint/releases/download/v0.35.0/quint-linux-amd64"
+          echo "97168714b661bda7383383f1104e1482d2fc5bda245ac8f49d292c17464c0b39  $RUNNER_TEMP/bin/quint" | sha256sum -c -
           chmod +x "$RUNNER_TEMP/bin/quint"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
           export PATH="$RUNNER_TEMP/bin:$PATH"
@@ -186,6 +190,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/bin"
           curl -fsSL -o "$RUNNER_TEMP/bin/quint" \
             "https://github.com/quint-co/quint/releases/download/v0.35.0/quint-linux-amd64"
+          echo "97168714b661bda7383383f1104e1482d2fc5bda245ac8f49d292c17464c0b39  $RUNNER_TEMP/bin/quint" | sha256sum -c -
           chmod +x "$RUNNER_TEMP/bin/quint"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
           export PATH="$RUNNER_TEMP/bin:$PATH"
@@ -208,6 +213,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/bin"
           curl -fsSL -o "$RUNNER_TEMP/bin/quint" \
             "https://github.com/quint-co/quint/releases/download/v0.35.0/quint-linux-amd64"
+          echo "97168714b661bda7383383f1104e1482d2fc5bda245ac8f49d292c17464c0b39  $RUNNER_TEMP/bin/quint" | sha256sum -c -
           chmod +x "$RUNNER_TEMP/bin/quint"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
           export PATH="$RUNNER_TEMP/bin:$PATH"
@@ -230,6 +236,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/bin"
           curl -fsSL -o "$RUNNER_TEMP/bin/quint" \
             "https://github.com/quint-co/quint/releases/download/v0.35.0/quint-linux-amd64"
+          echo "97168714b661bda7383383f1104e1482d2fc5bda245ac8f49d292c17464c0b39  $RUNNER_TEMP/bin/quint" | sha256sum -c -
           chmod +x "$RUNNER_TEMP/bin/quint"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
           export PATH="$RUNNER_TEMP/bin:$PATH"
@@ -252,6 +259,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/bin"
           curl -fsSL -o "$RUNNER_TEMP/bin/quint" \
             "https://github.com/quint-co/quint/releases/download/v0.35.0/quint-linux-amd64"
+          echo "97168714b661bda7383383f1104e1482d2fc5bda245ac8f49d292c17464c0b39  $RUNNER_TEMP/bin/quint" | sha256sum -c -
           chmod +x "$RUNNER_TEMP/bin/quint"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
           export PATH="$RUNNER_TEMP/bin:$PATH"
@@ -274,6 +282,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/bin"
           curl -fsSL -o "$RUNNER_TEMP/bin/quint" \
             "https://github.com/quint-co/quint/releases/download/v0.35.0/quint-linux-amd64"
+          echo "97168714b661bda7383383f1104e1482d2fc5bda245ac8f49d292c17464c0b39  $RUNNER_TEMP/bin/quint" | sha256sum -c -
           chmod +x "$RUNNER_TEMP/bin/quint"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
           export PATH="$RUNNER_TEMP/bin:$PATH"
@@ -296,6 +305,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/bin"
           curl -fsSL -o "$RUNNER_TEMP/bin/quint" \
             "https://github.com/quint-co/quint/releases/download/v0.35.0/quint-linux-amd64"
+          echo "97168714b661bda7383383f1104e1482d2fc5bda245ac8f49d292c17464c0b39  $RUNNER_TEMP/bin/quint" | sha256sum -c -
           chmod +x "$RUNNER_TEMP/bin/quint"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
           export PATH="$RUNNER_TEMP/bin:$PATH"
@@ -313,6 +323,7 @@ jobs:
         run: |
           set -eu
           curl -fsSL -o verus.zip "https://github.com/verus-lang/verus/releases/download/release/0.2026.12.06.d8ac11a/verus-0.2026.12.06.d8ac11a-x86-linux.zip"
+          echo "48b15010f46aa5a8f9bf3452dd8729643db2b99bd536dc74367310e15a156d0e  verus.zip" | sha256sum -c -
           unzip -q verus.zip -d verus-dist
           VERUS_BIN="$(find verus-dist -name verus -type f | head -n 1)"
           test -n "$VERUS_BIN"
@@ -335,7 +346,7 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v6
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
       - name: Install Kani
         run: cargo install --locked kani-verifier --version 0.68.0
       - name: Kani setup
@@ -348,7 +359,7 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v6
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
       - name: Install the date-pinned nightly with Miri
         run: |
           set -eu
@@ -363,7 +374,7 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v6
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
       - name: Build and test a clean copy in its own target dir
         run: |
           set -eu
