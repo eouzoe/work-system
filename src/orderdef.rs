@@ -558,6 +558,7 @@ pub const GATE_MATRIX: &[GateRow] = &[
     GateRow { tool: "work_accept", gates: &["signature", "self-accept"] },
     GateRow { tool: "work_archive", gates: &["replay"] },
     GateRow { tool: "work_release", gates: &["signature", "capability"] },
+    GateRow { tool: "work_retract", gates: &["state-guard"] },
     GateRow { tool: "work_seal", gates: &["signature"] },
     GateRow { tool: "work_settle", gates: &["signature", "capability", "said", "self-accept", "replay"] },
     GateRow { tool: "work_checkpoint", gates: &["snapshot"] },

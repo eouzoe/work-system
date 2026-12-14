@@ -1,4 +1,4 @@
-use crate::engine::{apply_command_signature, AcceptCmd, Command, EngineHandle, Job, OfferCmd, PlanCmd, SealCommitCmd, TakeCmd};
+use crate::engine::{apply_command_signature, AcceptCmd, Command, EngineHandle, Job, OfferCmd, PlanCmd, RetractCmd, SealCommitCmd, TakeCmd};
 use crate::orderdef::{Direction, SealedReveal};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -573,8 +573,10 @@ impl WorkServer {
     }
 
     fn board_text(&self, engine: &EngineHandle, order: &str) -> String {
-        let board = engine.board(order);
-        format_board(&board, order)
+        match engine.board(order) {
+            Ok(board) => format_board(&board, order),
+            Err(e) => format!("引擎讀取失敗：{e}"),
+        }
     }
 
     #[tool(name = "work_status", description = "看一張單的派工板（每段狀態、持有者、結果）")]
@@ -622,7 +624,10 @@ impl WorkServer {
                 Ok(e) => e,
                 Err(m) => return m,
             };
-            engine.intent_state()
+            match engine.intent_state() {
+                Ok(s) => s,
+                Err(e) => return format!("引擎讀取失敗：{e}"),
+            }
         };
         let missing = crate::intent::missing(&state, &p.spoken);
         let mut out = format!(
@@ -705,11 +710,14 @@ impl WorkServer {
             for entry in entries {
                 let label = if entry.name.is_empty() { entry.key.clone() } else { entry.name.clone() };
                 match self.resolve_engine(Some(&entry.key)) {
-                    Ok((_key, engine)) => {
-                        for ready in engine.ready_lines(&line) {
-                            lines.push(format!("{label}: {ready}"));
+                    Ok((_key, engine)) => match engine.ready_lines(&line) {
+                        Ok(readies) => {
+                            for ready in readies {
+                                lines.push(format!("{label}: {ready}"));
+                            }
                         }
-                    }
+                        Err(e) => lines.push(format!("{label}: unavailable ({e})")),
+                    },
                     Err(m) => lines.push(format!("{label}: unavailable ({m})")),
                 }
             }
@@ -728,7 +736,10 @@ impl WorkServer {
             Ok((_key, e)) => e,
             Err(m) => return m,
         };
-        let lines = engine.ready_lines(&line);
+        let lines = match engine.ready_lines(&line) {
+            Ok(lines) => lines,
+            Err(e) => return format!("引擎讀取失敗：{e}"),
+        };
         if lines.is_empty() {
             "（目前沒有能接的段）".to_string()
         } else {
@@ -762,7 +773,10 @@ impl WorkServer {
                 Ok((_key, e)) => e,
                 Err(m) => return m,
             };
-            let board = engine.board(&p.order);
+            let board = match engine.board(&p.order) {
+                Ok(b) => b,
+                Err(e) => return format!("引擎讀取失敗：{e}"),
+            };
             match board.get(&p.stage) {
                 Some(t) => t.attempt,
                 None => return Refusal::StageMissing { stage: p.stage.clone() }.render(),
@@ -793,7 +807,10 @@ impl WorkServer {
             Ok(pair) => pair,
             Err(m) => return m,
         };
-        let owner = engine.board(&p.order).get(&p.stage).map(|t| t.owner.clone());
+        let owner = match engine.board(&p.order) {
+            Ok(board) => board.get(&p.stage).map(|t| t.owner.clone()),
+            Err(e) => return format!("引擎讀取失敗：{e}"),
+        };
         if let Some(owner) = owner.filter(|o| !o.is_empty()) {
             let seed = match self.session_seed_for(&engine_key, &engine, &owner) {
                 Ok(seed) => seed,
@@ -843,6 +860,11 @@ impl WorkServer {
             Ok(Some(reason)) => reason,
             Err(e) => e.to_string(),
         }
+    }
+
+    #[tool(name = "work_retract", description = "收回一段未結案的段定義（fold 守衛：狀態與依賴檢查），收回後可重新 plan")]
+    fn work_retract(&self, Parameters(p): Parameters<OrderStage>) -> String {
+        self.send(&p.order, Command::Retract(RetractCmd { stage: p.stage.clone() }))
     }
 
     #[tool(name = "work_accept", description = "驗收已交件的段（不能是做這段的會話；密封段可附 sealed 揭露六欄位）")]
@@ -903,7 +925,10 @@ impl WorkServer {
             Ok(pair) => pair,
             Err(m) => return m,
         };
-        let owner = engine.board(&p.order).get(&p.stage).map(|t| t.owner.clone());
+        let owner = match engine.board(&p.order) {
+            Ok(board) => board.get(&p.stage).map(|t| t.owner.clone()),
+            Err(e) => return format!("引擎讀取失敗：{e}"),
+        };
         if let Some(owner) = owner.filter(|o| !o.is_empty()) {
             let seed = match self.session_seed_for(&engine_key, &engine, &owner) {
                 Ok(seed) => seed,
@@ -1023,7 +1048,10 @@ impl WorkServer {
             Ok(pair) => pair,
             Err(m) => return m,
         };
-        let owner = engine.board(&p.order).get(&p.stage).map(|t| t.owner.clone());
+        let owner = match engine.board(&p.order) {
+            Ok(board) => board.get(&p.stage).map(|t| t.owner.clone()),
+            Err(e) => return format!("引擎讀取失敗：{e}"),
+        };
         if let Some(owner) = owner.filter(|o| !o.is_empty()) {
             let seed = match self.session_seed_for(&engine_key, &engine, &owner) {
                 Ok(seed) => seed,
@@ -1059,7 +1087,10 @@ impl WorkServer {
             Ok(e) => e,
             Err(m) => return m,
         };
-        let board = engine.board("micro");
+        let board = match engine.board("micro") {
+            Ok(b) => b,
+            Err(e) => return format!("引擎讀取失敗：{e}"),
+        };
         let lines: Vec<String> = board
             .values()
             .filter(|t| t.state.as_str() != "archived" && t.state.as_str() != "done")
@@ -1084,7 +1115,16 @@ impl WorkServer {
                 Ok(e) => e,
                 Err(m) => return m,
             };
-            (engine.stats(), p.order.as_ref().map(|o| engine.board(o)))
+            let stats = match engine.stats() {
+                Ok(s) => s,
+                Err(e) => return format!("引擎讀取失敗：{e}"),
+            };
+            let board_opt = match p.order.as_ref().map(|o| engine.board(o)) {
+                Some(Ok(b)) => Some(b),
+                Some(Err(e)) => return format!("引擎讀取失敗：{e}"),
+                None => None,
+            };
+            (stats, board_opt)
         };
         let (seq, orders, stages, prove_error) = stats;
         let mut text = format!("seq={seq} orders={orders} stages={stages}");
