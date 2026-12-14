@@ -915,3 +915,31 @@ slug = "gen14-plan-entries"
 title = "chore: add gen14 plan entries pr-115/pr-116"
 mode = "cherry"
 source = "oqxtxlsvnkxvqwpuoktkvtymlurvlkrm"
+
+[[pr]]
+n = 118
+slug = "skills-work-order-inventory"
+title = "docs(skills): canonical work-order skill in repo with generated tool inventory (160 impl0)"
+mode = "cherry"
+source = "potluuyuqqswsksyttzyvonkymtrsnzl"
+
+[[pr]]
+n = 119
+slug = "fold-proof-regen-release-offered"
+title = "fix: regenerate verus fold proof for ReleaseStage offered arm"
+mode = "cherry"
+source = "msrlounrvrrpzkvmnlmpnpwpmxkvqzkp"
+
+[[pr]]
+n = 120
+slug = "actor-prove-timeout-setter"
+title = "fix: per-call prove timeout on EngineHandle actor path"
+mode = "cherry"
+source = "xxquuvuorllqluyrzpktzrqlwuuvxzun"
+
+[[pr]]
+n = 121
+slug = "gen15-plan-entries"
+title = "chore: add gen15 plan entries pr-118/pr-119/pr-120"
+mode = "cherry"
+source = "qkurupsnxztwswuvymsqqmlsszouttpr"
