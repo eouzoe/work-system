@@ -604,6 +604,18 @@ impl WorkServer {
         doctor_report(&p.root)
     }
 
+    #[tool(name = "work_checkpoint", description = "立即寫檢查點，讓閘門與 doctor 讀到含 journal 尾端的最新狀態")]
+    fn work_checkpoint(&self, _p: Parameters<EmptyParams>) -> String {
+        let engine = match self.eng() {
+            Ok(e) => e,
+            Err(m) => return m,
+        };
+        match engine.checkpoint() {
+            Ok(()) => "ok".to_string(),
+            Err(e) => e.to_string(),
+        }
+    }
+
     #[tool(name = "work_init", description = "在指定根目錄產生專案設定與原話庫（init）")]
     fn work_init(&self, Parameters(p): Parameters<InitParams>) -> String {
         let base = std::path::Path::new(&p.root);
