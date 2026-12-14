@@ -402,14 +402,14 @@ jobs:
             exit 0
           fi
           sort mutants.out/missed.txt > missed.sorted
-          sort dev-archive/mutants-baseline.txt > baseline.sorted
+          sort baselines/mutants-baseline.txt > baseline.sorted
           new_survivors=$(comm -23 missed.sorted baseline.sorted)
           if [ -n "$new_survivors" ]; then
             echo "::error::new surviving mutants beyond baseline:"
             echo "$new_survivors"
             exit 1
           fi
-          echo "ratchet ok: no new survivors beyond dev-archive/mutants-baseline.txt"
+          echo "ratchet ok: no new survivors beyond baselines/mutants-baseline.txt"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

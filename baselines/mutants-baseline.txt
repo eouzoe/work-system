@@ -1,0 +1,16 @@
+# mutants baseline (154 impl): surviving mutants ratchet baseline.
+# Rule: CI fails on any missed.txt entry not listed here (comm -23).
+# Baseline may only shrink/grow via PR with per-item disposition
+# (add test / register equivalent / fix), never by re-running to kill.
+# Tool pinned: cargo-mutants 27.1.0. Initial entries: research 153
+# section 2.5 registered survivors (orderdef is_doc_count_run x8).
+# Line shape must match cargo-mutants mutants.out/missed.txt lines;
+# recalibrate against first CI nightly missed.txt output.
+src/orderdef.rs:101:12: is_doc_count_run: w == "rg" -> w != "rg"
+src/orderdef.rs:101:25: is_doc_count_run: w == "grep" -> w != "grep"
+src/orderdef.rs:102:36: is_doc_count_run: starts_with('-') && contains('c') -> starts_with('-') || contains('c')
+src/orderdef.rs:102:55: is_doc_count_run: contains('c') && len() > 1 -> contains('c') || len() > 1
+src/orderdef.rs:102:66: is_doc_count_run: len() > 1 -> len() == 1
+src/orderdef.rs:102:66: is_doc_count_run: len() > 1 -> len() < 1
+src/orderdef.rs:102:66: is_doc_count_run: len() > 1 -> len() >= 1
+src/orderdef.rs:102:70: is_doc_count_run: len() > 1 && all(...) -> len() > 1 || all(...)
