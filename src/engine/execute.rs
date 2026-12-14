@@ -144,6 +144,7 @@ impl Engine {
             let rendered = refusal.render();
             let state = self.order_state(&job.order);
             state.dedup.insert(job.command_id.clone(), DedupEntry { outcome: Some(rendered.clone()), stage: Some(job.command.stage().to_string()) });
+            self.maybe_gate_debt(&job.order.clone(), &refusal);
             return Ok(Some(rendered));
         }
         if matches!(job.command, Command::Release(_)) {
@@ -264,6 +265,8 @@ impl Engine {
         }
         if matches!(job.command, Command::Archive(_)) {
             let archived_stage = job.command.stage().to_string();
+            let outcome_text = self.board(&job.order).get(&archived_stage).map(|t| t.outcome.clone()).unwrap_or_default();
+            self.settle_gate_debts_referenced(&outcome_text);
             let state = self.order_state(&job.order);
             state.dedup.retain(|_, e| !(e.outcome.is_some() && e.stage.as_deref() == Some(archived_stage.as_str())));
         }
@@ -271,6 +274,96 @@ impl Engine {
         state.version += 1;
         state.dedup.insert(job.command_id.clone(), DedupEntry { outcome: None, stage: Some(job.command.stage().to_string()) });
         Ok(None)
+    }
+
+    pub(crate) fn maybe_gate_debt(&mut self, order: &str, refusal: &Refusal) {
+        let (fingerprint, stage_name) = match refusal {
+            Refusal::SaidUnclassified { stage, said } => (format!("said-unclassified:{said}"), stage.clone()),
+            Refusal::FormatInvalid { stage, .. } => ("format-invalid".to_string(), stage.clone()),
+            Refusal::SelfAccept { stage, .. } => ("self-accept".to_string(), stage.clone()),
+            Refusal::NeedsMissing { .. } => ("needs-missing".to_string(), String::new()),
+            _ => return,
+        };
+        if self.gate_debts.iter().any(|d| d.order == order && d.fingerprint == fingerprint && !d.settled) {
+            return;
+        }
+        self.next_seq();
+        let id = format!("debt-{}-{fingerprint}", self.seq);
+        let mut line = JournalLine {
+            v: 3,
+            seq: self.seq,
+            prev: self.last_hash.clone(),
+            hash: String::new(),
+            typ: "gate_debt".to_string(),
+            order: order.to_string(),
+            kind: fingerprint.clone(),
+            command_id: String::new(),
+            at: now_iso(),
+            input: None,
+            outcome: Some(refusal.render()),
+            stage: stage_name,
+            digest: id.clone(),
+            payload: None,
+            intent_event: None,
+            quality: None,
+            epoch: self.epoch,
+        };
+        line.hash = self.hash_for(&line);
+        self.last_hash = line.hash.clone();
+        if let Ok(text) = serde_json::to_string(&line) {
+            self.pending.push(text);
+            self.since_checkpoint += 1;
+        }
+        self.gate_debts.push(crate::orderdef::GateDebt {
+            id,
+            order: order.to_string(),
+            fingerprint,
+            seq: self.seq,
+            reason: refusal.render(),
+            settled: false,
+        });
+    }
+
+    pub(crate) fn settle_gate_debts_referenced(&mut self, outcome: &str) {
+        let targets: Vec<String> = self
+            .gate_debts
+            .iter()
+            .filter(|d| !d.settled && outcome.contains(&d.id))
+            .map(|d| d.id.clone())
+            .collect();
+        for id in targets {
+            let Some(idx) = self.gate_debts.iter().position(|d| d.id == id && !d.settled) else {
+                continue;
+            };
+            let debt_order = self.gate_debts[idx].order.clone();
+            self.gate_debts[idx].settled = true;
+            self.next_seq();
+            let mut line = JournalLine {
+                v: 3,
+                seq: self.seq,
+                prev: self.last_hash.clone(),
+                hash: String::new(),
+                typ: "gate_debt_settled".to_string(),
+                order: debt_order,
+                kind: String::new(),
+                command_id: String::new(),
+                at: now_iso(),
+                input: None,
+                outcome: Some("settled by verdict outcome reference".to_string()),
+                stage: String::new(),
+                digest: id.clone(),
+                payload: None,
+                intent_event: None,
+                quality: None,
+                epoch: self.epoch,
+            };
+            line.hash = self.hash_for(&line);
+            self.last_hash = line.hash.clone();
+            if let Ok(text) = serde_json::to_string(&line) {
+                self.pending.push(text);
+                self.since_checkpoint += 1;
+            }
+        }
     }
 
     pub fn apply_intent(&mut self, event: crate::intent::Event) -> Result<Option<String>, KernelError> {
@@ -534,6 +627,7 @@ impl Engine {
                     let rendered = refusal.render();
                     let state = self.order_state(&job.order);
                     state.dedup.insert(job.command_id.clone(), DedupEntry { outcome: Some(rendered.clone()), stage: Some(job.command.stage().to_string()) });
+                    self.maybe_gate_debt(&job.order.clone(), &refusal);
                     return Ok(Some(rendered));
                 }
             }
@@ -552,6 +646,7 @@ impl Engine {
                 let rendered = refusal.render();
                 let state = self.order_state(&job.order);
                 state.dedup.insert(job.command_id.clone(), DedupEntry { outcome: Some(rendered.clone()), stage: Some(job.command.stage().to_string()) });
+                self.maybe_gate_debt(&job.order.clone(), &refusal);
                 return Ok(Some(rendered));
             }
         }

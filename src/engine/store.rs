@@ -433,6 +433,21 @@ impl Engine {
                         commit.executed = true;
                     }
                 }
+            } else if record.typ == "gate_debt" {
+                if !self.gate_debts.iter().any(|d| d.id == record.digest) {
+                    self.gate_debts.push(crate::orderdef::GateDebt {
+                        id: record.digest.clone(),
+                        order: record.order.clone(),
+                        fingerprint: record.kind.clone(),
+                        seq: record.seq,
+                        reason: record.outcome.clone().unwrap_or_default(),
+                        settled: false,
+                    });
+                }
+            } else if record.typ == "gate_debt_settled" {
+                if let Some(debt) = self.gate_debts.iter_mut().find(|d| d.id == record.digest) {
+                    debt.settled = true;
+                }
             } else if record.typ == "baseline_replaced" {
                 self.baselines.remove(&(record.order.clone(), record.stage.clone()));
                 self.baseline_seqs.remove(&(record.order.clone(), record.stage.clone()));

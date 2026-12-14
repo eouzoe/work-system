@@ -681,6 +681,49 @@ impl Engine {
         }
     }
 
+    pub(crate) fn verdict_gate_refusal(&mut self, order: &str, stage: &str) -> Option<String> {
+        let format = {
+            let board = self.board(order);
+            let t = board.get(stage)?;
+            crate::orderdef::StageFormat {
+                conditions: t.conditions.clone(),
+                deliverables: t.deliverables.clone(),
+                change_defs: t.change_defs.clone(),
+                matrix: t.matrix.clone(),
+                waivers: t.waivers.clone(),
+                stage_kind: t.stage_kind.clone(),
+                min_execution: t.min_execution,
+                verify_envs: t.verify_envs.clone(),
+            }
+        };
+        if let Some(refusal) = crate::orderdef::decide_verdict_residual(stage, &format) {
+            return Some(refusal.render());
+        }
+        let waived = format.waivers.iter().any(|w| {
+            (w.scope == "gate-debt" || w.scope == "all")
+                && !w.reason.trim().is_empty()
+                && !w.signed_by.trim().is_empty()
+        });
+        if !waived {
+            let open: Vec<&str> = self
+                .gate_debts
+                .iter()
+                .filter(|d| d.order == order && !d.settled)
+                .map(|d| d.id.as_str())
+                .collect();
+            if !open.is_empty() {
+                return Some(
+                    Refusal::VerdictResidual {
+                        stage: stage.to_string(),
+                        reasons: format!("gate-debt 未結清：{}", open.join("、")),
+                    }
+                    .render(),
+                );
+            }
+        }
+        None
+    }
+
     pub fn prove_and_done(&mut self, order: &str, stage: &str) -> Result<Option<String>, KernelError> {
         let (session, attempt, run, conditions) = {
             let board = self.board(order);
@@ -691,6 +734,10 @@ impl Engine {
         };
         if self.proving.iter().any(|(o, s, _, _)| o == order && s == stage) {
             let reason = format!("{stage} 證明已在背景開始（在途），同步證明拒絕");
+            self.prove_error = Some(format!("prove failed: {order}:{stage}: kind=condition reason={reason}"));
+            return Ok(Some(reason));
+        }
+        if let Some(reason) = self.verdict_gate_refusal(order, stage) {
             self.prove_error = Some(format!("prove failed: {order}:{stage}: kind=condition reason={reason}"));
             return Ok(Some(reason));
         }
@@ -793,6 +840,9 @@ impl Engine {
         };
         if self.proving.iter().any(|(o, s, _, _)| o == order && s == stage) {
             return Ok(Some(format!("{stage} 證明已在背景開始（在途），重複證明拒絕")));
+        }
+        if let Some(reason) = self.verdict_gate_refusal(order, stage) {
+            return Ok(Some(reason));
         }
         let key = (order.to_string(), stage.to_string(), session.clone(), attempt);
         self.proving.insert(key.clone());

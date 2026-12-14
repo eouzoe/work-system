@@ -1286,6 +1286,65 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[test]
+    fn gate_debt_generated_once_and_verdict_prove_gated_then_settled() {
+        let dir = tmpdir("gate-debt");
+        let mut engine = Engine::open_memory(&dir, 1_000_000_000).unwrap();
+        let debt_plan = Job {
+            command_id: "p-debt".into(),
+            order: "900".into(),
+            command: Command::Plan(PlanCmd { stage: "s-debt".into(), said: vec!["aaaa0001".into()], ..Default::default() }),
+        };
+        let refused = engine.send(debt_plan).unwrap().expect("unclassified said refuses plan");
+        assert!(refused.contains("還沒分類"), "said refusal named: {refused}");
+        assert_eq!(engine.gate_debts.len(), 1, "one gate debt generated");
+        assert_eq!(engine.gate_debts[0].fingerprint, "said-unclassified:aaaa0001");
+        let repeat = Job {
+            command_id: "p-debt-2".into(),
+            order: "900".into(),
+            command: Command::Plan(PlanCmd { stage: "s-debt".into(), said: vec!["aaaa0001".into()], ..Default::default() }),
+        };
+        assert!(engine.send(repeat).unwrap().is_some());
+        assert_eq!(engine.gate_debts.len(), 1, "same fingerprint generates no second debt");
+        let verdict_plan = Job {
+            command_id: "p-verdict".into(),
+            order: "900".into(),
+            command: Command::Plan(PlanCmd {
+                stage: "verdict".into(),
+                line: "feature".into(),
+                run: "true".into(),
+                outcome: "deliver".into(),
+                conditions: vec![
+                    crate::orderdef::ConditionDef { id: "c1".into(), kind: crate::orderdef::ConditionKind::Example { run: "true".into() } },
+                    crate::orderdef::ConditionDef { id: "c-res".into(), kind: crate::orderdef::ConditionKind::Manual { why: "殘餘風險對照 m1 矩陣格".into() } },
+                ],
+                deliverables: vec![crate::orderdef::Deliverable { path: "src/lib.rs".into(), conditions: vec!["c1".into(), "c-res".into()] }],
+                change_defs: vec![crate::orderdef::ChangeDef { title: "對帳".into(), conditions: vec!["c1".into()] }],
+                stage_kind: Some("verdict".into()),
+                matrix: vec![crate::orderdef::MatrixCell { id: "m1".into(), env: "local".into(), scenario: "replay".into(), expect: "pass".into(), condition: Some("c1".into()) }],
+                touches_undeclared: true,
+                ..Default::default()
+            }),
+        };
+        assert!(engine.send(verdict_plan).unwrap().is_none(), "verdict plan admitted");
+        for (cid, cmd) in [
+            ("o-verdict".to_string(), Command::Offer(OfferCmd { stage: "verdict".into(), session: "sess-1".into(), pubkey: String::new(), sig: String::new(), intent: None })),
+            ("t-verdict".to_string(), Command::Take(TakeCmd { stage: "verdict".into(), session: "sess-1".into(), attempt: 1, pubkey: String::new(), sig: String::new() })),
+        ] {
+            let reply = engine.send(Job { command_id: cid.clone(), order: "900".into(), command: cmd }).unwrap();
+            assert!(reply.is_none(), "step {cid} accepted: {reply:?}");
+        }
+        let blocked = engine.prove_and_done("900", "verdict").unwrap().expect("unsettled debt blocks verdict prove");
+        assert!(blocked.contains("gate-debt"), "debt gate named: {blocked}");
+        assert_eq!(engine.board("900")["verdict"].state.as_str(), "taken");
+        let debt_id = engine.gate_debts[0].id.clone();
+        engine.settle_gate_debts_referenced(&format!("verdict settled {debt_id}"));
+        assert!(engine.gate_debts[0].settled, "referenced debt settled");
+        assert!(engine.prove_and_done("900", "verdict").unwrap().is_none(), "settled verdict prove passes");
+        assert_eq!(engine.board("900")["verdict"].state.as_str(), "handed_in");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     fn ratchet_engine_memory(tag: &str) -> Engine {
         let dir = tmpdir(tag);
         let mut engine = Engine::open_memory(&dir, 1_000_000_000).unwrap();
