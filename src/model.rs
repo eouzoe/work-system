@@ -50,6 +50,18 @@ pub struct Task {
     pub best_quality: Option<crate::orderdef::Quality>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub metric_dirs: BTreeMap<String, crate::orderdef::Direction>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stage_kind: Option<String>,
+    #[serde(default)]
+    pub matrix: Vec<crate::orderdef::MatrixCell>,
+    #[serde(default)]
+    pub waivers: Vec<crate::orderdef::Waiver>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_execution: Option<f64>,
+    #[serde(default)]
+    pub verify_envs: Vec<crate::orderdef::EnvDecl>,
+    #[serde(default)]
+    pub touches_undeclared: bool,
 }
 
 impl Task {
@@ -78,6 +90,12 @@ impl Task {
             prev_quality: None,
             best_quality: None,
             metric_dirs: BTreeMap::new(),
+            stage_kind: None,
+            matrix: Vec::new(),
+            waivers: Vec::new(),
+            min_execution: None,
+            verify_envs: Vec::new(),
+            touches_undeclared: false,
         }
     }
     pub fn tries(&self) -> u32 {
@@ -95,7 +113,7 @@ impl Task {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Refusal {
     StateMismatch { id: String, state: String, suffix: String },
     FencedOwner { id: String, owner: String, session: String },
@@ -121,6 +139,8 @@ pub enum Refusal {
     SignatureFailed { stage: String },
     MissingSignature { stage: String },
     EvidenceSignature { stage: String },
+    EvidenceFloor { stage: String, got: String, floor: f64 },
+    VerdictResidual { stage: String, reasons: String },
 }
 
 impl Refusal {
@@ -166,6 +186,12 @@ impl Refusal {
             }
             Refusal::EvidenceSignature { stage } => {
                 format!("{stage} 品質證據簽名不符，拒絕驗收")
+            }
+            Refusal::EvidenceFloor { stage, got, floor } => {
+                format!("{stage} 行為級證據 {got} 未達下限 {floor}，拒絕入帳")
+            }
+            Refusal::VerdictResidual { stage, reasons } => {
+                format!("{stage} verdict 殘餘矩陣節門未過：{reasons}")
             }
             Refusal::UnprovenChange { id, change } => format!("{id} 變更 {change} 未經證明就不能交"),
             Refusal::IntentRejected { stage } => format!("{stage} 的派工意圖被拒（合法性或憑證不符）"),

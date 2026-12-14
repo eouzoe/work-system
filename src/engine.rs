@@ -96,6 +96,7 @@ pub(crate) struct ProofOutcome {
 pub struct Engine {
     baselines: HashMap<(String, String), BTreeMap<String, crate::snapshot::ManifestEntry>>,
     baseline_seqs: HashMap<(String, String), u64>,
+    gate_debts: Vec<crate::orderdef::GateDebt>,
     intent: crate::intent::State,
     broken: Option<KernelError>,
     capabilities: HashMap<String, Capability>,
@@ -197,6 +198,7 @@ impl Engine {
         let mut engine = Engine {
             baselines: HashMap::new(),
             baseline_seqs: HashMap::new(),
+            gate_debts: Vec::new(),
             intent: crate::intent::State::default(),
             broken: None,
             capabilities: HashMap::new(),
@@ -1168,6 +1170,7 @@ mod tests {
                 exit_code: 0,
                 origin: "visible".into(),
                 capture: true,
+                env_fingerprint: String::new(),
             },
         );
         assert!(engine.record_quality("900", "s1", quality).unwrap().is_none());

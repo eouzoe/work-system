@@ -44,6 +44,8 @@ pub(crate) struct CheckpointFile {
     pub(crate) sealed: Vec<SavedSealed>,
     #[serde(default)]
     pub(crate) baselines: Vec<SavedBaseline>,
+    #[serde(default)]
+    pub(crate) gate_debts: Vec<crate::orderdef::GateDebt>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -257,6 +259,7 @@ impl Engine {
         let mut engine = Engine {
             baselines: HashMap::new(),
             baseline_seqs: HashMap::new(),
+            gate_debts: Vec::new(),
             intent: crate::intent::State::default(),
             broken: None,
             capabilities: HashMap::new(),
@@ -560,6 +563,7 @@ impl Engine {
                 self.baselines.insert((saved.order.clone(), saved.stage.clone()), saved.manifest.clone());
                 self.baseline_seqs.insert((saved.order.clone(), saved.stage.clone()), saved.seq);
             }
+            self.gate_debts = cp.gate_debts.clone();
             for (order, saved) in cp.orders {
                 let mut state = OrderState::new();
                 let mut dedup = HashMap::new();
@@ -600,6 +604,7 @@ impl Engine {
         Engine {
             baselines: HashMap::new(),
             baseline_seqs: HashMap::new(),
+            gate_debts: Vec::new(),
             intent: crate::intent::State::default(),
             broken: None,
             capabilities: HashMap::new(),
@@ -844,6 +849,7 @@ impl Engine {
                 saved.sort_by_key(|b| (b.order.clone(), b.stage.clone()));
                 saved
             },
+            gate_debts: self.gate_debts.clone(),
         };
         cp.digest = sha256_hex(
             serde_json::to_string(&cp)

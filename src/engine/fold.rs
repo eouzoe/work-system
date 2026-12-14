@@ -119,6 +119,11 @@ impl Engine {
                     conditions: p.conditions.clone(),
                     deliverables: p.deliverables.clone(),
                     change_defs: p.change_defs.clone(),
+                    matrix: p.matrix.clone(),
+                    waivers: p.waivers.clone(),
+                    stage_kind: p.stage_kind.clone(),
+                    min_execution: p.min_execution,
+                    verify_envs: p.verify_envs.clone(),
                 };
                 let violations = crate::orderdef::decide_stage(&stage, &format);
                 if !violations.is_empty() {
@@ -133,6 +138,12 @@ impl Engine {
                 task.change_defs = p.change_defs.clone();
                 task.said = p.said.clone();
                 task.touches = p.touches.clone();
+                task.stage_kind = p.stage_kind.clone();
+                task.matrix = p.matrix.clone();
+                task.waivers = p.waivers.clone();
+                task.min_execution = p.min_execution;
+                task.verify_envs = p.verify_envs.clone();
+                task.touches_undeclared = p.touches_undeclared;
                 task.line = p.line.clone();
                 task.run = p.run.clone();
                 task.outcome = p.outcome.clone();

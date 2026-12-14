@@ -409,6 +409,7 @@ impl Engine {
                 exit_code: i64::from(status.code().unwrap_or(-1)),
                 origin: "visible".to_string(),
                 capture: true,
+                env_fingerprint: String::new(),
             }
         }
         let mut quality = Quality::default();
@@ -522,6 +523,7 @@ impl Engine {
                                 exit_code: 1,
                                 origin: "visible".to_string(),
                                 capture: false,
+                                env_fingerprint: String::new(),
                             });
                             Ok(())
                         }

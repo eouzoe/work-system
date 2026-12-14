@@ -135,6 +135,15 @@ pub enum Event {
     Needs { at: String, by: String, node: String, on: String },
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum Disposition {
+    #[default]
+    Ordered,
+    Parked,
+    Archived,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Node {
     pub id: String,
@@ -144,6 +153,10 @@ pub struct Node {
     pub said: Vec<String>,
     pub changed: String,
     pub history: Vec<Step>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disposition: Option<Disposition>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disposition_reason: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -333,6 +346,8 @@ pub fn evolve(state: &mut State, event: &Event) {
                                     said: vec![said.clone()],
                                     changed: at.clone(),
                                     history: Vec::new(),
+                                    disposition: None,
+                                    disposition_reason: None,
                                 },
                             );
                         }

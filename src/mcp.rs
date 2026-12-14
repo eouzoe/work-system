@@ -386,6 +386,7 @@ impl WorkServer {
                 change_defs: p.change_defs,
                 said: p.said,
                 touches: p.touches,
+                ..Default::default()
             }),
             "mcp-plan",
         )

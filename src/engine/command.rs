@@ -38,6 +38,18 @@ pub struct WireInput {
     pub said: Vec<String>,
     #[serde(default)]
     pub touches: Vec<String>,
+    #[serde(default)]
+    pub matrix: Vec<crate::orderdef::MatrixCell>,
+    #[serde(default)]
+    pub waivers: Vec<crate::orderdef::Waiver>,
+    #[serde(default, skip_serializing_if = "Option::is_none", rename = "stageKind")]
+    pub stage_kind: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none", rename = "minExecution")]
+    pub min_execution: Option<f64>,
+    #[serde(default, rename = "verifyEnvs")]
+    pub verify_envs: Vec<crate::orderdef::EnvDecl>,
+    #[serde(default, rename = "touchesUndeclared")]
+    pub touches_undeclared: bool,
     #[serde(default, rename = "intentEvent", skip_serializing_if = "Option::is_none")]
     pub intent_event: Option<crate::intent::Event>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -67,6 +79,12 @@ pub struct PlanCmd {
     pub change_defs: Vec<crate::orderdef::ChangeDef>,
     pub said: Vec<String>,
     pub touches: Vec<String>,
+    pub matrix: Vec<crate::orderdef::MatrixCell>,
+    pub waivers: Vec<crate::orderdef::Waiver>,
+    pub stage_kind: Option<String>,
+    pub min_execution: Option<f64>,
+    pub verify_envs: Vec<crate::orderdef::EnvDecl>,
+    pub touches_undeclared: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -321,6 +339,12 @@ impl Command {
                 wire.change_defs = c.change_defs.clone();
                 wire.said = c.said.clone();
                 wire.touches = c.touches.clone();
+                wire.matrix = c.matrix.clone();
+                wire.waivers = c.waivers.clone();
+                wire.stage_kind = c.stage_kind.clone();
+                wire.min_execution = c.min_execution;
+                wire.verify_envs = c.verify_envs.clone();
+                wire.touches_undeclared = c.touches_undeclared;
             }
             Command::Intent(c) => wire.intent_event = Some((*c.event).clone()),
             Command::Accept(c) => {
@@ -398,6 +422,12 @@ impl Command {
                 change_defs: wire.change_defs,
                 said: wire.said,
                 touches: wire.touches,
+                matrix: wire.matrix,
+                waivers: wire.waivers,
+                stage_kind: wire.stage_kind,
+                min_execution: wire.min_execution,
+                verify_envs: wire.verify_envs,
+                touches_undeclared: wire.touches_undeclared,
             }),
             "IntentEvent" => Command::Intent(IntentCmd { event: Box::new(wire.intent_event?) }),
             "OfferStage" => Command::Offer(OfferCmd { stage: wire.stage, session: wire.session, pubkey: wire.pubkey, sig: String::new(), intent: None }),

@@ -47,6 +47,60 @@ pub struct ChangeDef {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct MatrixCell {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub env: String,
+    #[serde(default)]
+    pub scenario: String,
+    #[serde(default)]
+    pub expect: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub condition: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Waiver {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub scope: String,
+    #[serde(default)]
+    pub reason: String,
+    #[serde(default)]
+    pub signed_by: String,
+    #[serde(default)]
+    pub at: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct EnvDecl {
+    #[serde(default)]
+    pub cwd_rel: String,
+    #[serde(default)]
+    pub engine_dir_rel: String,
+    #[serde(default)]
+    pub binary: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GateDebt {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub order: String,
+    #[serde(default)]
+    pub fingerprint: String,
+    #[serde(default)]
+    pub seq: u64,
+    #[serde(default)]
+    pub reason: String,
+    #[serde(default)]
+    pub settled: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct StageFormat {
     #[serde(default)]
@@ -55,6 +109,16 @@ pub struct StageFormat {
     pub deliverables: Vec<Deliverable>,
     #[serde(default, rename = "changeDefs")]
     pub change_defs: Vec<ChangeDef>,
+    #[serde(default)]
+    pub matrix: Vec<MatrixCell>,
+    #[serde(default)]
+    pub waivers: Vec<Waiver>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stage_kind: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_execution: Option<f64>,
+    #[serde(default)]
+    pub verify_envs: Vec<EnvDecl>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -66,6 +130,11 @@ pub enum Violation {
     DocCountMeasure { condition: String },
     ManualWithoutWhy { condition: String },
     RunsOutOfRange { condition: String, runs: u32 },
+    MatrixMissing { stage: String },
+    OrphanCondition { condition: String },
+    DeliverableUncovered { path: String },
+    TouchesUndeclared { stage: String },
+    TouchesUncovered { prefix: String },
 }
 
 impl Violation {
@@ -91,6 +160,21 @@ impl Violation {
             }
             Violation::RunsOutOfRange { condition, runs } => {
                 format!("條件 {condition} 的 runs={runs} 超過上限 100，證明迴圈不許無界")
+            }
+            Violation::MatrixMissing { stage } => {
+                format!("{stage} 缺少矩陣宣告（matrix 為空且無聯署 waivers 豁免），拒絕建段")
+            }
+            Violation::OrphanCondition { condition } => {
+                format!("條件 {condition} 未被任何 deliverable 或 changeDef 引用（孤兒條件）")
+            }
+            Violation::DeliverableUncovered { path } => {
+                format!("產物 {path} 未被矩陣格或執行型條件覆蓋")
+            }
+            Violation::TouchesUndeclared { stage } => {
+                format!("{stage} touches 為空且未明示 touches_undeclared，拒絕建段")
+            }
+            Violation::TouchesUncovered { prefix } => {
+                format!("touches 前綴 {prefix} 與任何 deliverable 或條件路徑不相交")
             }
         }
     }
@@ -203,6 +287,8 @@ pub struct EvidenceStamp {
     pub origin: String,
     #[serde(default)]
     pub capture: bool,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub env_fingerprint: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -373,6 +459,7 @@ mod tests {
             conditions: vec![example("c-test")],
             deliverables: vec![Deliverable { path: "src/lib.rs".into(), conditions: vec!["c-test".into()] }],
             change_defs: vec![ChangeDef { title: "落格式".into(), conditions: vec!["c-test".into()] }],
+            ..Default::default()
         };
         assert!(decide_stage("s1", &format).is_empty());
     }
@@ -380,6 +467,19 @@ mod tests {
     #[test]
     fn legacy_stage_without_declarations_passes() {
         assert!(decide_stage("s1", &StageFormat::default()).is_empty());
+    }
+
+    #[test]
+    fn legacy_shapes_without_new_fields_still_load() {
+        // 舊 checkpoint/plan JSON（無 matrix/waivers/stage_kind/min_execution/verify_envs）必須載入且預設空。
+        let format: StageFormat = serde_json::from_str(r#"{"conditions":[],"deliverables":[],"changeDefs":[]}"#).expect("legacy StageFormat JSON loads");
+        assert!(format.matrix.is_empty() && format.waivers.is_empty() && format.stage_kind.is_none());
+        assert!(format.min_execution.is_none() && format.verify_envs.is_empty());
+        let stamp: EvidenceStamp = serde_json::from_str(r#"{"output_sha256":"x","run_sha256":"y","exit_code":0,"origin":"visible","capture":true}"#).expect("legacy EvidenceStamp JSON loads");
+        assert_eq!(stamp.env_fingerprint, "");
+        let roundtrip = serde_json::to_string(&format).expect("serialize StageFormat");
+        let back: StageFormat = serde_json::from_str(&roundtrip).expect("roundtrip StageFormat");
+        assert_eq!(back, format);
     }
 
     #[test]
@@ -422,6 +522,7 @@ mod tests {
             ],
             deliverables: vec![Deliverable { path: "README.md".into(), conditions: vec!["c-doc".into(), "c-missing".into()] }],
             change_defs: vec![ChangeDef { title: "改文件".into(), conditions: vec!["c-manual".into()] }],
+            ..Default::default()
         };
         let violations = decide_stage("s1", &format);
         let rendered: Vec<String> = violations.iter().map(|v| v.render()).collect();
