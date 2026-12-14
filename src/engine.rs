@@ -16,6 +16,9 @@ static LANDLOCK_DEGRADES: std::sync::atomic::AtomicU64 = std::sync::atomic::Atom
 mod prove;
 mod crypto;
 mod command;
+mod fold;
+
+pub(crate) use fold::{DedupEntry, OrderState};
 
 pub use command::*;
 
@@ -146,55 +149,8 @@ struct JournalLine {
     epoch: u32,
 }
 
-#[derive(Clone, Debug)]
-struct DedupEntry {
-    outcome: Option<String>,
-    stage: Option<String>,
-}
 
-struct OrderState {
-    dedup: HashMap<String, DedupEntry>,
-    dependents: HashMap<String, HashSet<String>>,
-    settled_ids: HashSet<String>,
-    stamp_line: Option<String>,
-    stamp_title: Option<String>,
-    stages: BTreeMap<String, Task>,
-    version: u64,
-    snapshot: Option<std::sync::Arc<BTreeMap<String, Task>>>,
-    snapshot_version: u64,
-}
 
-impl OrderState {
-    fn new() -> Self {
-        OrderState {
-            dedup: HashMap::new(),
-            dependents: HashMap::new(),
-            settled_ids: HashSet::new(),
-            stamp_line: None,
-            stamp_title: None,
-            stages: BTreeMap::new(),
-            version: 0,
-            snapshot: None,
-            snapshot_version: 0,
-        }
-    }
-    fn rebuild_indexes(&mut self) {
-        self.stamp_title = self.stages.values().find_map(|t| t.order_title.clone());
-        self.stamp_line = self.stages.values().find_map(|t| t.order_line.clone());
-        self.settled_ids = self
-            .stages
-            .values()
-            .filter(|t| t.state.is_settled())
-            .map(|t| t.id.clone())
-            .collect();
-        self.dependents = HashMap::new();
-        for task in self.stages.values() {
-            for need in &task.needs {
-                self.dependents.entry(need.clone()).or_default().insert(task.id.clone());
-            }
-        }
-    }
-}
 
 
 
@@ -1196,180 +1152,7 @@ impl Engine {
     }
 
 
-    fn settle_inplace(state: &mut OrderState, id: &str) {
-        let settled = state.stages[id].state.is_settled();
-        if settled {
-            state.settled_ids.insert(id.to_string());
-        } else {
-            state.settled_ids.remove(id);
-        }
-        let deps: Vec<String> = state.dependents.get(id).cloned().unwrap_or_default().into_iter().collect();
-        for dep_id in deps {
-            if dep_id == id {
-                continue;
-            }
-            let settled_ref = &state.settled_ids;
-            if let Some(dep) = state.stages.get_mut(&dep_id) {
-                refresh(dep, settled_ref);
-            }
-        }
-    }
 
-    fn apply_fold(state: &mut OrderState, command: &Command, at: &str) -> Result<(), Refusal> {
-        let stage = command.stage().to_string();
-        macro_rules! move_task {
-            ($f:expr) => {{
-                {
-                    let task = state
-                        .stages
-                        .get_mut(&stage)
-                        .ok_or_else(|| Refusal::StageMissing { stage: stage.clone() })?;
-                    $f(task)?;
-                }
-                Self::settle_inplace(state, &stage);
-                Ok(())
-            }};
-        }
-        match command {
-            Command::Plan(p) => {
-                if state.stages.contains_key(&stage) {
-                    return Err(Refusal::DuplicateStage { stage: stage.clone() });
-                }
-                if let (Some(in_title), Some(st)) = (&p.order_title, &state.stamp_title)
-                    && in_title != st
-                {
-                    return Err(Refusal::FingerprintMismatch {
-                        incoming: in_title.clone(),
-                        stamped: st.clone(),
-                    });
-                }
-                if let (Some(in_line), Some(sl)) = (&p.order_line, &state.stamp_line)
-                    && in_line != sl
-                {
-                    return Err(Refusal::FingerprintMismatch {
-                        incoming: in_line.clone(),
-                        stamped: sl.clone(),
-                    });
-                }
-                let missing: Vec<String> = p
-                    .needs
-                    .iter()
-                    .filter(|n| !state.stages.contains_key(*n))
-                    .cloned()
-                    .collect();
-                if !missing.is_empty() {
-                    return Err(Refusal::NeedsMissing { missing: missing.join("、") });
-                }
-                let format = crate::orderdef::StageFormat {
-                    conditions: p.conditions.clone(),
-                    deliverables: p.deliverables.clone(),
-                    change_defs: p.change_defs.clone(),
-                };
-                let violations = crate::orderdef::decide_stage(&stage, &format);
-                if !violations.is_empty() {
-                    return Err(Refusal::FormatInvalid {
-                        stage: stage.clone(),
-                        reasons: violations.iter().map(|v| v.render()).collect::<Vec<_>>().join("；"),
-                    });
-                }
-                let mut task = Task::new(&stage);
-                task.conditions = p.conditions.clone();
-                task.deliverables = p.deliverables.clone();
-                task.change_defs = p.change_defs.clone();
-                task.said = p.said.clone();
-                task.touches = p.touches.clone();
-                task.line = p.line.clone();
-                task.run = p.run.clone();
-                task.outcome = p.outcome.clone();
-                task.needs = p.needs.clone();
-                task.order_title = p.order_title.clone().or_else(|| state.stamp_title.clone());
-                task.order_line = p.order_line.clone().or_else(|| state.stamp_line.clone());
-                refresh(&mut task, &state.settled_ids);
-                if task.state.is_settled() {
-                    state.settled_ids.insert(stage.clone());
-                }
-                if state.stamp_title.is_none() {
-                    state.stamp_title = p.order_title.clone();
-                }
-                if state.stamp_line.is_none() {
-                    state.stamp_line = p.order_line.clone();
-                }
-                for need in &p.needs {
-                    state.dependents.entry(need.clone()).or_default().insert(stage.clone());
-                }
-                state.stages.insert(stage, task);
-                Ok(())
-            }
-            Command::Offer(c) => {
-                let fp = c.pubkey.clone();
-                move_task!(|t: &mut Task| offer(t, &c.session, at))?;
-                if !fp.is_empty()
-                    && let Some(t) = state.stages.get_mut(&stage)
-                {
-                    t.owner_pubkey_fp = fp;
-                }
-                Ok(())
-            }
-            Command::Take(c) => {
-                let fp = c.pubkey.clone();
-                move_task!(|t: &mut Task| take(t, &c.session, c.attempt, at))?;
-                if !fp.is_empty()
-                    && let Some(t) = state.stages.get_mut(&stage)
-                {
-                    t.owner_pubkey_fp = fp;
-                }
-                Ok(())
-            }
-            Command::Refresh(_) => Ok(()),
-            Command::SealCommit(_) => Ok(()),
-            Command::Commit(c) => move_task!(|t: &mut Task| commit(t, &c.session, c.attempt, at, &c.change)),
-            Command::HandIn(c) => {
-                let proven: Vec<String> = c.changes.iter().map(|p| p.value().clone()).collect();
-                move_task!(|t: &mut Task| hand_in(t, &c.session, c.attempt, at, &proven))
-            }
-            Command::Accept(_) => move_task!(|t: &mut Task| accept(t, at)),
-            Command::Merge(c) => move_task!(|t: &mut Task| merge(t, at, &c.commit)),
-            Command::Archive(_) => move_task!(|t: &mut Task| archive(t, at)),
-            Command::Reject(c) => move_task!(|t: &mut Task| reject(t, at, &c.reason)),
-            Command::Repair(c) => move_task!(|t: &mut Task| repair(t, at, &c.cause)),
-            Command::Release(c) => move_task!(|t: &mut Task| release(t, &c.session, c.attempt, at, &c.reason)),
-            Command::Expire(c) => move_task!(|t: &mut Task| expire(t, at, &c.reason)),
-            Command::FailMerge(c) => move_task!(|t: &mut Task| merge_fail(t, at, &c.reason)),
-            Command::Intent(_) => Err(Refusal::UnknownCommand { kind: "IntentEvent".to_string() }),
-            Command::Retract(_) => {
-                let task = state
-                    .stages
-                    .get(&stage)
-                    .cloned()
-                    .ok_or_else(|| Refusal::StageMissing { stage: stage.clone() })?;
-                let dependents: Vec<String> = state
-                    .stages
-                    .values()
-                    .filter(|t| t.id != stage && t.needs.contains(&stage))
-                    .map(|t| t.id.clone())
-                    .collect();
-                if let Some(r) = retract_refusal(&task, &dependents) {
-                    return Err(r);
-                }
-                state.settled_ids.remove(&stage);
-                for need in &task.needs.clone() {
-                    if let Some(set) = state.dependents.get_mut(need) {
-                        set.remove(&stage);
-                    }
-                }
-                let affected: Vec<String> = state.dependents.get(&stage).cloned().unwrap_or_default().into_iter().collect();
-                state.dependents.remove(&stage);
-                state.stages.remove(&stage);
-                for dep_id in affected {
-                    let settled_ref = &state.settled_ids;
-                    if let Some(dep) = state.stages.get_mut(&dep_id) {
-                        refresh(dep, settled_ref);
-                    }
-                }
-                Ok(())
-            }
-        }
-    }
 
     fn execute_job(&mut self, job: &Job) -> Result<Option<String>, KernelError> {
         if let Some(e) = &self.broken {
