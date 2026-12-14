@@ -947,3 +947,272 @@ slug = "gen15-plan-entries"
 title = "chore: add gen15 plan entries pr-118/pr-119/pr-120"
 mode = "cherry"
 source = "qkurupsnxztwswuvymsqqmlsszouttpr"
+
+
+[[pr]]
+n = 122
+slug = "materializer-governance"
+title = "feat(materialize): governance invariants — HEAD equality, empty-diff flags, full timeout compare, verified disjoint union, compile smoke gate"
+mode = "cherry"
+source = "tqpzlytuokusyzqpnsuyusytmozutxut"
+exception = "Exception: materializer-governance lands as one unit (over the 200-line guide)."
+
+[[pr]]
+n = 123
+slug = "checkout-v6-upgrade"
+title = "ci(workflows): upgrade actions/checkout v4 to v6"
+mode = "cherry"
+source = "kuypxkyzmnyvztyqtwpkxtvvxvltypnr"
+exception = "Exception: checkout-v6-upgrade lands as one unit (over the 200-line guide)."
+
+[[pr]]
+n = 124
+slug = "supply-chain-pins"
+title = "ci(workflows): pin supply chain (quint/verus SHA-256, rust-toolchain action SHA)"
+mode = "cherry"
+source = "vktouytpzwmtwmlkkxuzlmvmrmrspruy"
+exception = "Exception: supply-chain-pins lands as one unit (over the 200-line guide)."
+
+[[pr]]
+n = 125
+slug = "materialize-snapshot-tests"
+title = "test(materialize): snapshot tests for tier_transform/resolve + checkout-major regex fix"
+mode = "cherry"
+source = "mxmvtyyuumwoktqkmvmpzkokpsplptnr"
+exception = "Exception: materialize-snapshot-tests lands as one unit (over the 200-line guide)."
+
+[[pr]]
+n = 126
+slug = "mutants-job"
+title = "ci(workflows): add mutants job with baseline ratchet"
+mode = "cherry"
+source = "somskkqqwrlmpyxrmvnovzvwpkttkzys"
+exception = "Exception: mutants-job lands as one unit (over the 200-line guide)."
+
+[[pr]]
+n = 127
+slug = "mutants-tier-tables"
+title = "feat(materialize): register mutants job in tier tables"
+mode = "cherry"
+source = "vonynwqmnsrvtukvowqnqvntkwrlppzq"
+exception = "Exception: mutants-tier-tables lands as one unit (over the 200-line guide)."
+
+[[pr]]
+n = 128
+slug = "testing-mutants-row"
+title = "docs(testing): point mutation row at CI nightly mutants job"
+mode = "cherry"
+source = "lkkzppmvpvyzqvsywsrowkpsktwywryn"
+
+[[pr]]
+n = 129
+slug = "mutants-baseline-relocation"
+title = "fix(ci): relocate mutants baseline to tracked baselines/ path"
+mode = "cherry"
+source = "rstmvwovqmxnwxvvzpmnpozxxmoxsqnu"
+exception = "Exception: mutants-baseline-relocation lands as one unit (over the 200-line guide)."
+
+[[pr]]
+n = 130
+slug = "quality-types-compat"
+title = "feat(157 step1): quality types and serde-default compatibility fields"
+mode = "cherry"
+source = "rxxwoqvllozrnvllmponvyzqwrwtyuvk"
+exception = "Exception: quality-types-compat lands as one unit (over the 200-line guide)."
+
+[[pr]]
+n = 131
+slug = "quality-decision-functions"
+title = "feat(157 step2): pure quality decision functions (decide_quality, evidence_floor, verdict residual)"
+mode = "cherry"
+source = "yuvmpqssyrwknxvsvunmmotklslkwtsu"
+exception = "Exception: quality-decision-functions lands as one unit (over the 200-line guide)."
+
+[[pr]]
+n = 132
+slug = "plan-quality-wiring"
+title = "feat(157 step3): wire decide_quality into plan fold path"
+mode = "cherry"
+source = "rquwumkmnswvtxxvynlzzulmquqpsnst"
+exception = "Exception: plan-quality-wiring lands as one unit (over the 200-line guide)."
+
+[[pr]]
+n = 133
+slug = "evidence-floor-fingerprint"
+title = "feat(157 step4): evidence floor gate at record_quality + env fingerprint on stamps"
+mode = "cherry"
+source = "lyynkosoozotruqmmrwywzsumzqrwtso"
+exception = "Exception: evidence-floor-fingerprint lands as one unit (over the 200-line guide)."
+
+[[pr]]
+n = 134
+slug = "verdict-gate-gate-debt"
+title = "feat(157 step5): verdict residual gate + gate-debt generation and settlement"
+mode = "cherry"
+source = "mosykkxstszrmmrwmwvrvoxwvytpqkmw"
+exception = "Exception: verdict-gate-gate-debt lands as one unit (over the 200-line guide)."
+
+[[pr]]
+n = 135
+slug = "gate-matrix-work-done"
+title = "feat(157 step6): GATE_MATRIX enumeration + work_done said gate wiring"
+mode = "cherry"
+source = "xottmtolpmnrswvylxzvoypoymxwynyr"
+exception = "Exception: gate-matrix-work-done lands as one unit (over the 200-line guide)."
+
+[[pr]]
+n = 136
+slug = "verdict-env-separation"
+title = "feat(157 step7): verdict environment-separation stamp gate"
+mode = "cherry"
+source = "kurtnnlrwqpttkunyvyxoqloootwsznr"
+exception = "Exception: verdict-env-separation lands as one unit (over the 200-line guide)."
+
+[[pr]]
+n = 137
+slug = "node-disposition-freeze-claims"
+title = "feat(157 step8): node disposition lifecycle + freeze claim reconciliation"
+mode = "cherry"
+source = "knntxoltxsokwvqwxyvmxwwtkustoxwu"
+exception = "Exception: node-disposition-freeze-claims lands as one unit (over the 200-line guide)."
+
+[[pr]]
+n = 138
+slug = "priority-declaration-ready-key"
+title = "feat(159 step1): priority declaration, inheritance, ready_since aging key"
+mode = "cherry"
+source = "uymuxqywtqprsqkrmqnkznovttqulnpk"
+exception = "Exception: priority-declaration-ready-key lands as one unit (over the 200-line guide)."
+
+[[pr]]
+n = 139
+slug = "priority-boost"
+title = "feat(159 step2): PriorityBoost command, gate, and work_priority_boost tool"
+mode = "cherry"
+source = "oomvovnxzpkwluzkwqlqrxzytqslkvkp"
+exception = "Exception: priority-boost lands as one unit (over the 200-line guide)."
+
+[[pr]]
+n = 140
+slug = "p0-quota-pending"
+title = "feat(159 step4): P0 active quota 2 with pending queue and promotion on settle"
+mode = "cherry"
+source = "olzqrspyypomyvmvwplkoumsmwtwnxpt"
+exception = "Exception: p0-quota-pending lands as one unit (over the 200-line guide)."
+
+[[pr]]
+n = 141
+slug = "verdict-gate-debt-test-fix"
+title = "test(157): fix step5 verdict gate-debt case for step7 verify_envs/env gates"
+mode = "cherry"
+source = "rxwlulrovpqkwopqyyxpyusxvzyuuopx"
+exception = "Exception: verdict-gate-debt-test-fix lands as one unit (over the 200-line guide)."
+
+[[pr]]
+n = 142
+slug = "checkpoint-digest-compat-skips"
+title = "fix(157): skip-if-default on new Task/Checkpoint fields for checkpoint digest compat"
+mode = "cherry"
+source = "vwutrxplwqrszqyvznwlowttrvntyqxw"
+exception = "Exception: checkpoint-digest-compat-skips lands as one unit (over the 200-line guide)."
+
+[[pr]]
+n = 143
+slug = "verdict-gates-scope-fix"
+title = "fix(157): scope verdict debt/claimed gates to verdict stages only"
+mode = "cherry"
+source = "ulttttuzkzzqnxpkqxwlxnxsrlzkrplx"
+exception = "Exception: verdict-gates-scope-fix lands as one unit (over the 200-line guide)."
+
+[[pr]]
+n = 144
+slug = "actor-drain-group-commit"
+title = "feat(159 step5): actor drain group commit with adaptive window and priority-ordered batches"
+mode = "cherry"
+source = "wkqknoqzzmnpxvyuplrpyvzwnxxuokvz"
+exception = "Exception: actor-drain-group-commit lands as one unit (over the 200-line guide)."
+
+[[pr]]
+n = 145
+slug = "drain-flush-style"
+title = "style(159 step5): mem::take in flush_pending_jobs"
+mode = "cherry"
+source = "nuyqlxnmonxpxntnpxsxpusnuoslxrow"
+
+[[pr]]
+n = 146
+slug = "drain-sortkey-plan-priority"
+title = "fix(159 step5): drain sort key uses Plan-declared priority for not-yet-created tasks"
+mode = "cherry"
+source = "mxpqvoyxmozsxnwzspsytmrsrmwlqzro"
+exception = "Exception: drain-sortkey-plan-priority lands as one unit (over the 200-line guide)."
+
+[[pr]]
+n = 147
+slug = "lane-assignment-registration"
+title = "feat(159 step7): lane assignment pure function + take-time conflict registration"
+mode = "cherry"
+source = "syxxqlvmzslnpzuwmpwxltyvtvqznszu"
+exception = "Exception: lane-assignment-registration lands as one unit (over the 200-line guide)."
+
+[[pr]]
+n = 148
+slug = "ready-lines-readonly-cli"
+title = "feat(160 step1): ready-lines CLI on a lock-free readonly open path"
+mode = "cherry"
+source = "klxtsooooonytuoxlmvkoqomxollyksz"
+exception = "Exception: ready-lines-readonly-cli lands as one unit (over the 200-line guide)."
+
+[[pr]]
+n = 149
+slug = "machine-registry-routing"
+title = "feat(160 step2): machine registry, cwd lookup binding, project routing, all-projects aggregation"
+mode = "cherry"
+source = "zkoqnklqltrknzkxrstvrvorlrxssnxs"
+exception = "Exception: machine-registry-routing lands as one unit (over the 200-line guide)."
+
+[[pr]]
+n = 150
+slug = "replica-compare-doctor"
+title = "feat(160 step3): replica chain comparison skeleton + doctor replica status"
+mode = "cherry"
+source = "qtppqzqqlosqvrttnzurvtlsokolxory"
+exception = "Exception: replica-compare-doctor lands as one unit (over the 200-line guide)."
+
+[[pr]]
+n = 151
+slug = "quality-grandfather-mcp-fields"
+title = "fix(157/159): quality gate grandfather clause (quality_epoch) + MCP plan quality fields"
+mode = "cherry"
+source = "zqvxlrulrqovvlxqvzmqrvnpxssnuwxz"
+exception = "Exception: quality-grandfather-mcp-fields lands as one unit (over the 200-line guide)."
+
+[[pr]]
+n = 152
+slug = "locked-board-snapshot"
+title = "fix(mcp): locked board serves readonly snapshot to second servers"
+mode = "cherry"
+source = "qxrtxmsqxxqvtvkvkonynxslykvpmtrz"
+exception = "Exception: locked-board-snapshot lands as one unit (over the 200-line guide)."
+
+[[pr]]
+n = 153
+slug = "mcp-version-handshake"
+title = "feat(mcp): serverInfo binary version + doctor freshness three-state + startup stale warning"
+mode = "cherry"
+source = "pmspuxsnzwlpwluuwsnlrwnoxtzxqlvr"
+exception = "Exception: mcp-version-handshake lands as one unit (over the 200-line guide)."
+
+[[pr]]
+n = 154
+slug = "rmcp-upgrade-314"
+title = "build(rmcp): upgrade 3.13.0 -> 3.14.0"
+mode = "cherry"
+source = "yyrqwnutrklnoutwxklvttnlzvwlmoko"
+
+[[pr]]
+n = 155
+slug = "gen16-plan-entries"
+title = "chore: add gen16 plan entries pr-122/pr-154"
+mode = "cherry"
+source = "slmmsnonnmpypxyrqrpznpoluyynrvso"
