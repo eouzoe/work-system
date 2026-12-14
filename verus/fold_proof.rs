@@ -26,8 +26,8 @@ fn is_legal(cmd: u8, state: u8) -> (result: bool)
         (cmd == 8 && (state == 5)) ==> result,
         (cmd == 9 && result) ==> (state == 8),
         (cmd == 9 && (state == 8)) ==> result,
-        (cmd == 10 && result) ==> (state == 3),
-        (cmd == 10 && (state == 3)) ==> result,
+        (cmd == 10 && result) ==> (state == 3 || state == 2),
+        (cmd == 10 && (state == 3 || state == 2)) ==> result,
         (cmd == 11 && result) ==> (state == 2 || state == 3),
         (cmd == 11 && (state == 2 || state == 3)) ==> result,
         (cmd == 12 && result) ==> (state == 0 || state == 1),
@@ -45,7 +45,7 @@ fn is_legal(cmd: u8, state: u8) -> (result: bool)
         7 => state == 4,
         8 => state == 5,
         9 => state == 8,
-        10 => state == 3,
+        10 => state == 3 || state == 2,
         11 => state == 2 || state == 3,
         12 => state == 0 || state == 1,
         _ => false,
@@ -146,7 +146,7 @@ fn fold_examples()
     assert!(is_legal(9, 8));
     assert!(!is_legal(10, 0));
     assert!(!is_legal(10, 1));
-    assert!(!is_legal(10, 2));
+    assert!(is_legal(10, 2));
     assert!(is_legal(10, 3));
     assert!(!is_legal(10, 4));
     assert!(!is_legal(10, 5));
