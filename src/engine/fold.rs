@@ -155,6 +155,7 @@ impl Engine {
                     state.stamp_priority = p.priority;
                 }
                 task.priority = p.priority.or(state.stamp_priority).unwrap_or_default();
+                task.lane_id = crate::orderdef::assign_lane(&p.touches);
                 task.line = p.line.clone();
                 task.run = p.run.clone();
                 task.outcome = p.outcome.clone();

@@ -80,6 +80,10 @@ pub struct Task {
     pub ready_since_seq: u64,
     #[serde(default, skip_serializing_if = "is_false")]
     pub p0_pending: bool,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub lane_id: String,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub lane_conflict: bool,
 }
 
 impl Task {
@@ -117,6 +121,8 @@ impl Task {
             priority: crate::orderdef::PriorityClass::P1,
             ready_since_seq: 0,
             p0_pending: false,
+            lane_id: String::new(),
+            lane_conflict: false,
         }
     }
     pub fn tries(&self) -> u32 {

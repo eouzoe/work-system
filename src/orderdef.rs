@@ -325,6 +325,40 @@ pub fn effective_stage_kind(stage: &str, format: &StageFormat) -> Option<String>
 
 pub const AGE_WINDOW_SEQ: u64 = 500;
 
+/// 主線整合泳道核心路徑（170 §1）：命中者恆串行於 main 泳道。
+pub const CORE_LANE_PREFIXES: &[&str] = &["src/engine", "src/engine.rs", "src/mcp.rs", "Cargo.toml", "Cargo.lock"];
+
+fn touches_parent(path: &str) -> &str {
+    let path = path.trim_end_matches('/');
+    match path.rfind('/') {
+        Some(i) => &path[..i],
+        None => "",
+    }
+}
+
+/// touches 相交：前綴互含或同父目錄（170 §1 泳道圖邊定義）。
+pub fn touches_intersect(a: &[String], b: &[String]) -> bool {
+    a.iter().any(|x| b.iter().any(|y| path_intersects(x, y) || touches_parent(x) == touches_parent(y)))
+}
+
+/// 泳道指派（純函式）：空 touches 或命中核心路徑 → "main"；其餘以最小 touches
+/// 的首元件為泳道鍵（相交 touches 必然落同鍵，天然同道）。
+pub fn assign_lane(touches: &[String]) -> String {
+    if touches.is_empty() {
+        return "main".to_string();
+    }
+    for touch in touches {
+        let normalized = touch.trim_end_matches('/');
+        for core in CORE_LANE_PREFIXES {
+            if normalized == *core || normalized.starts_with(&format!("{core}/")) || core.starts_with(&format!("{normalized}/")) {
+                return "main".to_string();
+            }
+        }
+    }
+    let first = touches.iter().min().expect("non-empty touches checked above");
+    first.split('/').next().filter(|s| !s.is_empty()).unwrap_or("main").to_string()
+}
+
 /// 任一時刻有效 P0 段數上限（訂單層計數以段為單位，見 170 §3）。
 pub const P0_ACTIVE_QUOTA: usize = 2;
 
@@ -772,6 +806,19 @@ mod tests {
         assert!(uncovered.contains(&Violation::TouchesUncovered { prefix: "docs/".into() }), "{uncovered:?}");
         let declared = decide_quality("verdict", &format, &[], true);
         assert!(!declared.iter().any(|v| matches!(v, Violation::TouchesUndeclared { .. })), "{declared:?}");
+    }
+
+    #[test]
+    fn lane_assignment_and_intersection() {
+        assert_eq!(assign_lane(&[]), "main", "undeclared touches conservatively take the main lane");
+        assert_eq!(assign_lane(&["src/engine/prove.rs".into()]), "main");
+        assert_eq!(assign_lane(&["src/mcp.rs".into()]), "main");
+        assert_eq!(assign_lane(&["Cargo.toml".into()]), "main");
+        assert_eq!(assign_lane(&["src/a.rs".into()]), "src");
+        assert_eq!(assign_lane(&["docs/x.md".into(), "src/a.rs".into()]), "docs", "lane key is the smallest touches prefix's first component");
+        assert!(touches_intersect(&["src/a/".into()], &["src/b/".into()]), "same parent dir intersects");
+        assert!(touches_intersect(&["src/".into()], &["src/engine/".into()]), "prefix contains intersects");
+        assert!(!touches_intersect(&["src/a/".into()], &["docs/b/".into()]), "independent trees do not intersect");
     }
 
     #[test]

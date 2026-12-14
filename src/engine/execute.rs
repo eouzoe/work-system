@@ -250,6 +250,11 @@ impl Engine {
                 self.baseline_seqs.insert((job.order.clone(), take_stage.clone()), self.seq);
             }
         }
+        if matches!(job.command, Command::Take(_)) {
+            let take_stage_name = job.command.stage().to_string();
+            let take_order = job.order.clone();
+            self.register_lane_conflict(&take_order, &take_stage_name);
+        }
         self.next_seq();
         let mut line = JournalLine {
             v: 3,
@@ -469,6 +474,25 @@ impl Engine {
             } else {
                 break;
             }
+        }
+    }
+
+    pub(crate) fn register_lane_conflict(&mut self, order: &str, stage: &str) {
+        let Some(my_touches) = self.orders.get(order).and_then(|s| s.stages.get(stage)).map(|t| t.touches.clone()) else {
+            return;
+        };
+        let conflict = self.orders.iter().any(|(oid, s)| {
+            s.stages.values().any(|t| {
+                !(oid == order && t.id == stage)
+                    && t.state == crate::transitions::TaskState::Taken
+                    && crate::orderdef::touches_intersect(&my_touches, &t.touches)
+            })
+        });
+        if conflict
+            && let Some(state) = self.orders.get_mut(order)
+            && let Some(task) = state.stages.get_mut(stage)
+        {
+            task.lane_conflict = true;
         }
     }
 

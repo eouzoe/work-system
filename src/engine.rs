@@ -1741,6 +1741,46 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[test]
+    fn lane_conflict_registered_at_second_take() {
+        let dir = tmpdir("lane-conflict");
+        let mut engine = Engine::open_memory(&dir, 1_000_000_000).unwrap();
+        let plan_take = |engine: &mut Engine, cid: &str, order: &str, stage: &str, touches: Vec<String>| {
+            let plan = Job {
+                command_id: format!("p-{cid}"),
+                order: order.into(),
+                command: Command::Plan(PlanCmd {
+                    stage: stage.into(),
+                    line: "feature".into(),
+                    run: "true".into(),
+                    outcome: "done".into(),
+                    conditions: vec![crate::orderdef::ConditionDef { id: "c1".into(), kind: crate::orderdef::ConditionKind::Example { run: "true".into() } }],
+                    deliverables: vec![crate::orderdef::Deliverable { path: "src/lib.rs".into(), conditions: vec!["c1".into()] }],
+                    touches,
+                    ..Default::default()
+                }),
+            };
+            assert!(engine.send(plan).unwrap().is_none());
+            for (suffix, cmd) in [
+                ("o", Command::Offer(OfferCmd { stage: stage.into(), session: "sess-1".into(), pubkey: String::new(), sig: String::new(), intent: None })),
+                ("t", Command::Take(TakeCmd { stage: stage.into(), session: "sess-1".into(), attempt: 1, pubkey: String::new(), sig: String::new() })),
+            ] {
+                let reply = engine.send(Job { command_id: format!("{cid}-{suffix}"), order: order.into(), command: cmd }).unwrap();
+                assert!(reply.is_none(), "{cid}-{suffix}: {reply:?}");
+            }
+        };
+        plan_take(&mut engine, "a", "900", "s1", vec!["src/a/".into()]);
+        plan_take(&mut engine, "b", "901", "s1", vec!["src/b/".into()]);
+        plan_take(&mut engine, "c", "902", "s1", vec!["docs/c/".into()]);
+        assert_eq!(engine.board("900")["s1"].lane_id, "src");
+        assert!(!engine.board("900")["s1"].lane_conflict, "first taker has no conflict yet");
+        assert_eq!(engine.board("901")["s1"].lane_id, "src");
+        assert!(engine.board("901")["s1"].lane_conflict, "second intersecting taker registers conflict");
+        assert_eq!(engine.board("902")["s1"].lane_id, "docs");
+        assert!(!engine.board("902")["s1"].lane_conflict, "independent lane has no conflict");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     fn ratchet_engine_memory(tag: &str) -> Engine {
         let dir = tmpdir(tag);
         let mut engine = Engine::open_memory(&dir, 1_000_000_000).unwrap();

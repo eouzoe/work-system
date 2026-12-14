@@ -381,6 +381,10 @@ impl Engine {
                     if matches!(kind.as_str(), "ArchiveStage" | "ReleaseStage" | "ExpireStage") {
                         self.promote_pending_p0();
                     }
+                    if matches!(command, Command::Take(_)) {
+                        let take_stage = command.stage().to_string();
+                        self.register_lane_conflict(&order.clone(), &take_stage);
+                    }
                     if matches!(kind.as_str(), "CommitChange" | "HandIn" | "ReleaseStage") {
                         let key = format!("{}:{}", order, input.stage);
                         if let Some(cap) = self.capabilities.get_mut(&key) {
@@ -509,6 +513,11 @@ impl Engine {
                 }
                 if matches!(record.kind.as_str(), "ArchiveStage" | "ReleaseStage" | "ExpireStage") {
                     self.promote_pending_p0();
+                }
+                if matches!(command, Command::Take(_)) {
+                    let take_stage = command.stage().to_string();
+                    let take_order = record.order.clone();
+                    self.register_lane_conflict(&take_order, &take_stage);
                 }
                 if matches!(record.kind.as_str(), "CommitChange" | "HandIn" | "ReleaseStage") {
                     let key = format!("{}:{}", record.order, input.stage);
