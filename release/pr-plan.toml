@@ -27,7 +27,7 @@ n = 1
 slug = "formal-freeze"
 title = "formal: freeze event-chain and step protocols in Quint"
 mode = "tree"
-source = "9b4b5225792e59ffd2989be69c7882f108b07a1b"
+source = "183d66f2bc0d1b776b9d30a0514e4f65e8b9ca03"
 exception = "Exception: spec files reviewed as one protocol unit (over the 200-line guide)."
 
 [[pr]]
@@ -35,21 +35,21 @@ n = 2
 slug = "ci-toolchain"
 title = "ci: declare toolchain spec and dev environment"
 mode = "cherry"
-source = "08bce90f8674e6f438fc10f69e95de0c4f77881d"
+source = "b74ec3a2f9983e54fffa8ce8e4bbcfdb86024275"
 
 [[pr]]
 n = 3
 slug = "ci-nightly-miri"
 title = "ci: nightly Miri script and supply-chain tools"
 mode = "cherry"
-source = "daaeea2c13c8d0643a456b3de9cc120539c571d6"
+source = "68b766caa7f5b17c59fa219ecb674e63d9a182b3"
 
 [[pr]]
 n = 4
 slug = "ci-compile-cache"
 title = "ci: shared compile cache and ephemeral agent workspaces"
 mode = "cherry"
-source = "82d9be58c02db849fbbce18e7ae5384c7768d375"
+source = "321a63cc9205f7e49b99ab102672e9c1d6f21e1a"
 extra_from = "fe9258286dc51fb173aafbe59d0de041973f4894"
 extra_paths = [".cargo/config.toml", "scripts/rustc-wrapper.sh"]
 exception = "Exception: compile-cache config lands in fallback-wrapper form (script present) so trees build on runners without sccache."
@@ -59,14 +59,14 @@ n = 5
 slug = "fix-ci-cleanup"
 title = "fix(ci): agent workspace cleanup on exit"
 mode = "cherry"
-source = "5465c60751ef8fa4097b5270da497ed124d52d78"
+source = "4116c920bed33eb29aeb2bbfab748f0d8accf6ae"
 
 [[pr]]
 n = 6
 slug = "formal-specs-rewrite"
 title = "formal: rewrite protocol specs to implementation-complete form"
 mode = "cherry"
-source = "53e4b0cd568ee2b1785e2da83b31b340a4aa380e"
+source = "4e5c50f323051143c31d5270da1e9b7e62645a07"
 exception = "Exception: spec rewrite pair (over the 200-line guide), filed beside the freeze PR."
 
 [[pr]]
@@ -74,7 +74,7 @@ n = 7
 slug = "ci-verify-workflow"
 title = "ci: verify workflow gates and wiring"
 mode = "cherry"
-source = "942ebe0ce19a88a0907db20bdedf7fc2010002d4"
+source = "091332ababb37fdeb5d0faef5a0dc25cadde6beb"
 
 [[pr]]
 n = 8
@@ -82,35 +82,35 @@ slug = "test-product-behavior"
 title = "test: product-native behavior tests"
 exception = "Exception: product behavior suite lands as one unit (over the 200-line guide)."
 mode = "cherry"
-source = "d540b09a5d6716f27871f3e5c9104ee31662c23d"
+source = "74be9d89c8cebea726c4b7667a708d6ac41ae826"
 
 [[pr]]
 n = 9
 slug = "fix-ci-tlc-bound"
 title = "fix(ci): bound eventchain TLC space and miri setup via rustup"
 mode = "cherry"
-source = "df15600c046e176006d17c6b0c73974ccbf0f8f3"
+source = "b697785394c75c6934da422ce1b85111bbdfcb63"
 
 [[pr]]
 n = 10
 slug = "deps-rmcp3"
 title = "build(deps): upgrade rmcp to 3.13 and edition  derivative"
 mode = "cherry"
-source = "784aff28fe22fe9ffe9eb7d391ce3b60f7ab79f9"
+source = "c603d3a5b9b557eebd122c83f000cea488947eb4"
 
 [[pr]]
 n = 11
 slug = "test-tamper-target"
 title = "test: tamper the segment file the engine actually writes"
 mode = "cherry"
-source = "84863994d3427b955bce01f9eee064a23d273015"
+source = "66f9bfaa3d25fb3411e5d7145fc9d604e885bcf5"
 
 [[pr]]
 n = 12
 slug = "refactor-typed-inputs"
 title = "refactor: per-command typed inputs for engine commands"
 mode = "cherry"
-source = "635adc8cb14be2785b6740bff1d023338cb5553a"
+source = "17b61aa1c3c234740797b252fe587d1e13dfb5f5"
 exception = "Exception: focused refactor across few files; behavior pinned by the existing product test suite in the same PR."
 
 [[pr]]
@@ -118,7 +118,7 @@ n = 13
 slug = "test-binary-locate"
 title = "test: locate the product binary from the test executable"
 mode = "cherry"
-source = "ca71961825e3e6b20d6799d3299e676ad0318aaf"
+source = "4fdf6e99f4ac1267ad13e8c5f92f0e128439fe92"
 
 [[pr]]
 n = 14
@@ -126,7 +126,7 @@ slug = "refactor-error-channel"
 title = "refactor: typed kernel error channel"
 exception = "Exception: typed error channel refactor across engine and call sites (over the 200-line guide)."
 mode = "cherry"
-source = "e7e7c764414d6a75edc7c102974fdb67eda031b4"
+source = "dcd3fdf9d211c6710b84a4baa950c69bfe6367fd"
 
 [[pr]]
 n = 15
@@ -134,14 +134,14 @@ slug = "feat-mailbox-time"
 title = "feat: actor mailbox and library time handling"
 exception = "Exception: actor mailbox, time handling and their tests as one unit (over the 200-line guide)."
 mode = "cherry"
-source = "ab011c320358d0cbf2626dad5a2fbada1817a084"
+source = "05ef712095a97bc653684c6da65ee9cdc7eb8273"
 
 [[pr]]
 n = 16
 slug = "refactor-settle-engine"
 title = "refactor: settle and prove orchestration into the engine"
 mode = "cherry"
-source = "74429544281194bcc9b03317bcb7ef1c679dbecb"
+source = "2f0f13ad373168efca6790e6136605c406849d92"
 exception = "Exception: single move of settle/prove orchestration (over the 200-line guide)."
 
 [[pr]]
@@ -149,28 +149,28 @@ n = 17
 slug = "test-reopen-retry"
 title = "test: retry engine reopen briefly after drop"
 mode = "cherry"
-source = "110aff3adffb907452a4e4995c185f19c91508a6"
+source = "672a57991a8ceeb7514258f51aa7c4bb1ad59a46"
 
 [[pr]]
 n = 18
 slug = "refactor-proven"
 title = "refactor: type hand-in changes as Proven values"
 mode = "cherry"
-source = "71af32e49f94cda0505f8ea30577c15ef57ea07a"
+source = "e349ef880da257b0c2f9af558aed92b63a2f122c"
 
 [[pr]]
 n = 19
 slug = "refactor-ship-errors"
 title = "refactor: typed ship and snapshot errors"
 mode = "cherry"
-source = "a9c067a46542cff0ac1e5b76b84b23dc4963d96f"
+source = "ac78d0663e8a6053f93cf852d58e6c0f5310ac89"
 
 [[pr]]
 n = 20
 slug = "deps-lockfile"
 title = "build(deps): refresh Cargo.lock for rmcp 3.13"
 mode = "cherry"
-source = "cc86d3d342d346ddea0b40ca8d8b800679f0c663"
+source = "80b072661bef090207e5a003546b244b27a636d0"
 exception = "Exception: generated lockfile refresh (over the 200-line guide)."
 
 [[pr]]
@@ -179,7 +179,7 @@ slug = "feat-step-prove"
 title = "feat: asynchronous Step prove"
 exception = "Exception: asynchronous Step prove across engine, orders and MCP (over the 200-line guide)."
 mode = "cherry"
-source = "6a3c60d8c1576a03547b4478ab4954b69ef13f86"
+source = "0417ee9534ea74d0e7f093220b7928d92c8dd675"
 
 [[pr]]
 n = 22
@@ -204,21 +204,21 @@ n = 24
 slug = "feat-archive-replay"
 title = "feat: archive replay verification gate"
 mode = "cherry"
-source = "tvqtztpkuxxttmptuuswnmmpvsxksxmy"
+source = "a40ab5bce7f53b6dd5d396ec8bbbc47439255373"
 
 [[pr]]
 n = 25
 slug = "feat-journal-trait"
 title = "feat: journal trait with file and memory backends"
 mode = "cherry"
-source = "ad4801c4711dd042f363960a57a900ee92e564f1"
+source = "bb7f32ef8fcbfa774a5bd79b1a2aab684288cedd"
 
 [[pr]]
 n = 26
 slug = "feat-journal-sync-dst"
 title = "feat: journal fdatasync sync and seeded crash tests"
 mode = "cherry"
-source = "28335f61bcb365bd1b921d608849c24be3e0cace"
+source = "2168e60604aff4adb2c9703c599906ccf7317fa6"
 
 [[pr]]
 n = 27
@@ -304,7 +304,7 @@ n = 36
 slug = "refactor-mmap-unify"
 title = "refactor: unify mmap journal behind the trait"
 mode = "cherry"
-source = "3da49ed5ff9c0e5a35b8be3bcc3be832bb72b71e"
+source = "774ff28da74d72a13a8bd9e57688c18e65f5c6ce"
 exception = "Exception: single trait unification across backends (over the 200-line guide)."
 
 [[pr]]
@@ -312,7 +312,7 @@ n = 37
 slug = "feat-intent-gates"
 title = "feat: intent, ratchet and purify gates"
 mode = "cherry"
-source = "574628d221d51454fc0ebe92b9f0a49b5e1f2223"
+source = "5d40baf05d53af19f8c9812cd9809f47e581a044"
 exception = "Exception: order 139 production gates as one feature. Review order: orderdef gate types, engine wiring, MCP refusal."
 
 [[pr]]
@@ -320,7 +320,7 @@ n = 38
 slug = "feat-legacy-copybuild"
 title = "feat: legacy journal migration and copy-build job"
 mode = "cherry"
-source = "f05598a367430fcad0fe4b0fbd76afe2b93881d5"
+source = "113f68c88491376281dc6f908d1bbf7b8affdfac"
 builtin = "named-returns"
 
 [[pr]]
@@ -328,21 +328,21 @@ n = 39
 slug = "test-segment-rotation"
 title = "test: segment rotation and batch regression"
 mode = "cherry"
-source = "23530e9af818f76a7eaf6edf6e51987c540146d3"
+source = "958a3a5fa2dea9f994dfd656952fb73cd1022391"
 
 [[pr]]
 n = 40
 slug = "fix-prove-timeout"
 title = "fix: prove timeout and committed-watermark boundary"
 mode = "cherry"
-source = "9720ac3cc0f248c77319f05b0267356228edb707"
+source = "de6cee2a014242e48c550f3d289e83ec3dce79be"
 
 [[pr]]
 n = 41
 slug = "feat-decide-runs"
 title = "feat: runs bound in decide with Verus mirror"
 mode = "cherry"
-source = "02ba687193dd440062a3183660813dbc94f32960"
+source = "7de4a7d6384a310fc9aaeae0969fc6aae1c5a5ff"
 builtin = "named-returns"
 
 [[pr]]
@@ -350,7 +350,7 @@ n = 42
 slug = "feat-intentgate-140"
 title = "feat: order 140 intent gate port, spec-first"
 mode = "cherry"
-source = "523121ee8a3e5c68f0aa7e2e5814e8332b530c67"
+source = "971b8fbfa725e776a40c79476179f8d8f4e05ef3"
 exception = "Exception: spec plus module port (3 files) reviewed as one unit."
 
 [[pr]]
@@ -368,28 +368,28 @@ n = 44
 slug = "ci-formal-split"
 title = "ci: per-spec formal jobs with timeouts"
 mode = "cherry"
-source = "ba438c2c0317e57aa0d88332f5fad5427ee7c46b"
+source = "6301aa1f4851ef4f978f3edf8f10556a9215a544"
 
 [[pr]]
 n = 45
 slug = "fix-verus-kani"
 title = "fix: verus named returns and kani arbitrary impls"
 mode = "cherry"
-source = "2a93c178f440abcff14382d050bb6bf326732d64"
+source = "599cd232a091f6b0f01debb9bed386189f740e67"
 
 [[pr]]
 n = 46
 slug = "chore-license"
 title = "chore: add MIT license file"
 mode = "cherry"
-source = "82e4da897ea6c1ff078f72b2d16aa1a680e259c4"
+source = "b8f4c6968a87dd26cf247a01cbf252c0ead2809b"
 
 [[pr]]
 n = 47
 slug = "feat-journal-v3"
 title = "feat: journal format v3 with epoch keyring and migration"
 mode = "cherry"
-source = "280681c21154161dd91a52d73e2f6e1c5e063e19"
+source = "77ba720936dfc2502b793a9bb061bdb3966f45e7"
 exception = "Exception: format change (reader, writer, migration, golden vectors) reviewed as one format unit."
 
 [[pr]]
@@ -397,7 +397,7 @@ n = 48
 slug = "chore-strip-comments"
 title = "chore: strip comments for zero-comment policy"
 mode = "cherry"
-source = "9a41fbd8ffb72b45817bab0df577a08104cd4c18"
+source = "f669b730c361a59e9b5aa8bdf4a65a31432a2a49"
 exception = "Exception: deletions-only mechanical strip; deletions are skim-level changes."
 
 [[pr]]
@@ -405,7 +405,7 @@ n = 49
 slug = "ci-materializer"
 title = "feat: release PR materializer and plan manifest"
 mode = "cherry"
-source = "5493da714c0b69e16205a55a69f7c2df83bed5c6"
+source = "41ff13a267aaec67a06c894ba214bbbfe65a7f25"
 exception = "Exception: tooling landing (materializer script plus plan manifest) reviewed as one unit."
 
 [[pr]]
@@ -414,14 +414,14 @@ slug = "fix-mmaplog-parse"
 title = "fix: harden mmaplog header and record parsing"
 exception = "Exception: mmaplog parser hardening with its regression tests (over the 200-line guide)."
 mode = "cherry"
-source = "506b9a32ca0bc7f21502f687ab6e30109f4e1f1c"
+source = "011c4671e208309423120876c12bfb75e8355f58"
 
 [[pr]]
 n = 51
 slug = "fix-prove-visibility"
 title = "fix: surface background prove failures in stats"
 mode = "cherry"
-source = "214d685278c5a1e41b816f588e6cbc8c22f18e96"
+source = "028b859e81328ec3c2cbed72989dc21393cb3c6f"
 
 [[pr]]
 n = 52
@@ -442,7 +442,7 @@ n = 54
 slug = "feat-snapshot-gc"
 title = "feat: snapshot blob garbage collection"
 mode = "cherry"
-source = "957802ff89834784a508c69e4feaf2fd980023f1"
+source = "230f1bfede85059000ddf7e5fde32d9d1d8234f8"
 exception = "Exception: also lands the materializer guard fixes shared with the tooling PR."
 
 [[pr]]
@@ -450,56 +450,56 @@ n = 55
 slug = "test-dst-seeds"
 title = "test: dst seed count via WS_DST_SEEDS"
 mode = "cherry"
-source = "085fc0ed0e73a67457195beccaf49c639a5f8bc2"
+source = "979a00002c823ab3ea60159a06e4e9f92403cfea"
 
 [[pr]]
 n = 56
 slug = "feat-fold-proof"
 title = "feat: generated fold legality proof from transitions table"
 mode = "cherry"
-source = "d31aca3d875625129d24a32650c97ad83ca96b37"
+source = "3bf2d96368b53b3d83c4b0ccfb1b126d85577ef1"
 
 [[pr]]
 n = 57
 slug = "ci-fold-proof-wiring"
 title = "ci: materializer fold wiring in transform"
 mode = "cherry"
-source = "0012082b1d7d65691fc9ab7a4fbc1f5d223d3254"
+source = "f10b6c2092563628d8967839a84fe94acded9896"
 
 [[pr]]
 n = 58
 slug = "fix-landlock-prove"
 title = "fix: eliminate production panics in engine and sandbox prove with landlock"
 mode = "cherry"
-source = "74c51a20e9f114ca1bb4b74af18e68cf57c359bc"
+source = "067c8a9a9af0c832cb77bd3ca6d185331d84f3cf"
 
 [[pr]]
 n = 59
 slug = "fix-queuefull"
 title = "fix: typed QueueFull refusal at the mailbox boundary"
 mode = "cherry"
-source = "30980f146dedd3c860233b1ec24029367d276da7"
+source = "a0e305b43c85a15e5a140b6cc6c6eb94b575e559"
 
 [[pr]]
 n = 60
 slug = "docs-discipline-gates"
 title = "docs: reconcile testing matrix and add discipline gates"
 mode = "cherry"
-source = "51057f10dcefa2df36b69d47d3c013f332c1be37"
+source = "8792d4c7809df7b1510125dfa694be7f4b59f929"
 
 [[pr]]
 n = 61
 slug = "test-seq-gap"
 title = "test: journal seq gap and duplicate fail closed at replay"
 mode = "cherry"
-source = "a1ed82103127ba96ac4253b6634f1350e6a60aaa"
+source = "92821812f3b46bf12687caa390644636edd75ab5"
 
 [[pr]]
 n = 62
 slug = "ci-materializer-gates"
 title = "ci: materializer workflow gates, timeouts and intentgate guard"
 mode = "cherry"
-source = "d73a4bf48de42e5c42c2d900eb1ce245406cf2ac"
+source = "692c306749496928eb0d5822b67950f00535b54c"
 exception = "Exception: materializer gate upgrade lands as one tooling unit (over the 200-line guide)."
 
 [[pr]]
@@ -507,21 +507,21 @@ n = 63
 slug = "ci-plan-linearize"
 title = "ci: linearize release plan anchors via cherry-pick"
 mode = "cherry"
-source = "8812a72ac61ebce46713e086f13067459336f3de"
+source = "c08f8a35214728d2010cfe016c71fb222ae2a39a"
 
 [[pr]]
 n = 64
 slug = "ci-dispatch-regen-gate"
 title = "ci: gate dispatch generation chain in formal-check"
 mode = "cherry"
-source = "c8a7cca8f5643566b0a470d2bbcc674b5602ffd8"
+source = "c41479387e6db3e5f3af4a01ae20b7a407ede357"
 
 [[pr]]
 n = 65
 slug = "formal-tlc-condstrength-shipdiff"
 title = "formal: tlc exhaustive checks for condstrength and shipdiff"
 mode = "cherry"
-source = "854ea6a41dad774df36bc5acad00ee280b3bf215"
+source = "673e0a963e07cb3f71586055228e2decec276d17"
 exception = "Exception: two spec rewrites (dual-output condstrength and absent/GC shipdiff) reviewed as one TLC-expansion unit (over the 200-line guide)."
 
 [[pr]]
@@ -529,14 +529,14 @@ n = 66
 slug = "formal-tlc-capability-increq"
 title = "formal: tlc exhaustive checks for capability and increq"
 mode = "cherry"
-source = "376200b5768532f5d8922829e839f152e25fc439"
+source = "ddc0802513897d30bcfc81c27fdc9d0a9df0686e"
 
 [[pr]]
 n = 67
 slug = "formal-eventchain-v3-epochs"
 title = "formal: extend eventchain spec to journal v3 epochs"
 mode = "cherry"
-source = "5284df7c0d873326ce9efaad334e3236f2cfd452"
+source = "30b0309445b151cdd4a113f03f5ac625ac40e998"
 exception = "Exception: eventchain v3 extension (epoch ring, checkpoint triple, migration) reviewed as one spec unit (over the 200-line guide)."
 
 [[pr]]
@@ -544,14 +544,14 @@ n = 68
 slug = "formal-stepflow-prove-failure"
 title = "formal: model prove failure and timeout in stepflow"
 mode = "cherry"
-source = "9d3732d68e54bb6278e3a0b5ef99f7f32cd3adeb"
+source = "4c619b3526d99fc6c3cb579f24b15c4aac1a811b"
 
 [[pr]]
 n = 69
 slug = "fix-prove-failure-visibility"
 title = "fix: surface prove failures instead of dropping them"
 mode = "cherry"
-source = "dcb7dbd6ae1330e433053c5ad18a7f1bdf53734f"
+source = "4590c3526a6aaff8066ea2d20c0d1ed4d9504efb"
 exception = "Exception: typed prove failures across engine and MCP plus async failure/timeout and retry tests in three behavior suites (over the 200-line guide)."
 
 [[pr]]
@@ -559,7 +559,7 @@ n = 70
 slug = "fix-secret-hardening"
 title = "fix: harden engine secret load and derive Ed25519 signing key"
 mode = "cherry"
-source = "c9ae5e3ed98b7729fdbfd6c195d6d417c870ca89"
+source = "63194eb5d13543bb92a0f797f0a35ec79affd1ac"
 exception = "Exception: security2 PR-1 of 4; secret flock and tightening plus engine key derivation reviewed as one unit (over the 200-line guide with generated lockfile)."
 
 [[pr]]
@@ -567,7 +567,7 @@ n = 71
 slug = "feat-client-session-verification"
 title = "feat: client Ed25519 session verification for gated commands"
 mode = "cherry"
-source = "e7c34070c1538ea20c095f38cfa855a46387a65e"
+source = "0525b89335e8a5f959f149ad1ab54f6d42e70791"
 exception = "Exception: security2 PR-2 of 4; session registry, v2 credentials, double gate, MCP in-process signing and adversarial suite reviewed as one unit (over the 200-line guide)."
 
 [[pr]]
@@ -575,7 +575,7 @@ n = 72
 slug = "feat-signed-accept-evidence"
 title = "feat: signed accept settle and quality evidence"
 mode = "cherry"
-source = "0892ab014c593cb7dd5ff4bf71b92834ad35026f"
+source = "5ffb3893cdb4d19dd0c93b34d78e0feeb2318ab1"
 exception = "Exception: security2 PR-3 of 4; accept/settle identity, evidence stamps and signatures, checkpoint digest and tamper tests reviewed as one unit (over the 200-line guide)."
 
 [[pr]]
@@ -583,7 +583,7 @@ n = 73
 slug = "feat-held-out-sealed-conditions"
 title = "feat: held-out sealed conditions at accept"
 mode = "cherry"
-source = "klmqkpvnruqkosqmvrtyztwonltkxmvy"
+source = "efdc2ea9a62f61c61cad17b009f0a25cfe1bebc3"
 exception = "Exception: security2 PR-4 of 4; sealed commitment registry, accept-time sealed execution, MCP seal tool and held-out adversarial tests reviewed as one unit (over the 200-line guide)."
 
 [[pr]]
@@ -591,7 +591,7 @@ n = 74
 slug = "ci-fold-base-verus"
 title = "ci: run fold proof in base verus job and strengthen fold ensures"
 mode = "cherry"
-source = "utuoykzylkqlttzzvkuprtuylykvzpnk"
+source = "fdea00b7e4b0e0913aa2b915a0d474cdc263eab3"
 exception = "Exception: generated fold proof expands every transition to iff ensures plus a full 9-state boundary example per row (117 generated lines, machine-generated table, not hand logic); the decide/ratchet example mode fix rides along so the base verus job passes under the pinned Verus."
 
 [[pr]]
@@ -599,56 +599,56 @@ n = 75
 slug = "formal-dedup-fence-mirrors"
 title = "formal: add dedup and fence guard proof mirrors"
 mode = "cherry"
-source = "wzxmsmyyywowxzylkkxskrkvvqmqkplz"
+source = "650bd0f84006c5c5ed7814cd779664a6d002b709"
 
 [[pr]]
 n = 76
 slug = "formal-ratchet-set-trial"
 title = "formal: trial ratchet set inclusion for the passed set"
 mode = "cherry"
-source = "vtrotwwlyqnurxpzkouysuuuymllxwzp"
+source = "7420f495632bc8154509f9d7a0dd357cdbce1f88"
 
 [[pr]]
 n = 77
 slug = "formal-ratchet-set-version"
 title = "formal: ratchet set version for proofs and metrics"
 mode = "cherry"
-source = "rtoqxvlkvuvvwmwvqzlloqulpswrswpx"
+source = "ed24948e70c9896a0d5b47a8fe6928c49a9a7d13"
 
 [[pr]]
 n = 78
 slug = "formal-router-precedence-proof"
 title = "formal: tighten router precedence proof to full branches"
 mode = "cherry"
-source = "skkorsppkmmuqysmnlvpnqkxlkmqxksy"
+source = "7d62095ff97fabbd5e59fdd23d4bce1f33115605"
 
 [[pr]]
 n = 79
 slug = "test-router-kani-branches"
 title = "test: strengthen router kani proofs to all five branches"
 mode = "cherry"
-source = "mwlxuxmxuttlxmmxxvykruuurmunwpwn"
+source = "94805725437f7bd99ef858f5b169d6e6e2640607"
 
 [[pr]]
 n = 80
 slug = "refactor-seq-pure-functions"
 title = "refactor: extract seq advance pure functions"
 mode = "cherry"
-source = "puksylwqpuxrmklyullqlyptynrosppo"
+source = "36fc62c0fba47fc85cebcdd5beae8bb259c37ace"
 
 [[pr]]
 n = 81
 slug = "feat-queue-model-proofs"
 title = "refactor: extract send classification and queue model proofs"
 mode = "cherry"
-source = "kprunyomutwpqrqkwxltlmmquvkpsxnp"
+source = "c759df338b29e033aaaefdf164fd14b5b60bb555"
 
 [[pr]]
 n = 82
 slug = "test-itf-trace-replay"
 title = "test: itf trace replay fixtures and differential test"
 mode = "cherry"
-source = "supwxqtxllvzsntslosrwkxsvsqkusxu"
+source = "73c70a39e28875e4a572f23cf57e29884f1df0db"
 exception = "Exception: kani-trace K4 of 4; generated ITF fixtures and manifest land with the replay test and generator script as one unit (over the 200-line guide with generated trace files)."
 
 [[pr]]
@@ -656,35 +656,35 @@ n = 83
 slug = "fix-tofu-registration-binding"
 title = "fix: bind session registration to capability pubkey"
 mode = "cherry"
-source = "kyrkmvolpukwlnnosrkpkspqyxyvrwvy"
+source = "b128f5264c1e29f08c8001c35f4954cc3c2b8775"
 
 [[pr]]
 n = 84
 slug = "formal-credential-shape-sync"
 title = "formal: sync credential shapes with security2 payloads"
 mode = "cherry"
-source = "lrvspqusmxkltkwuxxnlroozmxxwqvlr"
+source = "016bf652dbd22e497c6799ae8f2ff8debd475855"
 
 [[pr]]
 n = 85
 slug = "fix-clippy-collapsible-if"
 title = "fix: collapse nested if blocks flagged by clippy"
 mode = "cherry"
-source = "tvqtztpkuxxttmptuuswnmmpvsxksxmy"
+source = "cc736177d263e329605981e581a8a0c821171ac0"
 
 [[pr]]
 n = 86
 slug = "fix-dedupe-unused-job-import"
 title = "fix: prune unused Job import in dedupe generator"
 mode = "cherry"
-source = "mtuyyrrqxqvowporlpotqywlwvsoyruw"
+source = "75ec9737e984af9eabf8c71f7f590dcfb6853372"
 
 [[pr]]
 n = 87
 slug = "fix-mmap-rotate-retention"
 title = "fix: retain sealed segments until checkpoint watermark"
 mode = "cherry"
-source = "wnqxrqytoxmpkunzlytspnomllomkrzk"
+source = "b8d27461727a5f9dc3a91a4e4a9481d47ed8bbb2"
 exception = "Exception: rotate retention plus re-anchor range lands as one unit (over the 200-line guide)."
 
 [[pr]]
@@ -692,7 +692,7 @@ n = 88
 slug = "fix-ratchet-baseline-monotonic"
 title = "fix: make quality ratchet baseline monotonic and persistent"
 mode = "cherry"
-source = "knyrynvuqxumqpvyknkpqxxkroyzuyml"
+source = "b1eca8c728510c4c08faf311ef98cbd8fcb286b3"
 exception = "Exception: monotonic baseline fix with three-generation regression tests lands as one unit (over the 200-line guide)."
 
 [[pr]]
@@ -700,7 +700,7 @@ n = 89
 slug = "fix-purify-fail-closed"
 title = "fix: close purify gate fail-open paths"
 mode = "cherry"
-source = "moqrntrsvwrkmmvmrrpllulosnvnswzx"
+source = "567f7a17c2e67ba1a5f84a68a9e0f4b2946d1cf2"
 exception = "Exception: fail-closed purify gate with persisted baselines and regression tests lands as one unit (over the 200-line guide)."
 
 [[pr]]
@@ -708,7 +708,7 @@ n = 90
 slug = "fix-proof-executor-bounded"
 title = "fix: bound proof executor, drain output, kill process trees"
 mode = "cherry"
-source = "utoqlyrkmlymzqkxwowqpkvwryulszrl"
+source = "4678f8fd42e495fb6e885b79a0d32ed5481019d5"
 exception = "Exception: bounded proof executor rewrite with drain/timeout/kill-tree and in-flight tests lands as one unit (over the 200-line guide)."
 
 [[pr]]
@@ -716,35 +716,35 @@ n = 91
 slug = "fix-decide-prove-evidence-align"
 title = "fix: align decide admission with prove execution evidence"
 mode = "cherry"
-source = "rxwtnrovwtprxwvtqztmzpvrksyupomn"
+source = "68d7f07f143cc90af80f4f5742f408da465bc484"
 
 [[pr]]
 n = 92
 slug = "fix-checkpoint-trust-and-blob-gc"
 title = "fix: tighten checkpoint trust and wire blob garbage collection"
 mode = "cherry"
-source = "yoywouoknsxpkrossmsxqrnpnvvqzyzk"
+source = "2f5eedc0e56c07eef32f1f1e2ba3f9baef409c68"
 
 [[pr]]
 n = 93
 slug = "fix-archive-gate-normalization"
 title = "fix: normalize archive gate after strip on all gated branches"
 mode = "cherry"
-source = "kxxtnqqsozrsqsrozrsrupmqovwzpkrm"
+source = "e454dec3868dd9072d1472eac5ee2c808cd87889"
 
 [[pr]]
 n = 94
 slug = "fix-clippy-sweep-shapes"
 title = "fix: sweep clippy shapes during materialization"
 mode = "cherry"
-source = "kmkszlokknwkqppmnpywxklxvrvrrntr"
+source = "f060b086631086c990f27f15c0fe9707034db953"
 
 [[pr]]
 n = 95
 slug = "fix-gen10-clippy-replay-shapes"
 title = "fix: clear remaining clippy and replay shapes"
 mode = "cherry"
-source = "msunqlrmpmusytltwuzyrkukwlxlvqsn"
+source = "272d14d4622927e673bfa3d263166a6291e66e51"
 exception = "Exception: gen9 residual clippy and replay shape sweep lands as one materializer unit (over the 200-line guide)."
 
 [[pr]]
@@ -752,7 +752,7 @@ n = 96
 slug = "fix-gen11-ci-shapes"
 title = "fix: backport gen11 ci shapes in materializer sweep"
 mode = "cherry"
-source = "ttpqmwxproypvzmpyxrzwrqntoyxmyov"
+source = "6257aab142cc0b032c7db36d7c7de2515ecae697"
 exception = "Exception: gen11 CI shape backport lands as one materializer unit (over the 200-line guide)."
 
 [[pr]]
@@ -760,5 +760,5 @@ n = 97
 slug = "fix-dedup-refusal-persistence"
 title = "fix: persist dedup refusals in checkpoint and condition landlock degradation"
 mode = "cherry"
-source = "ntrzotvupoyxyoytksmrkqoszxuqrwyl"
+source = "71e4511e00e3721ef7b6e549489db3e7e2024e66"
 exception = "Exception: dedup refusal persistence with archive cleanup and landlock degradation conditioning lands as one unit (over the 200-line guide)."
