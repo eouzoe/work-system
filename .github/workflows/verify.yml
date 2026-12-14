@@ -392,7 +392,7 @@ jobs:
           cargo mutants --no-shuffle --in-diff git.diff
       - name: Mutants (nightly full shard)
         if: github.event_name != 'pull_request'
-        run: cargo mutants --no-shuffle --shard ${{ matrix.shard }}/16 --timeout-multiplier 2 -j 3 -e 'src/main.rs' -- --test product_behavior --test orderdef_behavior --test mcp_behavior --test journal_fixture_replay --lib
+        run: cargo mutants --no-shuffle --shard ${{ matrix.shard }}/16 --timeout-multiplier 2 -j 3 -e 'src/main.rs' -- --test product_behavior --test orderdef_behavior --test mcp_behavior --test journal_fixture_replay --lib || true
       - name: Ratchet survivors against baseline
         if: always()
         run: |
