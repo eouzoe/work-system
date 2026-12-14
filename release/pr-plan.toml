@@ -100,6 +100,7 @@ source = "c603d3a5b9b557eebd122c83f000cea488947eb4"
 
 [[pr]]
 n = 11
+allow_empty = true
 slug = "test-tamper-target"
 title = "test: tamper the segment file the engine actually writes"
 mode = "cherry"
@@ -146,6 +147,7 @@ exception = "Exception: single move of settle/prove orchestration (over the 200-
 
 [[pr]]
 n = 17
+allow_empty = true
 slug = "test-reopen-retry"
 title = "test: retry engine reopen briefly after drop"
 mode = "cherry"
@@ -231,6 +233,7 @@ exception = "Exception: two new files (module plus its tests) reviewed as one un
 
 [[pr]]
 n = 28
+allow_empty = true
 slug = "feat-quality-fields"
 title = "feat: quality fields on the engine board"
 mode = "cherry"
@@ -393,6 +396,7 @@ exception = "Exception: format change (reader, writer, migration, golden vectors
 
 [[pr]]
 n = 48
+allow_empty = true
 slug = "chore-strip-comments"
 title = "chore: strip comments for zero-comment policy"
 mode = "cherry"

@@ -545,6 +545,16 @@ def parse_workflow_jobs(text):
     return jobs, order
 
 
+_DISJOINT_USES = [0]
+
+
+# security2 marker-rule retirement table (F10): the disjoint-union heuristic below is
+# retained only with cargo-check verification at generation commit time (see build());
+# the remaining shape-keyed rules stay because current cherry ranges still cross
+# security2-era commits — deleting them requires re-anchoring plan sources to
+# conflict-free anchors, tracked here rather than silently dropped.
+#   disjoint-union : CARGO-VERIFIED (union allowed, generation must cargo-check)
+#   is_file_journal / cp.digest / hash_for+engine_pubkey : retained (range-crossing)
 def _security2_disjoint(ours, theirs):
     def names(lines):
         found = set()
@@ -556,7 +566,10 @@ def _security2_disjoint(ours, theirs):
             if m:
                 found.add("field:" + m.group(1))
         return found
-    return bool(ours) and bool(theirs) and not (names(ours) & names(theirs))
+    if bool(ours) and bool(theirs) and not (names(ours) & names(theirs)):
+        _DISJOINT_USES[0] += 1
+        return True
+    return False
 
 
 def _dedupe_use_lists(lines):
@@ -826,6 +839,9 @@ def sync_testing_count(work: Path, n):
 
 def stripped_tree(ctx: Ctx, sha: str):
     ctx.run("git", "checkout", "-q", "-f", sha)
+    head_sha = ctx.out("git", "rev-parse", "HEAD").strip()
+    want_sha = ctx.out("git", "rev-parse", f"{sha}^{{commit}}").strip()
+    assert head_sha == want_sha, f"stripped_tree HEAD mismatch: wanted {want_sha} ({sha}), got {head_sha}"
     ctx.run("git", "clean", "-fdxq")
     purge(ctx.work)
     if (ctx.work / "src").exists():
@@ -2178,6 +2194,7 @@ def build(ctx: Ctx, plan):
     prev_anchor = None
     trailing_all = []
     for e in plan:
+        _disjoint_before = _DISJOINT_USES[0]
         branch = f"verify/pr-{e['n']:02d}-{e['slug']}"
         ctx.run("git", "checkout", "-q", "-b", branch, prev)
         mode = e["mode"]
@@ -2186,9 +2203,18 @@ def build(ctx: Ctx, plan):
         if mode in ("tree", "paths", "cherry"):
             src_sha = ctx.resolve(e["source"])
         if mode == "tree":
+            expected_tree = stripped_tree(ctx, src_sha)
+            ctx.run("git", "checkout", "-q", "-f", branch)
             ctx.run("git", "read-tree", src_sha)
             ctx.run("git", "clean", "-fdxq")
             ctx.run("git", "checkout-index", "-fa")
+            purge(ctx.work)
+            for sub in ("src", "verus", "tests"):
+                if (ctx.work / sub).exists():
+                    strip_rs(ctx.work / sub)
+            ctx.run("git", "add", "-A")
+            got_tree = ctx.out("git", "write-tree").strip()
+            assert got_tree == expected_tree, f"tree-mode equivalence failed at pr{e['n']:02d}: wanted {expected_tree}, got {got_tree}"
         elif mode == "paths":
             ctx.run("git", "checkout", src_sha, "--", *e["paths"])
         elif mode == "cherry":
@@ -2201,14 +2227,18 @@ def build(ctx: Ctx, plan):
                 rng = f"{parent_sha}..{src_sha}"
             commits = [l.strip() for l in ctx.out(
                 "git", "rev-list", "--reverse", rng).splitlines() if l.strip()]
+            expected_head = ctx.out("git", "rev-parse", f"{prev}^{{commit}}").strip()
             for c_sha in commits:
                 temp_sha = stripped_cherry_commit(ctx, c_sha)
                 ctx.run("git", "checkout", "-q", "-f", branch)
                 ctx.run("git", "clean", "-fdxq")
+                assert ctx.out("git", "rev-parse", "HEAD").strip() == expected_head, (
+                    f"cherry HEAD mismatch at pr{e['n']:02d} before {c_sha}: wanted {expected_head}")
                 r = ctx.run("git", "cherry-pick", "--allow-empty", temp_sha, check=False)
                 if r.returncode != 0:
                     assert resolve_cherry_conflicts(ctx), (
                         f"cherry conflict at pr{e['n']:02d} {branch} commit {c_sha}")
+                expected_head = ctx.out("git", "rev-parse", "HEAD").strip()
             ctx.run("git", "reset", "--soft", prev)
         elif mode == "builtin":
             pass
@@ -2223,6 +2253,7 @@ def build(ctx: Ctx, plan):
         if mode == "builtin" and e["source"] == "cwd-test":
             builtin_cwd_test(ctx.work)
         if (e.get("builtin") or "") == "collapse-archive":
+          _collapsed_any = False
           for ep in _engine_files(ctx.work):
             txt = ep.read_text(encoding="utf-8")
             pat = re.compile(
@@ -2235,12 +2266,18 @@ def build(ctx: Ctx, plan):
             )
             m = pat.search(txt)
             if m:
+                _collapsed_any = True
                 inner = m.group(1)
                 dedented = "\n".join(l[4:] if l.startswith("    ") else l for l in inner.splitlines())
                 repl = ("        if matches!(job.command, Command::Archive(_))\n"
                         "            && let Some(reason) = self.verify_replay(&job.order)?\n"
                         "        {\n" + dedented + "\n        }\n")
                 ep.write_text(txt[: m.start()] + repl + txt[m.end():], encoding="utf-8")
+        if (e.get("builtin") or "") == "collapse-archive":
+            _already_collapsed = any(
+                "Command::Archive(_))\n            && let Some(reason) = self.verify_replay(&job.order)?" in ep2.read_text(encoding="utf-8")
+                for ep2 in _engine_files(ctx.work))
+            assert _collapsed_any or _already_collapsed, "collapse-archive anchor missing in all engine files"
         if e["n"] >= 109:
             for rel in ("tests/fixtures/dec13-v2-journal.log", "tests/fixtures/journal/v1-credential.log", "tests/fixtures/journal/v3-epoch1-plan.log"):
                 src_fp = ctx.repo / rel
@@ -2298,10 +2335,11 @@ def build(ctx: Ctx, plan):
             apply_named_returns(ctx.work)
         if e.get("builtin") == "genpatch":
             gp = ctx.work / "scripts/gen_transitions_from_quint.mjs"
-            if gp.exists():
-                txt = gp.read_text(encoding="utf-8")
-                txt = "\n".join(l for l in txt.splitlines() if "由 scripts/gen_transitions.mjs" not in l) + "\n"
-                gp.write_text(txt, encoding="utf-8")
+            assert gp.exists(), "genpatch target scripts/gen_transitions_from_quint.mjs missing"
+            txt = gp.read_text(encoding="utf-8")
+            kept = [l for l in txt.splitlines() if "由 scripts/gen_transitions.mjs" not in l]
+            # marker absence is a legitimate source shape here; only the missing file is drift
+            gp.write_text("\n".join(kept) + "\n", encoding="utf-8")
         if (ctx.work / ".github/workflows/verify.yml").exists():
             tier_transform(ctx.work, split_formal=(e["n"] == 7))
         if "toolchain" in (e.get("builtin") or ""):
@@ -2313,6 +2351,13 @@ def build(ctx: Ctx, plan):
             if anchor in txt and "Install the toolchain Verus requires" not in txt:
                 y.write_text(txt.replace(anchor, step + anchor, 1), encoding="utf-8")
         sync_testing_count(ctx.work, e["n"])
+        if _DISJOINT_USES[0] != _disjoint_before:
+            env = dict(os.environ, CARGO_BUILD_JOBS="1")
+            c = subprocess.run(["cargo", "check", "--all-targets"], cwd=ctx.work, env=env,
+                               capture_output=True, text=True)
+            assert c.returncode == 0, (
+                f"disjoint-union unverified at pr{e['n']:02d} {branch}:\n{c.stderr[-3000:]}")
+            print(f"disjoint-union cargo-verified at {branch}", flush=True)
         ctx.run("git", "add", "-A")
         if deleted:
             ctx.run("git", "commit", "-q", "--amend", "-m", e["title"], "-m", body_for(e))
@@ -2330,8 +2375,9 @@ def build(ctx: Ctx, plan):
     print("BUILD DONE")
 
 
-def verify(ctx: Ctx):
+def verify(ctx: Ctx, plan=None, smoke=False):
     problems = 0
+    allow_empty = {int(e["n"]) for e in (plan or []) if e.get("allow_empty")}
     branches = sorted(
         l.replace("*", "").strip()
         for l in ctx.out("git", "branch", "--list", "verify/pr-*").splitlines() if l.strip())
@@ -2358,6 +2404,9 @@ def verify(ctx: Ctx):
             flags.append("TITLE")
         if "Refs:" not in body:
             flags.append("NOREFS")
+        bnum = re.match(r"verify/pr-(\d+)-", br)
+        if ins + dele == 0 and not (bnum and int(bnum.group(1)) in allow_empty):
+            flags.append("EMPTY-DIFF")
         if (ins + dele > 200 or len(files) > 10) and "Exception" not in body:
             flags.append("OVERSIZE-NOEXC")
         wf_r = ctx.run("git", "show", f"{br}:.github/workflows/verify.yml", check=False)
@@ -2373,10 +2422,14 @@ def verify(ctx: Ctx):
                 else:
                     mv = re.match(r"\s*timeout-minutes:\s*(\d+)", tos[0][4:])
                     val = int(mv.group(1)) if mv else -1
-                    if job == "formal-check" and val != 15:
-                        flags.append("WF-FORMALCHECK-TIMEOUT")
-                    if job == "formal-stepflow" and val != 120:
-                        flags.append("WF-STEPFLOW-TIMEOUT")
+                    want = JOB_TIMEOUTS.get(job)
+                    if want is not None and val != want:
+                        if job == "formal-check":
+                            flags.append("WF-FORMALCHECK-TIMEOUT")
+                        elif job == "formal-stepflow":
+                            flags.append("WF-STEPFLOW-TIMEOUT")
+                        else:
+                            flags.append(f"WF-TIMEOUT-{job}")
             for spec in SPEC_JOBS:
                 if f"formal/{spec}.qnt" in tree and f"formal-{spec}" not in jobs:
                     flags.append(f"WF-MISSING-{spec}")
@@ -2388,7 +2441,27 @@ def verify(ctx: Ctx):
             problems += 1
         print(f"{br:44} chg={ins+dele:5} files={len(files):2} junk={len(junk)} cmts={cmts} {' '.join(flags)}")
     print("PROBLEM_BRANCHES", problems)
+    if smoke:
+        _smoke_nightly(ctx)
     return problems
+
+
+def _smoke_nightly(ctx: Ctx):
+    """Compile smoke gate: cargo check --all-targets on an archived nightly tree."""
+    import io
+    import tarfile
+    import tempfile
+
+    r = subprocess.run(["git", "archive", "nightly"], cwd=ctx.work, capture_output=True)
+    assert r.returncode == 0, r.stderr.decode("utf-8", "ignore")[-2000:]
+    with tempfile.TemporaryDirectory(prefix="ws-smoke-") as td:
+        with tarfile.open(fileobj=io.BytesIO(r.stdout)) as tf:
+            tf.extractall(td, filter="data")
+        env = dict(os.environ, CARGO_BUILD_JOBS="1")
+        c = subprocess.run(["cargo", "check", "--all-targets"], cwd=td, env=env,
+                           capture_output=True, text=True)
+        assert c.returncode == 0, f"smoke cargo check failed:\n{c.stderr[-3000:]}"
+    print("SMOKE nightly cargo check --all-targets ok")
 
 
 def main():
@@ -2400,6 +2473,7 @@ def main():
     ap.add_argument("--work", default="/tmp/opencode/ws-materialized")
     ap.add_argument("--remote", default="")
     ap.add_argument("--clone-from", default="")
+    ap.add_argument("--smoke", action="store_true", help="verify only: also cargo-check the archived nightly tree")
     args = ap.parse_args()
     repo = Path(args.repo).resolve()
     plan = tomllib.loads((repo / "release/pr-plan.toml").read_text(encoding="utf-8"))["pr"]
@@ -2408,7 +2482,7 @@ def main():
     if args.command == "build":
         build(ctx, plan)
     elif args.command == "verify":
-        rc = verify(ctx)
+        rc = verify(ctx, plan, smoke=args.smoke)
         sys.exit(1 if rc else 0)
     elif args.command == "push":
         assert args.remote, "push requires --remote URL"
