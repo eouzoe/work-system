@@ -308,6 +308,91 @@ impl Engine {
         )
     }
 
+    fn absence_scan_inproc(
+        id: &str,
+        pattern: &str,
+        paths: &[String],
+        timeout: std::time::Duration,
+    ) -> Result<(), ProveFailure> {
+        use std::os::unix::fs::FileTypeExt;
+
+        let re = regex::bytes::Regex::new(pattern).map_err(|e| ProveFailure {
+            kind: FailKind::Condition,
+            reason: format!("條件 {id} 缺席掃描 pattern 無效：{pattern}：{e}"),
+        })?;
+        let deadline = std::time::Instant::now() + timeout;
+        let timeout_failure = |path: &std::path::Path| ProveFailure {
+            kind: FailKind::Timeout,
+            reason: format!("條件 {id} 缺席掃描逾時（{} 秒）：路徑 {} 尚未檢查完，不交件", timeout.as_secs(), path.display()),
+        };
+        let mut stack: Vec<std::path::PathBuf> = paths.iter().map(std::path::PathBuf::from).collect();
+        stack.reverse();
+        let mut visited_dirs: std::collections::HashSet<std::path::PathBuf> = std::collections::HashSet::new();
+        while let Some(path) = stack.pop() {
+            if std::time::Instant::now() >= deadline {
+                return Err(timeout_failure(&path));
+            }
+            let metadata = std::fs::metadata(&path).map_err(|e| ProveFailure {
+                kind: FailKind::Condition,
+                reason: format!("條件 {id} 缺席掃描路徑不可讀：{}：{e}", path.display()),
+            })?;
+            let file_type = metadata.file_type();
+            if file_type.is_fifo() {
+                return Err(ProveFailure {
+                    kind: FailKind::Timeout,
+                    reason: format!("條件 {id} 缺席掃描逾時（{} 秒）：路徑 {} 為 FIFO，讀取會阻塞至逾時，不交件", timeout.as_secs(), path.display()),
+                });
+            }
+            if file_type.is_dir() {
+                let canonical = path.canonicalize().map_err(|e| ProveFailure {
+                    kind: FailKind::Condition,
+                    reason: format!("條件 {id} 缺席掃描路徑不可讀：{}：{e}", path.display()),
+                })?;
+                if !visited_dirs.insert(canonical) {
+                    continue;
+                }
+                let entries = std::fs::read_dir(&path).map_err(|e| ProveFailure {
+                    kind: FailKind::Condition,
+                    reason: format!("條件 {id} 缺席掃描路徑不可讀：{}：{e}", path.display()),
+                })?;
+                let mut children: Vec<std::path::PathBuf> = Vec::new();
+                for entry in entries {
+                    let entry = entry.map_err(|e| ProveFailure {
+                        kind: FailKind::Condition,
+                        reason: format!("條件 {id} 缺席掃描路徑不可讀：{}：{e}", path.display()),
+                    })?;
+                    children.push(entry.path());
+                }
+                children.sort();
+                stack.extend(children.into_iter().rev());
+                continue;
+            }
+            if !file_type.is_file() {
+                return Err(ProveFailure {
+                    kind: FailKind::Condition,
+                    reason: format!("條件 {id} 缺席掃描路徑不可讀：{}：不是一般檔案或目錄", path.display()),
+                });
+            }
+            if std::time::Instant::now() >= deadline {
+                return Err(timeout_failure(&path));
+            }
+            let bytes = std::fs::read(&path).map_err(|e| ProveFailure {
+                kind: FailKind::Condition,
+                reason: format!("條件 {id} 缺席掃描路徑不可讀：{}：{e}", path.display()),
+            })?;
+            if std::time::Instant::now() >= deadline {
+                return Err(timeout_failure(&path));
+            }
+            if re.is_match(&bytes) {
+                return Err(ProveFailure {
+                    kind: FailKind::Condition,
+                    reason: format!("條件 {id} 發現禁止內容：{}", path.display()),
+                });
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) fn execute_conditions(
         conditions: &[crate::orderdef::ConditionDef],
         fallback_run: &str,
@@ -427,41 +512,20 @@ impl Engine {
                     }
                 }
                 ConditionKind::Absence { pattern, paths } => {
-                    // FIFO 路徑開啟讀取會阻塞至逾時；spawn 前先以 metadata 確定性分類 Timeout，
-                    // 避免掃描子行程被逾時殺掉或 spawn 環境失敗時被誤判 Spawn。
-                    let fifo_blocked = {
-                        use std::os::unix::fs::FileTypeExt;
-                        paths.iter().find(|p| std::fs::metadata(p).map(|m| m.file_type().is_fifo()).unwrap_or(false)).cloned()
-                    };
-                    if let Some(path) = fifo_blocked {
-                        Err(ProveFailure { kind: FailKind::Timeout, reason: format!("條件 {id} 缺席掃描逾時（{} 秒）：路徑 {path} 為 FIFO，讀取會阻塞至逾時，不交件", timeout.as_secs()) })
-                    } else {
-                    match Self::run_timed(
-                        || {
-                            let mut rg_cmd = std::process::Command::new("rg");
-                            rg_cmd.arg("-q").arg("--").arg(pattern).args(paths.iter());
-                            rg_cmd
-                        },
-                        false,
-                        timeout,
-                    ) {
-                        Ok((s, _)) => {
-                            let absence_run = format!("rg -q -- {pattern} {}", paths.join(" "));
+                    match Self::absence_scan_inproc(id, pattern, paths, timeout) {
+                        Ok(()) => {
+                            let absence_run = format!("absence-inproc:{pattern}:{}", paths.join(","));
                             stamp = Some(crate::orderdef::EvidenceStamp {
                                 output_sha256: sha256_hex(b""),
                                 run_sha256: sha256_hex(absence_run.as_bytes()),
-                                exit_code: i64::from(s.code().unwrap_or(-1)),
+                                // 程序內掃描無子行程 exit code；沿用 rg 無命中 exit 1 語意。
+                                exit_code: 1,
                                 origin: "visible".to_string(),
                                 capture: false,
                             });
-                            match s.code() {
-                                Some(1) => Ok(()),
-                                Some(0) => Err(ProveFailure { kind: FailKind::Condition, reason: format!("條件 {id} 發現禁止內容") }),
-                                _ => Err(ProveFailure { kind: FailKind::Condition, reason: format!("條件 {id} 無法執行（exit {}）", s.code().unwrap_or(-1)) }),
-                            }
+                            Ok(())
                         }
                         Err(e) => Err(e),
-                    }
                     }
                 }
                 ConditionKind::Manual { .. } => continue,

@@ -407,7 +407,7 @@ mod tests {
         let violations = decide_stage("s1", &format);
         assert!(
             !violations.iter().any(|v| matches!(v, Violation::NoExecutionCondition { .. })),
-            "absence is executed evidence (rg runs): {violations:?}"
+            "absence is executed evidence (in-process scan runs): {violations:?}"
         );
     }
 

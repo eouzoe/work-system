@@ -1573,6 +1573,78 @@ mod tests {
     }
 
     #[test]
+    fn absence_nested_fifo_times_out() {
+        let dir = tmpdir("absence-nested-fifo");
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        let fifo = dir.join("sub/events.fifo");
+        let status = std::process::Command::new("mkfifo").arg(&fifo).status().unwrap();
+        assert!(status.success());
+        let conditions = vec![crate::orderdef::ConditionDef {
+            id: "no-events".into(),
+            kind: crate::orderdef::ConditionKind::Absence { pattern: "x".into(), paths: vec![dir.display().to_string()] },
+        }];
+        let failure = Engine::execute_conditions(&conditions, "", std::time::Duration::from_secs(2)).expect_err("nested fifo must time out");
+        assert_eq!(failure.kind, FailKind::Timeout);
+        assert!(failure.reason.contains("events.fifo"), "fifo path named: {}", failure.reason);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn absence_invalid_pattern_refuses_as_condition() {
+        let dir = tmpdir("absence-invalid-pattern");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a.txt"), "clean\n").unwrap();
+        let conditions = vec![crate::orderdef::ConditionDef {
+            id: "c-absent".into(),
+            kind: crate::orderdef::ConditionKind::Absence { pattern: "[".into(), paths: vec![dir.display().to_string()] },
+        }];
+        let failure = Engine::execute_conditions(&conditions, "", std::time::Duration::from_secs(2)).expect_err("invalid pattern must refuse");
+        assert_eq!(failure.kind, FailKind::Condition);
+        assert!(failure.reason.contains("pattern 無效"), "invalid pattern named: {}", failure.reason);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn absence_unreadable_file_refuses_as_condition_with_path() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tmpdir("absence-unreadable");
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("secret.txt");
+        std::fs::write(&file, "clean\n").unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let conditions = vec![crate::orderdef::ConditionDef {
+            id: "c-absent".into(),
+            kind: crate::orderdef::ConditionKind::Absence { pattern: "TODO".into(), paths: vec![dir.display().to_string()] },
+        }];
+        let failure = Engine::execute_conditions(&conditions, "", std::time::Duration::from_secs(2)).expect_err("unreadable file must refuse");
+        assert_eq!(failure.kind, FailKind::Condition);
+        assert!(failure.reason.contains("不可讀"), "unreadable named: {}", failure.reason);
+        assert!(failure.reason.contains("secret.txt"), "path named: {}", failure.reason);
+        let _ = std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn absence_nested_match_and_clean_stamp() {
+        let dir = tmpdir("absence-nested-match");
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        std::fs::write(dir.join("sub/bad.txt"), "has TODO here\n").unwrap();
+        let conditions = vec![crate::orderdef::ConditionDef {
+            id: "c-absent".into(),
+            kind: crate::orderdef::ConditionKind::Absence { pattern: "TODO".into(), paths: vec![dir.display().to_string()] },
+        }];
+        let failure = Engine::execute_conditions(&conditions, "", std::time::Duration::from_secs(2)).expect_err("nested match must refuse");
+        assert_eq!(failure.kind, FailKind::Condition);
+        assert!(failure.reason.contains("發現禁止內容"), "match named: {}", failure.reason);
+        assert!(failure.reason.contains("bad.txt"), "matched path named: {}", failure.reason);
+        std::fs::write(dir.join("sub/bad.txt"), "clean\n").unwrap();
+        let quality = Engine::execute_conditions(&conditions, "", std::time::Duration::from_secs(2)).expect("clean nested scan passes");
+        let stamp = &quality.evidence["c-absent"];
+        assert_eq!(stamp.exit_code, 1, "in-process absence pass keeps exit_code 1 semantics");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn decideprove_manual_only_execution_refuses() {
         let conditions = vec![crate::orderdef::ConditionDef {
             id: "c-manual".into(),
