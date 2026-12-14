@@ -50,7 +50,7 @@ slug = "ci-compile-cache"
 title = "ci: shared compile cache and ephemeral agent workspaces"
 mode = "cherry"
 source = "321a63cc9205f7e49b99ab102672e9c1d6f21e1a"
-extra_from = "fe9258286dc51fb173aafbe59d0de041973f4894"
+extra_from = "321a63cc9205f7e49b99ab102672e9c1d6f21e1a"
 extra_paths = [".cargo/config.toml", "scripts/rustc-wrapper.sh"]
 exception = "Exception: compile-cache config lands in fallback-wrapper form (script present) so trees build on runners without sccache."
 
@@ -186,7 +186,7 @@ n = 22
 slug = "feat-dispatch-quint"
 title = "feat: dispatch table generated from Quint"
 mode = "paths"
-source = "774679f3b41170072285ea73268de938ce5c7c66"
+source = "0395f34d434040c13f1883f92337e0547d45c395"
 paths = [".github/workflows/verify.yml", "formal/dispatch.qnt", "formal/transitions.json", "scripts/gen_transitions_from_quint.mjs"]
 builtin = "genpatch"
 
@@ -196,7 +196,7 @@ slug = "feat-router-offer"
 title = "feat: anomaly router intent on Offer"
 exception = "Exception: router intent wiring across engine and MCP (over the 200-line guide)."
 mode = "paths"
-source = "774679f3b41170072285ea73268de938ce5c7c66"
+source = "8b9e10e48235a04308f1b61a6c3804a652e846df"
 paths = ["src/engine.rs", "src/main.rs", "src/mcp.rs", "src/model.rs", "src/router.rs", "tests/product_behavior.rs"]
 
 [[pr]]
@@ -225,7 +225,7 @@ n = 27
 slug = "feat-orderdef-module"
 title = "feat: order definition and quality module"
 mode = "paths"
-source = "04192dde43b8dfe7c4c68acbd15f9d4525044146"
+source = "5e52e771aaf6907b5ef74585c19dbf412bd73677"
 paths = ["src/orderdef.rs", "tests/orderdef_behavior.rs"]
 exception = "Exception: two new files (module plus its tests) reviewed as one unit. Anchor moved to txrxxzpv tree so the module lands with the ConditionDef serde shape and purify directory-prefix logic already fixed; the roundtrip and purify-fence tests therefore arrive with the module instead of at pr-41."
 
@@ -234,7 +234,7 @@ n = 28
 slug = "feat-quality-fields"
 title = "feat: quality fields on the engine board"
 mode = "paths"
-source = "560baeba1a5a7bdf6d2c9f201ad9a11dfcceba88"
+source = "c3b28ef0c2e446825df6f3cd3015a8c82e322d5f"
 paths = ["src/engine.rs", "src/model.rs", "src/lib.rs"]
 
 [[pr]]
@@ -242,7 +242,7 @@ n = 29
 slug = "ci-kani-job"
 title = "ci: kani proof job"
 mode = "paths"
-source = "560baeba1a5a7bdf6d2c9f201ad9a11dfcceba88"
+source = "4447a1685cfb965834152945de46908818c48bcf"
 paths = [".github/workflows/verify.yml"]
 builtin = "kani-arbitrary"
 
@@ -251,7 +251,7 @@ n = 30
 slug = "formal-intent-spec"
 title = "formal: intent spec and historical event fixtures"
 mode = "paths"
-source = "012a7b18421434d14b9321871f4b5d086303df57"
+source = "dd59ae694efa025283292657c17543db9e6d97cd"
 paths = ["formal/intent.qnt", "tests/fixtures/intent_events.jsonl"]
 exception = "Exception: spec plus historical data fixture; fixture lines are data, not logic."
 
@@ -260,7 +260,7 @@ n = 31
 slug = "feat-intent-module"
 title = "feat: intent module"
 mode = "paths"
-source = "012a7b18421434d14b9321871f4b5d086303df57"
+source = "19f70c93642f9a19842faf49ccdb48b2c1fbaa8f"
 paths = ["src/intent.rs"]
 exception = "Exception: single new module file reviewed as one unit."
 
@@ -270,7 +270,7 @@ slug = "feat-intent-wiring"
 title = "feat: intent wiring in engine and MCP"
 exception = "Exception: intent wiring in engine and MCP layers (over the 200-line guide)."
 mode = "paths"
-source = "012a7b18421434d14b9321871f4b5d086303df57"
+source = "3b18887e6d6962ea122073acbc17391208f240e6"
 paths = ["src/engine.rs", "src/mcp.rs", "src/mmaplog.rs", "src/model.rs", "src/lib.rs"]
 
 [[pr]]
@@ -279,7 +279,7 @@ slug = "test-intent-suites"
 title = "test: intent, compat and MCP behavior suites"
 exception = "Exception: intent, compat and MCP behavior suites as one unit (over the 200-line guide)."
 mode = "paths"
-source = "012a7b18421434d14b9321871f4b5d086303df57"
+source = "7bf194d68b1bab8d8ec1833e2be3e7e5bea03a3c"
 paths = ["tests/compat_behavior.rs", "tests/intent_behavior.rs", "tests/mcp_behavior.rs"]
 
 [[pr]]
@@ -287,7 +287,7 @@ n = 34
 slug = "docs-testing-matrix"
 title = "docs: testing.md status matrix"
 mode = "paths"
-source = "012a7b18421434d14b9321871f4b5d086303df57"
+source = "9a934bf20b82cec5a217c14c2236071aacb3ec18"
 paths = ["TESTING.md"]
 
 [[pr]]
@@ -295,7 +295,7 @@ n = 35
 slug = "ci-verus-job"
 title = "ci: verus trial proof job"
 mode = "paths"
-source = "012a7b18421434d14b9321871f4b5d086303df57"
+source = "d59ded7bd5c650cbc1d00e630e04b54954ec1d33"
 paths = [".github/workflows/verify.yml"]
 builtin = "named-returns+toolchain"
 
@@ -358,7 +358,7 @@ n = 43
 slug = "fix-hardening-trio"
 title = "fix: mailbox QueueFull, authenticated checkpoint, file journal default"
 mode = "paths"
-source = "ba438c2c0317e57aa0d88332f5fad5427ee7c46b"
+source = "e8840a18ae364ccc5b19c6723e8536002ea1990e"
 paths = ["TESTING.md", "src/engine.rs", "src/errors.rs", "src/journal.rs", "tests/compat_behavior.rs", "tests/product_behavior.rs"]
 builtin = "collapse-archive"
 exception = "Exception: three hardening fixes from one upstream commit sharing engine.rs hunks; splitting further would require splitting hunks inside one function region."
