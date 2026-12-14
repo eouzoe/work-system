@@ -1266,3 +1266,42 @@ slug = "gen18-plan-entries"
 title = "chore: add gen18 plan entries pr-160/pr-161"
 mode = "cherry"
 source = "yrnrnyrkluuwrvzzzxzsxrwmkpwsnorl"
+
+[[pr]]
+n = 163
+slug = "mcp-graceful-checkpoint-eof"
+title = "feat(mcp): graceful checkpoint on EOF; docs: research obligation and flow order in skill canon (166 impl)"
+mode = "cherry"
+source = "rwqslpyxuxqzxkyszoxktuypuvlzxltt"
+exception = "Exception: mcp-graceful-checkpoint-eof lands as one unit (over the 200-line guide)."
+
+[[pr]]
+n = 164
+slug = "mcp-work-retract-tool"
+title = "feat(mcp): work_retract tool wrapping Retract fold (166 retract-tool)"
+mode = "cherry"
+source = "ruvyulunklwprlwukyokzulpnxmvvptn"
+exception = "Exception: mcp-work-retract-tool lands as one unit (over the 200-line guide)."
+
+[[pr]]
+n = 165
+slug = "actor-read-path-result"
+title = "fix(actor): read path returns Result, bounded queue wait (165, review P2-3)"
+mode = "cherry"
+source = "ykuqswukoxvknyutnnnntnpzltwpzolr"
+exception = "Exception: actor-read-path-result lands as one unit (over the 200-line guide)."
+
+[[pr]]
+n = 166
+slug = "mutants-ratchet-baseline-gen18"
+title = "ci(mutants): nightly ratchet step decides; baseline recalibrated from gen18 artifacts"
+mode = "cherry"
+source = "qspoqsulnxpurkqluxpmxquymkyvqnll"
+exception = "Exception: mutants-ratchet-baseline-gen18 lands as one unit (over the 200-line guide)."
+
+[[pr]]
+n = 167
+slug = "gen19-plan-entries"
+title = "chore: add gen19 plan entries pr-163/pr-166"
+mode = "cherry"
+source = "zlynynmsqpqpwumqxvpwryktluzxoppm"
