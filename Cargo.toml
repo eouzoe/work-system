@@ -13,7 +13,7 @@ hmac = "0.13"
 ignore = "0.4"
 libc = "0.2"
 regex = "1"
-rmcp = { version = "3", features = ["server", "macros", "transport-io"] }
+rmcp = { version = "3.14", features = ["server", "macros", "transport-io"] }
 schemars = { version = "1", features = ["derive"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value"] }
