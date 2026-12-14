@@ -1,0 +1,556 @@
+use super::*;
+
+impl Engine {
+    pub(crate) fn execute_job(&mut self, job: &Job) -> Result<Option<String>, KernelError> {
+        if let Some(e) = &self.broken {
+            return Err(e.clone());
+        }
+        let at = now_iso();
+        if let Command::Intent(c) = &job.command {
+            let mut event = (*c.event).clone();
+            match &mut event {
+                crate::intent::Event::Advanced { at: t, .. }
+                | crate::intent::Event::Classified { at: t, .. }
+                | crate::intent::Event::Needs { at: t, .. } => {
+                    if t.is_empty() {
+                        *t = at.clone();
+                    }
+                }
+            }
+            if let Err(refusal) = crate::intent::decide(&self.intent, &event) {
+                return Ok(Some(refusal.render()));
+            }
+            self.next_seq();
+            let mut line = JournalLine {
+                v: 3,
+                seq: self.seq,
+                prev: self.last_hash.clone(),
+                hash: String::new(),
+                typ: "intent".to_string(),
+                order: String::new(),
+                kind: "IntentEvent".to_string(),
+                command_id: job.command_id.clone(),
+                at: at.clone(),
+                input: None,
+                outcome: Some("ok".to_string()),
+                stage: String::new(),
+                digest: String::new(),
+                payload: None,
+                intent_event: Some(event.clone()),
+                quality: None,
+                epoch: self.epoch,
+            };
+            line.hash = self.hash_for(&line);
+            self.last_hash = line.hash.clone();
+            self.pending.push(serde_json::to_string(&line).map_err(|e| KernelError::Io(IoFailure::message(e.to_string())))?);
+            self.since_checkpoint += 1;
+            crate::intent::evolve(&mut self.intent, &event);
+            return Ok(None);
+        }
+        if let Some(reason) = self.verify_command_signature(job)? {
+            return Ok(Some(reason));
+        }
+        let gated = matches!(job.command, Command::Commit(_) | Command::HandIn(_) | Command::Release(_) | Command::Refresh(_));
+        {
+            let state = self.order_state(&job.order);
+            if let Some(prev) = state.dedup.get(&job.command_id) {
+                return Ok(prev.outcome.clone());
+            }
+        }
+        if let Command::SealCommit(c) = &job.command {
+            let valid_commitment = c.commitment.len() == 64 && c.commitment.bytes().all(|b| b.is_ascii_hexdigit());
+            if c.id.trim().is_empty() || !valid_commitment || c.session.is_empty() {
+                let refusal = Refusal::FormatInvalid { stage: c.stage.clone(), reasons: "密封承諾格式不符".to_string() };
+                let rendered = refusal.render();
+                let state = self.order_state(&job.order);
+                state.dedup.insert(job.command_id.clone(), DedupEntry { outcome: Some(rendered.clone()), stage: Some(job.command.stage().to_string()) });
+                return Ok(Some(rendered));
+            }
+            let judge_fp = self.sessions.get(&c.session).cloned().unwrap_or_else(|| c.pubkey.clone());
+            self.next_seq();
+            let mut line = journal_line_sparse(2, self.seq, &self.last_hash.clone(), "sealed_commit", &job.order, &c.id, &judge_fp, "", &c.stage, &c.commitment)?;
+            line.hash = record_hash(&line);
+            self.last_hash = line.hash.clone();
+            self.pending.push(serde_json::to_string(&line).map_err(|e| KernelError::Io(IoFailure::message(e.to_string())))?);
+            self.since_checkpoint += 1;
+            self.sealed.insert(
+                (job.order.clone(), c.stage.clone(), c.id.clone()),
+                crate::orderdef::SealedCommit { id: c.id.clone(), commitment: c.commitment.clone(), judge_fp, executed: false },
+            );
+            let state = self.order_state(&job.order);
+            state.dedup.insert(job.command_id.clone(), DedupEntry { outcome: None, stage: Some(c.stage.clone()) });
+            return Ok(None);
+        }
+        if let Some(reason) = self.gate_capability(job, &at)? {
+            return Ok(Some(reason));
+        }
+        if let Some(reason) = self.gate_offer_intent(job)? {
+            return Ok(Some(reason));
+        }
+        if let Some(reason) = self.gate_plan_said(job)? {
+            return Ok(Some(reason));
+        }
+        if let Some(reason) = self.gate_accept_and_archive(job)? {
+            return Ok(Some(reason));
+        }
+        let mut take_baseline: Option<BTreeMap<String, crate::snapshot::ManifestEntry>> = None;
+        if matches!(job.command, Command::Take(_)) {
+            let take_stage_name = job.command.stage().to_string();
+            let touches: Vec<String> = self.board(&job.order).get(&take_stage_name).map(|t| t.touches.clone()).unwrap_or_default();
+            if !touches.is_empty() {
+                let root = self.workspace_root();
+                match crate::snapshot::scan_fenced(&root, &BTreeMap::new(), &self.dir.join("blobs")) {
+                    Ok(outcome) => {
+                        if let Some(existing) = self.baselines.get(&(job.order.clone(), take_stage_name.clone())) {
+                            let diff = crate::snapshot::touched(existing, &outcome.manifest);
+                            let allowed: std::collections::BTreeSet<String> = touches.iter().cloned().collect();
+                            if let Err(over) = crate::orderdef::purify(&diff, &allowed) {
+                                let reason = format!("段 {take_stage_name} 淨化基線覆寫拒絕：未處理的越權變更 {}（基線不覆寫）", over.join("、"));
+                                let state = self.order_state(&job.order);
+                                state.dedup.insert(job.command_id.clone(), DedupEntry { outcome: Some(reason.clone()), stage: Some(job.command.stage().to_string()) });
+                                return Ok(Some(reason));
+                            }
+                        }
+                        take_baseline = Some(outcome.manifest);
+                    }
+                    Err(e) => {
+                        let reason = format!("段 {take_stage_name} 淨化基線掃描失敗：{e}，拒絕接單（圍欄基線缺席不繼續）");
+                        let state = self.order_state(&job.order);
+                        state.dedup.insert(job.command_id.clone(), DedupEntry { outcome: Some(reason.clone()), stage: Some(job.command.stage().to_string()) });
+                        return Ok(Some(reason));
+                    }
+                }
+            }
+        }
+        let fold_result = {
+            let state = self.order_state(&job.order);
+            Self::apply_fold(state, &job.command, &at)
+        };
+        if let Err(refusal) = fold_result {
+            let rendered = refusal.render();
+            let state = self.order_state(&job.order);
+            state.dedup.insert(job.command_id.clone(), DedupEntry { outcome: Some(rendered.clone()), stage: Some(job.command.stage().to_string()) });
+            return Ok(Some(rendered));
+        }
+        if matches!(job.command, Command::Take(_) | Command::Refresh(_)) {
+            let take_stage = job.command.stage().to_string();
+            let (take_session, take_attempt, take_pubkey) = match &job.command {
+                Command::Take(c) => (c.session.clone(), c.attempt, c.pubkey.clone()),
+                Command::Refresh(c) => (c.session.clone(), c.attempt, c.pubkey.clone()),
+                _ => unreachable!("mint block runs only for Take and Refresh"),
+            };
+            let take_fp = self.sessions.get(&take_session).cloned().unwrap_or(take_pubkey);
+            let mut minted = self.mint_capability(&job.order, &take_stage, &take_session, take_attempt, &at, &take_fp);
+            if matches!(job.command, Command::Refresh(_)) {
+                minted.consumed.insert(format!("RefreshCredential:{}", job.command_id));
+            }
+            self.next_seq();
+            let mut line = JournalLine {
+                v: 3,
+                seq: self.seq,
+                prev: self.last_hash.clone(),
+                hash: String::new(),
+                typ: "credential".to_string(),
+                order: job.order.clone(),
+                kind: String::new(),
+                command_id: String::new(),
+                at: String::new(),
+                input: None,
+                outcome: None,
+                stage: take_stage.clone(),
+                digest: minted.digest.clone(),
+                payload: Some(minted.payload.clone()),
+                intent_event: None,
+                quality: None,
+                epoch: self.epoch,
+            };
+            line.hash = self.hash_for(&line);
+            self.last_hash = line.hash.clone();
+            self.pending.push(serde_json::to_string(&line).map_err(|e| KernelError::Io(IoFailure::message(e.to_string())))?);
+            self.since_checkpoint += 1;
+            self.capabilities.insert(format!("{}:{}", job.order, take_stage.clone()), minted);
+            if let Some(manifest) = take_baseline {
+                self.baselines.insert((job.order.clone(), take_stage.clone()), manifest);
+            }
+        }
+        self.next_seq();
+        let mut line = JournalLine {
+            v: 3,
+            seq: self.seq,
+            prev: self.last_hash.clone(),
+            hash: String::new(),
+            typ: "command".to_string(),
+            order: job.order.clone(),
+            kind: job.command.kind().to_string(),
+            command_id: job.command_id.clone(),
+            at: at.clone(),
+            input: Some(job.command.to_wire()),
+            outcome: Some("ok".to_string()),
+            stage: String::new(),
+            digest: String::new(),
+            payload: None,
+            intent_event: None,
+            quality: None,
+            epoch: self.epoch,
+        };
+        line.hash = self.hash_for(&line);
+        self.last_hash = line.hash.clone();
+        self.pending.push(serde_json::to_string(&line).map_err(|e| KernelError::Io(IoFailure::message(e.to_string())))?);
+        self.since_checkpoint += 1;
+        if gated {
+            let (gstage, gchanges): (&str, Vec<String>) = match &job.command {
+                Command::Commit(c) => (&c.stage, vec![c.change.clone()]),
+                Command::HandIn(c) => (
+                    &c.stage,
+                    c.changes.iter().map(|p| p.value().clone()).collect(),
+                ),
+                Command::Release(_) => (job.command.stage(), vec![String::new()]),
+                _ => (job.command.stage(), Vec::new()),
+            };
+            let key = format!("{}:{}", job.order, gstage);
+            if let Some(cap) = self.capabilities.get_mut(&key) {
+                for gc in gchanges {
+                    cap.consumed.insert(format!("{}:{}", job.command.kind(), gc));
+                }
+            }
+        }
+        if matches!(job.command, Command::Archive(_)) {
+            let archived_stage = job.command.stage().to_string();
+            let state = self.order_state(&job.order);
+            state.dedup.retain(|_, e| !(e.outcome.is_some() && e.stage.as_deref() == Some(archived_stage.as_str())));
+        }
+        let state = self.order_state(&job.order);
+        state.version += 1;
+        state.dedup.insert(job.command_id.clone(), DedupEntry { outcome: None, stage: Some(job.command.stage().to_string()) });
+        Ok(None)
+    }
+
+    pub fn apply_intent(&mut self, event: crate::intent::Event) -> Result<Option<String>, KernelError> {
+        self.send(Job {
+            command_id: Self::next_command_id(),
+            command: Command::Intent(IntentCmd { event: Box::new(event) }),
+            order: String::new(),
+        })
+    }
+
+    pub fn intent_state(&self) -> crate::intent::State {
+        self.intent.clone()
+    }
+
+    pub fn mint_proven(&self, change: String) -> Proven<String> {
+        Proven::from_proof(change)
+    }
+
+    pub fn done_stage(&mut self, order: &str, stage: &str) -> Result<Option<String>, KernelError> {
+        let (session, attempt, change) = {
+            let board = self.board(order);
+            match board.get(stage) {
+                Some(t) => {
+                    let Some(change) = t.changes.last().cloned() else {
+                        return Ok(Some(Refusal::NoChanges { id: stage.to_string() }.render()));
+                    };
+                    (t.owner.clone(), t.attempt, change)
+                }
+                None => return Ok(Some(Refusal::StageMissing { stage: stage.to_string() }.render())),
+            }
+        };
+        let command_id = Self::next_command_id();
+        let mut command = Command::HandIn(HandInCmd {
+            stage: stage.to_string(),
+            session: session.clone(),
+            attempt,
+            changes: vec![Proven::from_proof(change)],
+            pubkey: String::new(),
+            sig: String::new(),
+        });
+        self.sign_with_session_seed(&session, &command_id, order, &mut command);
+        self.send(Job {
+            command_id,
+            command,
+            order: order.to_string(),
+        })
+    }
+
+    pub fn settle(&mut self, order: &str, stage: &str) -> Result<Option<String>, KernelError> {
+        self.settle_as(order, stage, "")
+    }
+
+    pub fn settle_as(&mut self, order: &str, stage: &str, session: &str) -> Result<Option<String>, KernelError> {
+        use crate::transitions::TaskState;
+        if session.is_empty() {
+            return Ok(Some(Refusal::MissingSignature { stage: stage.to_string() }.render()));
+        }
+        let Some(seed) = self.session_seed(session) else {
+            return Ok(Some(Refusal::MissingSignature { stage: stage.to_string() }.render()));
+        };
+        let fp = ed25519_pubkey_hex_from_seed(&seed);
+        match self.sessions.get(session) {
+            Some(registered) if registered != &fp => {
+                return Ok(Some(Refusal::SignatureFailed { stage: stage.to_string() }.render()));
+            }
+            Some(_) => {}
+            None => self.register_session(session, &fp)?,
+        }
+        let steps: [(TaskState, Command); 3] = [
+            (TaskState::HandedIn, Command::Accept(AcceptCmd { stage: stage.to_string(), session: session.to_string(), pubkey: String::new(), sig: String::new() , sealed: Vec::new()})),
+            (
+                TaskState::Merging,
+                Command::Merge(MergeCmd {
+                    stage: stage.to_string(),
+                    commit: "engine-merge".to_string(),
+                }),
+            ),
+            (TaskState::Done, Command::Archive(ArchiveCmd { stage: stage.to_string() })),
+        ];
+        for (needed, mut cmd) in steps {
+            let current = self.board(order).get(stage).map(|t| t.state);
+            if current == Some(needed) {
+                let command_id = Self::next_command_id();
+                if matches!(cmd, Command::Accept(_)) {
+                    self.sign_with_session_seed(session, &command_id, order, &mut cmd);
+                }
+                let reply = self.send(Job {
+                    command_id,
+                    command: cmd,
+                    order: order.to_string(),
+                })?;
+                if reply.is_some() {
+                    return Ok(reply);
+                }
+            }
+        }
+        match self.board(order).get(stage).map(|t| t.state) {
+            Some(TaskState::Archived) => Ok(None),
+            Some(other) => Ok(Some(format!("{stage} 現在是 {}，還不能歸檔", other.as_str()))),
+            None => Ok(Some(Refusal::StageMissing { stage: stage.to_string() }.render())),
+        }
+    }
+
+    pub fn settle_all(&mut self, order: &str, stage: &str) -> Result<Option<String>, KernelError> {
+        let done = self.done_stage(order, stage)?;
+        if done.is_some() {
+            return Ok(done);
+        }
+        self.settle(order, stage)
+    }
+
+    pub fn release_stage(&mut self, order: &str, stage: &str, session: &str, reason: &str) -> Result<Option<String>, KernelError> {
+        let attempt = {
+            let board = self.board(order);
+            match board.get(stage) {
+                Some(t) => t.attempt,
+                None => return Ok(Some(Refusal::StageMissing { stage: stage.to_string() }.render())),
+            }
+        };
+        let command_id = Self::next_command_id();
+        let mut command = Command::Release(ReleaseCmd {
+            stage: stage.to_string(),
+            session: session.to_string(),
+            attempt,
+            reason: reason.to_string(),
+            pubkey: String::new(),
+            sig: String::new(),
+        });
+        self.sign_with_session_seed(session, &command_id, order, &mut command);
+        self.send(Job {
+            command_id,
+            command,
+            order: order.to_string(),
+        })
+    }
+
+    pub fn next_step(&mut self, order: &str, stage: &str) -> Option<Step> {
+        use crate::transitions::TaskState;
+        let board = self.board(order);
+        let task = board.get(stage)?;
+        Some(match task.state {
+            TaskState::Taken => {
+                if task.run.trim().is_empty() && task.line != "him" {
+                    Step::Idle
+                } else {
+                    Step::Prove
+                }
+            }
+            TaskState::HandedIn | TaskState::Merging | TaskState::Done => Step::Settle,
+            _ => Step::Idle,
+        })
+    }
+
+    pub fn ready_lines(&mut self, line: &str) -> Vec<String> {
+        let mut out = Vec::new();
+        for order in self.order_ids() {
+            let board = self.board(&order);
+            for t in board.values() {
+                if t.state.as_str() == "ready" && (line.is_empty() || t.line == line) {
+                    out.push(format!("{order}:{} ready", t.id));
+                }
+            }
+        }
+        out
+    }
+
+    pub fn stats(&self) -> (u64, usize, usize, String) {
+        let stages = self.orders.values().map(|s| s.stages.len()).sum();
+        let mut err = self.prove_error.clone().unwrap_or_default();
+        let drops = self.proof_feedback_drops();
+        if drops > 0 {
+            err = if err.is_empty() { format!("proof-feedback-drops={drops}") } else { format!("{err} proof-feedback-drops={drops}") };
+        }
+        let degraded = self.landlock_degrades();
+        if degraded > 0 {
+            err = if err.is_empty() { format!("landlock-degraded={degraded}") } else { format!("{err} landlock-degraded={degraded}") };
+        }
+        (self.seq, self.orders.len(), stages, err)
+    }
+
+    pub fn order_ids(&self) -> Vec<String> {
+        let mut ids: Vec<String> = self.orders.keys().cloned().collect();
+        ids.sort();
+        ids
+    }
+
+    pub fn board(&mut self, order: &str) -> std::sync::Arc<BTreeMap<String, Task>> {
+        let state = self.order_state(order);
+        if state.snapshot_version == state.version
+            && let Some(snap) = &state.snapshot
+        {
+            return snap.clone();
+        }
+        let snap = std::sync::Arc::new(state.stages.clone());
+        state.snapshot = Some(snap.clone());
+        state.snapshot_version = state.version;
+        snap
+    }
+
+    fn gate_capability(&mut self, job: &Job, at: &str) -> Result<Option<String>, KernelError> {
+        let gated = matches!(job.command, Command::Commit(_) | Command::HandIn(_) | Command::Release(_) | Command::Refresh(_));
+        if gated {
+            let checks: Vec<(&str, &str, u32, &str)> = match &job.command {
+                Command::Commit(c) => vec![(&c.stage, &c.session, c.attempt, &c.change)],
+                Command::HandIn(c) => c
+                    .changes
+                    .iter()
+                    .map(|p| (c.stage.as_str(), c.session.as_str(), c.attempt, p.value().as_str()))
+                    .collect(),
+                Command::Release(c) => vec![(&c.stage, &c.session, c.attempt, "")],
+                Command::Refresh(c) => vec![(&c.stage, &c.session, c.attempt, job.command_id.as_str())],
+                _ => Vec::new(),
+            };
+            for (gstage, gsession, gattempt, gchange) in checks {
+                let caller_fp = self.sessions.get(gsession).cloned().unwrap_or_default();
+                if let Some(reason) = self.capability_refusal(&job.order, gstage, gsession, gattempt, job.command.kind(), gchange, &at, &caller_fp) {
+                    let state = self.order_state(&job.order);
+                    state.dedup.insert(job.command_id.clone(), DedupEntry { outcome: Some(reason.clone()), stage: Some(job.command.stage().to_string()) });
+                    return Ok(Some(reason));
+                }
+            }
+        }
+        Ok(None)
+    }
+
+    fn gate_offer_intent(&mut self, job: &Job) -> Result<Option<String>, KernelError> {
+        if let Command::Offer(c) = &job.command
+            && let Some(intent) = &c.intent
+        {
+            use crate::router::Route;
+            let refused = match crate::router::route_anomaly(intent) {
+                Route::Proceed | Route::ProceedAssumed => None,
+                Route::Reject => Some(Refusal::IntentRejected { stage: c.stage.clone() }),
+                Route::HoldAsk => Some(Refusal::IntentHeld { stage: c.stage.clone() }),
+                Route::Undo => Some(Refusal::IntentUndo { stage: c.stage.clone() }),
+            };
+            if let Some(refusal) = refused {
+                let rendered = refusal.render();
+                let state = self.order_state(&job.order);
+                state.dedup.insert(job.command_id.clone(), DedupEntry { outcome: Some(rendered.clone()), stage: Some(job.command.stage().to_string()) });
+                return Ok(Some(rendered));
+            }
+        }
+        Ok(None)
+    }
+
+    fn gate_plan_said(&mut self, job: &Job) -> Result<Option<String>, KernelError> {
+        if let Command::Plan(p) = &job.command {
+            for said in &p.said {
+                if !self.intent.classified.contains_key(said) {
+                    let refusal = Refusal::SaidUnclassified { stage: p.stage.clone(), said: said.clone() };
+                    let rendered = refusal.render();
+                    let state = self.order_state(&job.order);
+                    state.dedup.insert(job.command_id.clone(), DedupEntry { outcome: Some(rendered.clone()), stage: Some(job.command.stage().to_string()) });
+                    return Ok(Some(rendered));
+                }
+            }
+        }
+        Ok(None)
+    }
+
+    fn gate_accept_and_archive(&mut self, job: &Job) -> Result<Option<String>, KernelError> {
+        if let Command::Accept(c) = &job.command {
+            let accepter_fp = self.sessions.get(&c.session).cloned().unwrap_or_else(|| c.pubkey.clone());
+            let (owner, owner_fp) = self.board(&job.order).get(&c.stage).map(|t| (t.owner.clone(), t.owner_pubkey_fp.clone())).unwrap_or_default();
+            let self_accept = (!owner_fp.is_empty() && !accepter_fp.is_empty() && owner_fp == accepter_fp)
+                || (owner_fp.is_empty() && !c.session.is_empty() && owner == c.session);
+            if self_accept {
+                let refusal = Refusal::SelfAccept { stage: c.stage.clone(), session: c.session.clone() };
+                let rendered = refusal.render();
+                let state = self.order_state(&job.order);
+                state.dedup.insert(job.command_id.clone(), DedupEntry { outcome: Some(rendered.clone()), stage: Some(job.command.stage().to_string()) });
+                return Ok(Some(rendered));
+            }
+        }
+        if let Command::Accept(c) = &job.command {
+            let accepter_fp = self.sessions.get(&c.session).cloned().unwrap_or_else(|| c.pubkey.clone());
+            if let Some(reason) = self.execute_sealed(&job.order, &c.stage, &accepter_fp, &c.sealed)? {
+                let state = self.order_state(&job.order);
+                state.dedup.insert(job.command_id.clone(), DedupEntry { outcome: Some(reason.clone()), stage: Some(job.command.stage().to_string()) });
+                return Ok(Some(reason));
+            }
+        }
+        if matches!(job.command, Command::Accept(_)) {
+            let stage = job.command.stage().to_string();
+            let (prev, current, best, conditions, registry) = {
+                let board = self.board(&job.order);
+                match board.get(&stage) {
+                    Some(t) => (t.prev_quality.clone(), t.quality.clone(), t.best_quality.clone(), t.conditions.clone(), t.metric_dirs.clone()),
+                    None => (None, None, None, Vec::new(), BTreeMap::new()),
+                }
+            };
+            if let Some(cur_q) = &current
+                && !cur_q.sig.is_empty()
+                && !self.quality_sig_valid(&job.order, &stage, cur_q.seq, cur_q)
+            {
+                let refusal = Refusal::EvidenceSignature { stage: stage.clone() };
+                let rendered = refusal.render();
+                let state = self.order_state(&job.order);
+                state.dedup.insert(job.command_id.clone(), DedupEntry { outcome: Some(rendered.clone()), stage: Some(job.command.stage().to_string()) });
+                return Ok(Some(rendered));
+            }
+            if let Some(cur_q) = &current {
+                let dirs = Self::ratchet_dirs(&conditions, &registry, None);
+                let mut baseline = crate::orderdef::Quality::default();
+                for base in [&best, &prev, &current].into_iter().flatten() {
+                    baseline = crate::orderdef::ratchet_join(&baseline, base, &dirs);
+                }
+                let violations = crate::orderdef::ratchet_check(&baseline, cur_q, &dirs);
+                if !violations.is_empty() {
+                    let refusal = Refusal::RatchetRefused {
+                        stage: stage.clone(),
+                        reasons: violations.iter().map(|v| v.render()).collect::<Vec<_>>().join("；"),
+                    };
+                    let rendered = refusal.render();
+                    let state = self.order_state(&job.order);
+                    state.dedup.insert(job.command_id.clone(), DedupEntry { outcome: Some(rendered.clone()), stage: Some(job.command.stage().to_string()) });
+                    return Ok(Some(rendered));
+                }
+            }
+        }
+        if matches!(job.command, Command::Archive(_))
+            && let Some(reason) = self.verify_replay(&job.order)?
+        {
+            let state = self.order_state(&job.order);
+            state.dedup.insert(job.command_id.clone(), DedupEntry { outcome: Some(reason.clone()), stage: Some(job.command.stage().to_string()) });
+            return Ok(Some(reason));
+        }
+        Ok(None)
+    }
+}
