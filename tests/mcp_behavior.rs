@@ -468,3 +468,59 @@ fn mcp_plan_verdict_with_matrix_fields_admitted_and_without_refused() {
     assert!(status.contains("verdict ready"), "verdict stage on board: {status}");
     mcp.shutdown();
 }
+
+#[test]
+fn locked_board_serves_readonly_snapshot_and_refuses_writes() {
+    use work_system_rust::engine::{Command, EngineHandle, Job, PlanCmd};
+    let base = tempdir("locked-snapshot");
+    let engine_dir = base.join(".work-system-rust");
+    let cwd = base.join("cwd");
+    std::fs::create_dir_all(&cwd).unwrap();
+    // 種子：以 MmapJournal 寫入 dec13 journal 成 segments，drop 後由 holder 引擎持 flock。
+    {
+        let mut seed_journal = work_system_rust::journal::MmapJournal::open(&engine_dir).unwrap();
+        use work_system_rust::journal::Journal as _;
+        seed_journal.append(include_str!("fixtures/dec13-v2-journal.log")).unwrap();
+        seed_journal.sync().unwrap();
+    }
+    let mut holder = EngineHandle::open_no_sync(&engine_dir, 1_000_000_000).expect("holder engine takes segment lock");
+    let plan_job = |cid: &str, order: &str, stage: &str| Job {
+        command_id: cid.into(),
+        order: order.into(),
+        command: Command::Plan(PlanCmd {
+            stage: stage.into(),
+            line: "feature".into(),
+            run: "true".into(),
+            outcome: "done".into(),
+            conditions: vec![work_system_rust::orderdef::ConditionDef { id: "c1".into(), kind: work_system_rust::orderdef::ConditionKind::Example { run: "true".into() } }],
+            deliverables: vec![work_system_rust::orderdef::Deliverable { path: "src/lib.rs".into(), conditions: vec!["c1".into()] }],
+            touches: vec!["src/".into()],
+            ..Default::default()
+        }),
+    };
+    assert!(holder.send(plan_job("p-sa", "900", "sa")).unwrap().is_none(), "holder plans sa under lock");
+    let registry_path = base.join("projects.json");
+    let mut mcp = Mcp::spawn_env(&cwd, &[("WS_ENGINE_DIR", engine_dir.as_path()), ("WS_PROJECTS_FILE", registry_path.as_path())]);
+    let status = mcp.call_text("work_status", serde_json::json!({"order": "141"}));
+    assert!(status.contains("tech"), "snapshot status serves board: {status}");
+    let next = mcp.call_text("work_next", serde_json::json!({}));
+    assert!(next.contains("141:tech ready"), "snapshot next serves ready lines: {next}");
+    let observed = mcp.call_text("observe", serde_json::json!({}));
+    assert!(observed.contains("seq="), "snapshot observe serves stats: {observed}");
+    let write_refused = mcp.call_text("work_plan", serde_json::json!({
+        "order": "900", "stage": "sz", "line": "feature", "run": "true", "outcome": "done",
+        "needs": [], "said": [],
+        "conditions": [{"id": "c1", "kind": "example", "run": "true"}],
+        "deliverables": [{"path": "src/lib.rs", "conditions": ["c1"]}]
+    }));
+    assert!(write_refused.contains("另一伺服器持有此板面寫鎖"), "write names locked holder: {write_refused}");
+    assert!(holder.send(plan_job("p-sb", "900", "sb")).unwrap().is_none(), "holder plans sb");
+    let refreshed = mcp.call_text("work_status", serde_json::json!({"order": "900"}));
+    assert!(refreshed.contains("sb"), "snapshot refresh sees holder's new event: {refreshed}");
+    let fresh_root = base.join("fresh");
+    let inited = mcp.call_text("work_init", serde_json::json!({"root": fresh_root.to_str().unwrap(), "name": "fresh", "lines": ["一則原話"]}));
+    assert!(inited.contains("initialized"), "init still works in snapshot mode: {inited}");
+    mcp.shutdown();
+    let _ = holder.close();
+    let _ = std::fs::remove_dir_all(&base);
+}

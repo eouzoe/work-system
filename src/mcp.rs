@@ -229,6 +229,56 @@ pub struct WorkServer {
     engines: Mutex<HashMap<String, std::sync::Arc<EngineHandle>>>,
     startup_error: Option<String>,
     keys: Mutex<HashMap<String, [u8; 32]>>,
+    snapshot: Option<Mutex<SnapshotCore>>,
+}
+
+pub struct SnapshotCore {
+    engine: crate::engine::Engine,
+    dir: PathBuf,
+    key: Vec<(String, u64, String)>,
+}
+
+pub const LOCKED_BOARD_MSG: &str = "另一伺服器持有此板面寫鎖（pid 檔案/鎖持有者可查），讀取走快照最新已同步狀態，寫入請至持有伺服器的工作區操作";
+
+fn snapshot_key(dir: &Path) -> Vec<(String, u64, String)> {
+    // 內容雜湊鍵：mmap 未 sync 前 mtime 不可靠（頁面髒頁未必更新），整檔雜湊才看得見未落盤 append。
+    // 成本：每次快照讀取對相關檔案各做一次 SHA-256（segment 為 16MiB 預分配，約毫秒級）。
+    fn stamp(path: &Path) -> Option<(String, u64, String)> {
+        use sha2::Digest;
+        let data = std::fs::read(path).ok()?;
+        let digest = sha2::Sha256::digest(&data);
+        let hash: String = digest.iter().map(|b| format!("{b:02x}")).collect();
+        Some((path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default(), data.len() as u64, hash))
+    }
+    let mut out: Vec<(String, u64, String)> = Vec::new();
+    for name in ["journal.log", "checkpoint.json"] {
+        if let Some(entry) = stamp(&dir.join(name)) {
+            out.push(entry);
+        }
+    }
+    if let Ok(rd) = std::fs::read_dir(dir) {
+        for entry in rd.flatten() {
+            if entry.file_name().to_string_lossy().starts_with("seg-")
+                && let Some(stamped) = stamp(&entry.path())
+            {
+                out.push(stamped);
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+fn format_board(board: &std::collections::BTreeMap<String, crate::model::Task>, order: &str) -> String {
+    if board.is_empty() {
+        format!("（單 {order} 尚無任何段）")
+    } else {
+        board
+            .values()
+            .map(|t| format!("{} {} owner={} attempt={} outcome={}", t.id, t.state.as_str(), t.owner, t.attempt, t.outcome))
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
 }
 
 fn new_command_id() -> String {
@@ -308,7 +358,23 @@ impl WorkServer {
         self.resolve_engine(None).map(|(_, e)| e)
     }
 
+    fn with_snapshot<R>(&self, f: impl FnOnce(&mut crate::engine::Engine) -> R) -> Option<R> {
+        let snap = self.snapshot.as_ref()?;
+        let mut guard = snap.lock().unwrap_or_else(|e| e.into_inner());
+        let current = snapshot_key(&guard.dir);
+        if current != guard.key
+            && let Ok(fresh) = crate::engine::Engine::open_readonly(&guard.dir)
+        {
+            guard.engine = fresh;
+            guard.key = current;
+        }
+        Some(f(&mut guard.engine))
+    }
+
     fn resolve_engine(&self, project: Option<&str>) -> Result<(String, std::sync::Arc<EngineHandle>), String> {
+        if project.is_none() && self.snapshot.is_some() {
+            return Err(LOCKED_BOARD_MSG.to_string());
+        }
         if let Some(token) = project {
             let path = crate::projects::projects_registry_path();
             let registry = crate::projects::ProjectRegistry::load(&path)?;
@@ -419,19 +485,16 @@ impl WorkServer {
 
     fn board_text(&self, engine: &EngineHandle, order: &str) -> String {
         let board = engine.board(order);
-        if board.is_empty() {
-            format!("（單 {order} 尚無任何段）")
-        } else {
-            board
-                .values()
-                .map(|t| format!("{} {} owner={} attempt={} outcome={}", t.id, t.state.as_str(), t.owner, t.attempt, t.outcome))
-                .collect::<Vec<_>>()
-                .join("\n")
-        }
+        format_board(&board, order)
     }
 
     #[tool(name = "work_status", description = "看一張單的派工板（每段狀態、持有者、結果）")]
     fn work_status(&self, Parameters(p): Parameters<StatusParams>) -> String {
+        if p.project.is_none()
+            && let Some(text) = self.with_snapshot(|core| format_board(&core.board(&p.order), &p.order))
+        {
+            return text;
+        }
         match self.resolve_engine(p.project.as_deref()) {
             Ok((_key, engine)) => self.board_text(&engine, &p.order),
             Err(m) => m,
@@ -460,11 +523,18 @@ impl WorkServer {
 
     #[tool(name = "work_intent_status", description = "看意圖帳：已分類幾則、開著幾個節點、還欠哪些分類與完成")]
     fn work_intent_status(&self, Parameters(p): Parameters<IntentStatusParams>) -> String {
-        let engine = match self.eng() {
-            Ok(e) => e,
-            Err(m) => return m,
+        let state = if self.snapshot.is_some() {
+            match self.with_snapshot(|core| core.intent_state()) {
+                Some(state) => state,
+                None => return self.startup_error.clone().unwrap_or_else(|| "板面未開啟".to_string()),
+            }
+        } else {
+            let engine = match self.eng() {
+                Ok(e) => e,
+                Err(m) => return m,
+            };
+            engine.intent_state()
         };
-        let state = engine.intent_state();
         let missing = crate::intent::missing(&state, &p.spoken);
         let mut out = format!(
             "classified={} nodes={} open={}",
@@ -559,6 +629,11 @@ impl WorkServer {
             } else {
                 lines.join("\n")
             };
+        }
+        if p.project.is_none()
+            && let Some(lines) = self.with_snapshot(|core| core.ready_lines(&line))
+        {
+            return if lines.is_empty() { "（目前沒有能接的段）".to_string() } else { lines.join("\n") };
         }
         let engine = match self.resolve_engine(p.project.as_deref()) {
             Ok((_key, e)) => e,
@@ -910,17 +985,24 @@ impl WorkServer {
 
     #[tool(name = "observe", description = "查引擎現況（序號與板面計數）")]
     fn observe(&self, Parameters(p): Parameters<ObserveParams>) -> String {
-        let engine = match self.eng() {
-            Ok(e) => e,
-            Err(m) => return m,
+        let (stats, board_opt) = if self.snapshot.is_some() {
+            match self.with_snapshot(|core| (core.stats(), p.order.as_ref().map(|o| core.board(o)))) {
+                Some(pair) => pair,
+                None => return self.startup_error.clone().unwrap_or_else(|| "板面未開啟".to_string()),
+            }
+        } else {
+            let engine = match self.eng() {
+                Ok(e) => e,
+                Err(m) => return m,
+            };
+            (engine.stats(), p.order.as_ref().map(|o| engine.board(o)))
         };
-        let (seq, orders, stages, prove_error) = engine.stats();
+        let (seq, orders, stages, prove_error) = stats;
         let mut text = format!("seq={seq} orders={orders} stages={stages}");
         if !prove_error.is_empty() {
             text.push_str(&format!("\nprove_error={prove_error}"));
         }
-        if let Some(order) = &p.order {
-            let board = engine.board(order);
+        if let Some(board) = &board_opt {
             let all: Vec<String> = board
                 .values()
                 .map(|t| format!("{} {} kind-filter={}", t.id, t.state.as_str(), p.kind.clone().unwrap_or_default()))
@@ -962,42 +1044,82 @@ fn maybe_register_startup(board_dir: &str) {
     let _ = crate::projects::register_project(&name, &root, board);
 }
 
+fn open_board_with_snapshot(dir: &str) -> (Option<std::sync::Arc<EngineHandle>>, Option<String>, Option<SnapshotCore>) {
+    let mut last_err = String::new();
+    for attempt in 0..3 {
+        match EngineHandle::open(std::path::Path::new(dir), 1000) {
+            Ok(e) => return (Some(std::sync::Arc::new(e)), None, None),
+            Err(err) => {
+                last_err = err.to_string();
+                if last_err.contains("locked") {
+                    if attempt < 2 {
+                        std::thread::sleep(std::time::Duration::from_millis(250));
+                        continue;
+                    }
+                    match crate::engine::Engine::open_readonly(std::path::Path::new(dir)) {
+                        Ok(core) => {
+                            eprintln!("work-system: 板面寫鎖由另一伺服器持有，degraded 讀快照模式（寫入拒絕）：{dir}");
+                            let key = snapshot_key(std::path::Path::new(dir));
+                            return (
+                                None,
+                                Some(LOCKED_BOARD_MSG.to_string()),
+                                Some(SnapshotCore { engine: core, dir: PathBuf::from(dir), key }),
+                            );
+                        }
+                        Err(e2) => {
+                            return (None, Some(format!("板面啟動失敗：{last_err}（快照開啟亦失敗：{e2}）。work_init/work_doctor 仍可用，其餘工具待板面修復後重啟")), None);
+                        }
+                    }
+                }
+                break;
+            }
+        }
+    }
+    eprintln!("work-system: 板面啟動失敗，degraded 模式繼續服務（work_init/work_doctor 可用）：{last_err}");
+    (None, Some(format!("板面啟動失敗：{last_err}。work_init/work_doctor 仍可用，其餘工具待板面修復後重啟")), None)
+}
+
 pub async fn serve_stdio() -> Result<(), String> {
     use rmcp::ServiceExt;
-    let (engine, startup_error, bound_dir): (Option<std::sync::Arc<EngineHandle>>, Option<String>, Option<String>) =
-        match std::env::var("WS_ENGINE_DIR") {
-            Ok(dir) => match EngineHandle::open(std::path::Path::new(&dir), 1000) {
-                Ok(e) => (Some(std::sync::Arc::new(e)), None, Some(dir)),
-                Err(err) => {
-                    eprintln!("work-system: 板面啟動失敗，degraded 模式繼續服務（work_init/work_doctor 可用）：{err}");
-                    (None, Some(format!("板面啟動失敗：{err}。work_init/work_doctor 仍可用，其餘工具待板面修復後重啟")), None)
-                }
-            },
-            Err(_) => {
-                let cwd = std::env::current_dir().unwrap_or_default();
-                let reg_path = crate::projects::projects_registry_path();
-                match crate::projects::ProjectRegistry::load(&reg_path) {
-                    Ok(registry) => match registry.lookup_cwd(&cwd) {
-                        Some(entry) => match EngineHandle::open(std::path::Path::new(&entry.board_dir), 1000) {
-                            Ok(e) => (Some(std::sync::Arc::new(e)), None, Some(entry.board_dir.clone())),
-                            Err(err) => {
-                                eprintln!("work-system: 板面啟動失敗，degraded 模式繼續服務（work_init/work_doctor 可用）：{err}");
-                                (None, Some(format!("板面啟動失敗：{err}。work_init/work_doctor 仍可用，其餘工具待板面修復後重啟")), None)
-                            }
-                        },
-                        None => (
-                            None,
-                            Some(format!(
-                                "cwd {} 未登記於 projects.json，板面未綁定：先 work_init 登記、呼叫時帶 project 參數，或設定 WS_ENGINE_DIR",
-                                cwd.display()
-                            )),
-                            None,
-                        ),
-                    },
-                    Err(e) => (None, Some(format!("projects.json 載入失敗：{e}")), None),
-                }
+    let (engine, startup_error, bound_dir, snapshot): (
+        Option<std::sync::Arc<EngineHandle>>,
+        Option<String>,
+        Option<String>,
+        Option<SnapshotCore>,
+    ) = match std::env::var("WS_ENGINE_DIR") {
+        Ok(dir) => {
+            let (engine, startup_error, snapshot) = open_board_with_snapshot(&dir);
+            let bound = if engine.is_some() || snapshot.is_some() { Some(dir.clone()) } else { None };
+            (engine, startup_error, bound, snapshot)
+        }
+        Err(_) => {
+            let cwd = std::env::current_dir().unwrap_or_default();
+            let reg_path = crate::projects::projects_registry_path();
+            match crate::projects::ProjectRegistry::load(&reg_path) {
+                Ok(registry) => match registry.lookup_cwd(&cwd) {
+                    Some(entry) => {
+                        let (engine, startup_error, snapshot) = open_board_with_snapshot(&entry.board_dir);
+                        let bound = if engine.is_some() || snapshot.is_some() {
+                            Some(entry.board_dir.clone())
+                        } else {
+                            None
+                        };
+                        (engine, startup_error, bound, snapshot)
+                    }
+                    None => (
+                        None,
+                        Some(format!(
+                            "cwd {} 未登記於 projects.json，板面未綁定：先 work_init 登記、呼叫時帶 project 參數，或設定 WS_ENGINE_DIR",
+                            cwd.display()
+                        )),
+                        None,
+                        None,
+                    ),
+                },
+                Err(e) => (None, Some(format!("projects.json 載入失敗：{e}")), None, None),
             }
-        };
+        }
+    };
     if let Some(dir) = &bound_dir {
         maybe_register_startup(dir);
     }
@@ -1005,7 +1127,13 @@ pub async fn serve_stdio() -> Result<(), String> {
     if let (Some(e), Some(d)) = (&engine, &bound_dir) {
         engines.insert(board_cache_key(d), e.clone());
     }
-    let server = WorkServer { engine, engines: Mutex::new(engines), startup_error, keys: Mutex::new(HashMap::new()) };
+    let server = WorkServer {
+        engine,
+        engines: Mutex::new(engines),
+        startup_error,
+        keys: Mutex::new(HashMap::new()),
+        snapshot: snapshot.map(Mutex::new),
+    };
     let service = server
         .serve(rmcp::transport::stdio())
         .await
