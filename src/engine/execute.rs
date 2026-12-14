@@ -91,6 +91,9 @@ impl Engine {
         if let Some(reason) = self.gate_plan_said(job)? {
             return Ok(Some(reason));
         }
+        if let Some(reason) = self.gate_priority_boost(job)? {
+            return Ok(Some(reason));
+        }
         if let Some(reason) = self.gate_accept_and_archive(job)? {
             return Ok(Some(reason));
         }
@@ -611,6 +614,57 @@ impl Engine {
         state.snapshot = Some(snap.clone());
         state.snapshot_version = state.version;
         snap
+    }
+
+    fn gate_priority_boost(&mut self, job: &Job) -> Result<Option<String>, KernelError> {
+        let Command::PriorityBoost(c) = &job.command else {
+            return Ok(None);
+        };
+        let stage = c.stage.clone();
+        let refuse = |engine: &mut Engine, job: &Job, refusal: Refusal| {
+            let rendered = refusal.render();
+            let state = engine.order_state(&job.order);
+            state.dedup.insert(job.command_id.clone(), DedupEntry { outcome: Some(rendered.clone()), stage: Some(job.command.stage().to_string()) });
+            Ok(Some(rendered))
+        };
+        if c.said.is_empty() {
+            let refusal = Refusal::PriorityBoostRefused { stage: stage.clone(), reason: "缺少 said 留痕（升級必須引用已分類原話）".to_string() };
+            return refuse(self, job, refusal);
+        }
+        for said in &c.said {
+            if !self.intent.classified.contains_key(said) {
+                let refusal = Refusal::SaidUnclassified { stage: stage.clone(), said: said.clone() };
+                let rendered = refusal.render();
+                let state = self.order_state(&job.order);
+                state.dedup.insert(job.command_id.clone(), DedupEntry { outcome: Some(rendered.clone()), stage: Some(job.command.stage().to_string()) });
+                self.maybe_gate_debt(&job.order.clone(), &refusal);
+                return Ok(Some(rendered));
+            }
+        }
+        if c.reason.trim().is_empty() {
+            let refusal = Refusal::PriorityBoostRefused { stage: stage.clone(), reason: "缺少升級理由".to_string() };
+            return refuse(self, job, refusal);
+        }
+        let (state_name, current) = {
+            let board = self.board(&job.order);
+            match board.get(&stage) {
+                Some(t) => (Some(t.state), t.priority),
+                None => (None, crate::orderdef::PriorityClass::P1),
+            }
+        };
+        let Some(state_name) = state_name else {
+            let refusal = Refusal::StageMissing { stage: stage.clone() };
+            return refuse(self, job, refusal);
+        };
+        if state_name != crate::transitions::TaskState::Ready {
+            let refusal = Refusal::PriorityBoostRefused { stage: stage.clone(), reason: format!("段現在是 {}，不搶佔運行中段", state_name.as_str()) };
+            return refuse(self, job, refusal);
+        }
+        if c.to_class.index() >= current.index() {
+            let refusal = Refusal::PriorityBoostRefused { stage: stage.clone(), reason: "目標類未高於現行有效類".to_string() };
+            return refuse(self, job, refusal);
+        }
+        Ok(None)
     }
 
     fn gate_capability(&mut self, job: &Job, at: &str) -> Result<Option<String>, KernelError> {

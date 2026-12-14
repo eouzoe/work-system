@@ -147,6 +147,7 @@ pub enum Refusal {
     EvidenceSignature { stage: String },
     EvidenceFloor { stage: String, got: String, floor: f64 },
     VerdictResidual { stage: String, reasons: String },
+    PriorityBoostRefused { stage: String, reason: String },
 }
 
 impl Refusal {
@@ -198,6 +199,9 @@ impl Refusal {
             }
             Refusal::VerdictResidual { stage, reasons } => {
                 format!("{stage} verdict 殘餘矩陣節門未過：{reasons}")
+            }
+            Refusal::PriorityBoostRefused { stage, reason } => {
+                format!("{stage} 優先級升級被拒：{reason}")
             }
             Refusal::UnprovenChange { id, change } => format!("{id} 變更 {change} 未經證明就不能交"),
             Refusal::IntentRejected { stage } => format!("{stage} 的派工意圖被拒（合法性或憑證不符）"),

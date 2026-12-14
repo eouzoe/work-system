@@ -212,6 +212,23 @@ impl Engine {
             Command::Release(c) => move_task!(|t: &mut Task| release(t, &c.session, c.attempt, at, &c.reason)),
             Command::Expire(c) => move_task!(|t: &mut Task| expire(t, at, &c.reason)),
             Command::FailMerge(c) => move_task!(|t: &mut Task| merge_fail(t, at, &c.reason)),
+            Command::PriorityBoost(c) => move_task!(|t: &mut Task| {
+                if t.state != crate::transitions::TaskState::Ready {
+                    return Err(Refusal::StateMismatch {
+                        id: t.id.clone(),
+                        state: t.state.as_str().to_string(),
+                        suffix: "優先級升級只適用 ready 段（不搶佔運行中段）".to_string(),
+                    });
+                }
+                if c.to_class.index() >= t.priority.index() {
+                    return Err(Refusal::PriorityBoostRefused {
+                        stage: t.id.clone(),
+                        reason: "目標類未高於現行有效類（降級請走 release/重 plan）".to_string(),
+                    });
+                }
+                t.priority = c.to_class;
+                Ok(())
+            }),
             Command::Intent(_) => Err(Refusal::UnknownCommand { kind: "IntentEvent".to_string() }),
             Command::Retract(_) => {
                 let task = state

@@ -1552,6 +1552,69 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[test]
+    fn priority_boost_gates_and_happy_path() {
+        let dir = tmpdir("priority-boost");
+        let mut engine = Engine::open_memory(&dir, 1_000_000_000).unwrap();
+        engine.intent.nodes.insert("n1".into(), crate::intent::Node {
+            id: "n1".into(),
+            kind: crate::intent::Kind::Requirement,
+            state: "open".into(),
+            needs: Vec::new(),
+            said: vec!["aaaa0001".into()],
+            changed: String::new(),
+            history: Vec::new(),
+            disposition: None,
+            disposition_reason: None,
+        });
+        engine.intent.classified.insert("aaaa0001".into(), vec!["n1".into()]);
+        let plan = Job {
+            command_id: "p1".into(),
+            order: "900".into(),
+            command: Command::Plan(PlanCmd {
+                stage: "s1".into(),
+                line: "feature".into(),
+                run: "true".into(),
+                outcome: "done".into(),
+                conditions: vec![crate::orderdef::ConditionDef { id: "c1".into(), kind: crate::orderdef::ConditionKind::Example { run: "true".into() } }],
+                deliverables: vec![crate::orderdef::Deliverable { path: "src/lib.rs".into(), conditions: vec!["c1".into()] }],
+                priority: Some(crate::orderdef::PriorityClass::P2),
+                ..Default::default()
+            }),
+        };
+        assert!(engine.send(plan).unwrap().is_none());
+        let boost = |engine: &mut Engine, cid: &str, to: crate::orderdef::PriorityClass, said: Vec<String>, reason: &str| {
+            engine
+                .send(Job {
+                    command_id: cid.into(),
+                    order: "900".into(),
+                    command: Command::PriorityBoost(PriorityBoostCmd { stage: "s1".into(), to_class: to, said, reason: reason.into() }),
+                })
+                .unwrap()
+        };
+        let no_said = boost(&mut engine, "b1", crate::orderdef::PriorityClass::P1, vec![], "理由").expect("no-said boost refuses");
+        assert!(no_said.contains("缺少 said"), "no-said refused: {no_said}");
+        let unclassified = boost(&mut engine, "b2", crate::orderdef::PriorityClass::P1, vec!["deadbeef".into()], "理由").expect("unclassified boost refuses");
+        assert!(unclassified.contains("還沒分類"), "unclassified named: {unclassified}");
+        let no_reason = boost(&mut engine, "b3", crate::orderdef::PriorityClass::P1, vec!["aaaa0001".into()], "").expect("reasonless boost refuses");
+        assert!(no_reason.contains("缺少升級理由"), "reason named: {no_reason}");
+        assert!(boost(&mut engine, "b4", crate::orderdef::PriorityClass::P1, vec!["aaaa0001".into()], "加急").is_none(), "legal boost P2->P1 passes");
+        assert_eq!(engine.board("900")["s1"].priority, crate::orderdef::PriorityClass::P1);
+        let downgrade = boost(&mut engine, "b5", crate::orderdef::PriorityClass::P2, vec!["aaaa0001".into()], "降級").expect("downgrade refuses");
+        assert!(downgrade.contains("未高於"), "downgrade named: {downgrade}");
+        assert!(boost(&mut engine, "b6", crate::orderdef::PriorityClass::P0, vec!["aaaa0001".into()], "事故加急").is_none(), "legal boost P1->P0 passes");
+        assert_eq!(engine.board("900")["s1"].priority, crate::orderdef::PriorityClass::P0);
+        for (cid, cmd) in [
+            ("o1".to_string(), Command::Offer(OfferCmd { stage: "s1".into(), session: "sess-1".into(), pubkey: String::new(), sig: String::new(), intent: None })),
+            ("t1".to_string(), Command::Take(TakeCmd { stage: "s1".into(), session: "sess-1".into(), attempt: 1, pubkey: String::new(), sig: String::new() })),
+        ] {
+            assert!(engine.send(Job { command_id: cid, order: "900".into(), command: cmd }).unwrap().is_none());
+        }
+        let preempt = boost(&mut engine, "b7", crate::orderdef::PriorityClass::P0, vec!["aaaa0001".into()], "插隊").expect("taken boost refuses");
+        assert!(preempt.contains("不搶佔"), "no-preempt named: {preempt}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     fn ratchet_engine_memory(tag: &str) -> Engine {
         let dir = tmpdir(tag);
         let mut engine = Engine::open_memory(&dir, 1_000_000_000).unwrap();

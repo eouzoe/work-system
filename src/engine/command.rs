@@ -91,6 +91,14 @@ pub struct PlanCmd {
 }
 
 #[derive(Clone, Debug)]
+pub struct PriorityBoostCmd {
+    pub stage: String,
+    pub to_class: crate::orderdef::PriorityClass,
+    pub said: Vec<String>,
+    pub reason: String,
+}
+
+#[derive(Clone, Debug)]
 pub struct IntentCmd {
     pub event: Box<crate::intent::Event>,
 }
@@ -260,6 +268,7 @@ pub enum Command {
     Expire(ExpireCmd),
     FailMerge(FailMergeCmd),
     Retract(RetractCmd),
+    PriorityBoost(PriorityBoostCmd),
     Intent(IntentCmd),
 }
 
@@ -282,6 +291,7 @@ impl Command {
             Command::Expire(_) => "ExpireStage",
             Command::FailMerge(_) => "FailMerge",
             Command::Retract(_) => "RetractStage",
+            Command::PriorityBoost(_) => "PriorityBoost",
             Command::Intent(_) => "IntentEvent",
         }
     }
@@ -303,6 +313,7 @@ impl Command {
             Command::Expire(c) => &c.stage,
             Command::FailMerge(c) => &c.stage,
             Command::Retract(c) => &c.stage,
+            Command::PriorityBoost(c) => &c.stage,
             Command::Intent(_) => "",
         }
     }
@@ -402,6 +413,11 @@ impl Command {
                 wire.pubkey = c.pubkey.clone();
             }
             Command::Expire(c) => wire.reason = c.reason.clone(),
+            Command::PriorityBoost(c) => {
+                wire.priority = Some(c.to_class);
+                wire.said = c.said.clone();
+                wire.reason = c.reason.clone();
+            }
             Command::FailMerge(c) => wire.reason = c.reason.clone(),
             _ => {}
         }
@@ -461,6 +477,12 @@ impl Command {
             "ExpireStage" => Command::Expire(ExpireCmd { stage: wire.stage, reason: wire.reason }),
             "FailMerge" => Command::FailMerge(FailMergeCmd { stage: wire.stage, reason: wire.reason }),
             "RetractStage" => Command::Retract(RetractCmd { stage: wire.stage }),
+            "PriorityBoost" => Command::PriorityBoost(PriorityBoostCmd {
+                stage: wire.stage,
+                to_class: wire.priority.unwrap_or_default(),
+                said: wire.said,
+                reason: wire.reason,
+            }),
             _ => return None,
         })
     }

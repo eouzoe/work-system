@@ -511,6 +511,7 @@ pub const GATE_MATRIX: &[GateRow] = &[
     GateRow { tool: "work_offer", gates: &["intent"] },
     GateRow { tool: "work_take", gates: &["signature", "capability"] },
     GateRow { tool: "work_prove", gates: &["capability", "evidence-floor", "verdict-residual", "gate-debt"] },
+    GateRow { tool: "work_priority_boost", gates: &["said", "reason"] },
     GateRow { tool: "work_done", gates: &["capability", "said"] },
     GateRow { tool: "work_accept", gates: &["signature", "self-accept"] },
     GateRow { tool: "work_archive", gates: &["replay"] },

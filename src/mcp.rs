@@ -77,6 +77,15 @@ struct ReleaseParams {
     reason: String,
 }
 #[derive(Deserialize, JsonSchema)]
+struct PriorityBoostParams {
+    order: String,
+    stage: String,
+    #[serde(rename = "toClass")]
+    to_class: String,
+    said: Vec<String>,
+    reason: String,
+}
+#[derive(Deserialize, JsonSchema)]
 struct AcceptParams {
     order: String,
     stage: String,
@@ -494,6 +503,20 @@ impl WorkServer {
             Ok(Some(reason)) => reason,
             Err(e) => e.to_string(),
         }
+    }
+
+    #[tool(name = "work_priority_boost", description = "合法插隊：把 ready 段優先級升至 P0/P1（須已分類 said＋理由，唯一合法升級路徑）")]
+    fn work_priority_boost(&self, Parameters(p): Parameters<PriorityBoostParams>) -> String {
+        let to_class = match p.to_class.trim().to_uppercase().as_str() {
+            "P0" => crate::orderdef::PriorityClass::P0,
+            "P1" => crate::orderdef::PriorityClass::P1,
+            "P2" => crate::orderdef::PriorityClass::P2,
+            other => return format!("優先級類別不認識：{other}（只接受 P0/P1/P2）"),
+        };
+        self.send(
+            &p.order,
+            Command::PriorityBoost(crate::engine::PriorityBoostCmd { stage: p.stage, to_class, said: p.said, reason: p.reason }),
+        )
     }
 
     #[tool(name = "work_release", description = "把手上的段退回待做（要理由）")]
