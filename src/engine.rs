@@ -1379,6 +1379,54 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[test]
+    fn verdict_env_separation_gate() {
+        let dir = tmpdir("verdict-env");
+        let mut engine = Engine::open_memory(&dir, 1_000_000_000).unwrap();
+        let example = |id: &str| crate::orderdef::ConditionDef { id: id.into(), kind: crate::orderdef::ConditionKind::Example { run: "true".into() } };
+        for (cid, stage_id, kind, extra) in [
+            ("p-impl", "impl", "impl", vec![crate::orderdef::MatrixCell { id: "mi".into(), env: "local".into(), scenario: "happy".into(), expect: "pass".into(), condition: Some("ci".into()) }]),
+            ("p-verdict", "verdict", "verdict", vec![crate::orderdef::MatrixCell { id: "m1".into(), env: "ci".into(), scenario: "replay".into(), expect: "pass".into(), condition: Some("cv".into()) }]),
+        ] {
+            let mut cmd = PlanCmd {
+                stage: stage_id.into(),
+                line: "feature".into(),
+                run: "true".into(),
+                outcome: "done".into(),
+                conditions: vec![example(if stage_id == "impl" { "ci" } else { "cv" })],
+                deliverables: vec![crate::orderdef::Deliverable { path: "src/lib.rs".into(), conditions: vec![if stage_id == "impl" { "ci".into() } else { "cv".into() }] }],
+                stage_kind: Some(kind.into()),
+                min_execution: Some(0.0),
+                matrix: extra,
+                verify_envs: if stage_id == "verdict" {
+                    vec![crate::orderdef::EnvDecl { cwd_rel: "elsewhere".into(), engine_dir_rel: "engine2".into(), binary: "just".into() }]
+                } else {
+                    Vec::new()
+                },
+                touches_undeclared: true,
+                ..Default::default()
+            };
+            if stage_id == "verdict" {
+                cmd.conditions.push(crate::orderdef::ConditionDef { id: "c-res".into(), kind: crate::orderdef::ConditionKind::Manual { why: "殘餘風險對照 m1 矩陣格".into() } });
+                cmd.deliverables[0].conditions.push("c-res".into());
+            }
+            let job = Job { command_id: cid.into(), order: "900".into(), command: Command::Plan(cmd) };
+            let reply = engine.send(job).unwrap();
+            assert!(reply.is_none(), "plan {stage_id} admitted: {reply:?}");
+        }
+        let stamped = |cid: &str, fp: &str| crate::orderdef::Quality {
+            passed: [cid.to_string()].into_iter().collect(),
+            evidence: [(cid.to_string(), crate::orderdef::EvidenceStamp { origin: "visible".into(), capture: true, env_fingerprint: fp.into(), ..Default::default() })].into_iter().collect(),
+            ..Default::default()
+        };
+        assert!(engine.record_quality("900", "impl", stamped("ci", "aaaaaaaabbbbcccc")).unwrap().is_none(), "impl quality records");
+        let same_env = engine.record_quality("900", "verdict", stamped("cv", "aaaaaaaabbbbcccc")).unwrap().expect("same-env verdict stamp must refuse");
+        assert!(same_env.contains("異環境"), "env separation named: {same_env}");
+        assert!(engine.board("900")["verdict"].quality.is_none(), "refused verdict quality not recorded");
+        assert!(engine.record_quality("900", "verdict", stamped("cv", "dddddddddddddddd")).unwrap().is_none(), "foreign fingerprint verdict stamp passes");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     fn ratchet_engine_memory(tag: &str) -> Engine {
         let dir = tmpdir(tag);
         let mut engine = Engine::open_memory(&dir, 1_000_000_000).unwrap();

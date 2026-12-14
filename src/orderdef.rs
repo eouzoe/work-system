@@ -424,6 +424,9 @@ pub fn decide_verdict_residual(stage: &str, format: &StageFormat) -> Option<crat
     if format.matrix.is_empty() {
         reasons.push("matrix 為空");
     }
+    if format.verify_envs.is_empty() {
+        reasons.push("verify_envs 未宣告");
+    }
     let has_residual_manual = format.conditions.iter().any(|cond| {
         matches!(&cond.kind, ConditionKind::Manual { why } if why.contains("殘餘")
             && format.matrix.iter().any(|cell| !cell.id.is_empty() && why.contains(&cell.id)))
@@ -737,6 +740,7 @@ mod tests {
     fn verdict_residual_gate_cases() {
         let mut format = quality_format("verdict");
         format.matrix = vec![MatrixCell { id: "m1".into(), env: "ci".into(), scenario: "happy".into(), expect: "pass".into(), condition: None }];
+        format.verify_envs = vec![EnvDecl { cwd_rel: "elsewhere".into(), engine_dir_rel: "engine2".into(), binary: "just".into() }];
         format.conditions = vec![ConditionDef { id: "c-res".into(), kind: ConditionKind::Manual { why: "殘餘風險對照 m1 矩陣格的未覆蓋面".into() } }];
         assert!(decide_verdict_residual("verdict", &format).is_none(), "residual manual citing cell passes");
         format.conditions = vec![ConditionDef { id: "c-res".into(), kind: ConditionKind::Manual { why: "殘餘風險手述".into() } }];

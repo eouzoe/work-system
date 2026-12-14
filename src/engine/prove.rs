@@ -591,10 +591,21 @@ impl Engine {
         stage: &str,
         quality: crate::orderdef::Quality,
     ) -> Result<Option<String>, KernelError> {
-        let (current, prev, best, conditions, registry, stage_kind, min_execution) = {
+        let (current, prev, best, conditions, registry, stage_kind, min_execution, impl_fingerprints, waivers) = {
             let board = self.board(order);
             match board.get(stage) {
-                Some(t) => (t.quality.clone(), t.prev_quality.clone(), t.best_quality.clone(), t.conditions.clone(), t.metric_dirs.clone(), t.stage_kind.clone(), t.min_execution),
+                Some(t) => {
+                    let waivers = t.waivers.clone();
+                    let impl_fingerprints: std::collections::BTreeSet<String> = board
+                        .values()
+                        .filter(|other| other.id != stage)
+                        .filter_map(|other| other.quality.as_ref())
+                        .flat_map(|q| q.evidence.values())
+                        .filter(|s| s.capture && s.origin == "visible" && !s.env_fingerprint.is_empty())
+                        .map(|s| s.env_fingerprint.clone())
+                        .collect();
+                    (t.quality.clone(), t.prev_quality.clone(), t.best_quality.clone(), t.conditions.clone(), t.metric_dirs.clone(), t.stage_kind.clone(), t.min_execution, impl_fingerprints, waivers)
+                }
                 None => return Ok(Some(Refusal::StageMissing { stage: stage.to_string() }.render())),
             }
         };
@@ -602,6 +613,35 @@ impl Engine {
         let floor = min_execution.unwrap_or_else(|| crate::orderdef::default_min_execution(crate::orderdef::effective_stage_kind(stage, &kind_probe).as_deref()));
         if let Some(refusal) = crate::orderdef::evidence_floor(stage, &conditions, &quality, floor) {
             return Ok(Some(refusal.render()));
+        }
+        // §3f 環境分離：verdict 段須至少一枚與本單 impl 段主指紋不同的執行型 stamp（聯署 env waiver 豁免）。
+        if crate::orderdef::effective_stage_kind(stage, &kind_probe).as_deref() == Some("verdict") {
+            let env_waived = waivers.iter().any(|w| {
+                (w.scope == "env" || w.scope == "all") && !w.reason.trim().is_empty() && !w.signed_by.trim().is_empty()
+            });
+            if !env_waived {
+                let execution_ids: std::collections::BTreeSet<&str> = conditions
+                    .iter()
+                    .filter(|c| matches!(c.kind, crate::orderdef::ConditionKind::Example { .. } | crate::orderdef::ConditionKind::Property { .. } | crate::orderdef::ConditionKind::Invariant { .. } | crate::orderdef::ConditionKind::Trace { .. } | crate::orderdef::ConditionKind::Measure { .. }))
+                    .map(|c| c.id.as_str())
+                    .collect();
+                let has_foreign = quality.evidence.iter().any(|(cid, stamp)| {
+                    execution_ids.contains(cid.as_str())
+                        && stamp.capture
+                        && stamp.origin == "visible"
+                        && !stamp.env_fingerprint.is_empty()
+                        && !impl_fingerprints.contains(&stamp.env_fingerprint)
+                });
+                if !has_foreign {
+                    return Ok(Some(
+                        Refusal::VerdictResidual {
+                            stage: stage.to_string(),
+                            reasons: "缺少異環境指紋 stamp（§3f）".to_string(),
+                        }
+                        .render(),
+                    ));
+                }
+            }
         }
         let dirs = Self::ratchet_dirs(&conditions, &registry, Some(&quality.metric_dirs));
         let mut baseline = crate::orderdef::Quality::default();
