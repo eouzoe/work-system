@@ -1730,10 +1730,10 @@ mod tests {
             let batch_results = batch_thread.join().expect("batch thread");
             assert!(batch_results.iter().all(|r| r.is_ok()), "200-plan batch all accepted");
         });
-        let fast_seq = handle.board("904")["fast"].ready_since_seq;
-        let slow_seq = handle.board("903")["slow"].ready_since_seq;
+        let fast_seq = handle.board("904").expect("board readable")["fast"].ready_since_seq;
+        let slow_seq = handle.board("903").expect("board readable")["slow"].ready_since_seq;
         assert!(fast_seq < slow_seq, "P0 drained before earlier-arrived P2 (fast seq {fast_seq} < slow seq {slow_seq})");
-        let stats = handle.stats();
+        let stats = handle.stats().expect("stats readable");
         assert_eq!(stats.0, 202, "seq counts every plan exactly once");
         assert!(stats.3.contains("jobs_done=202"), "throughput counter visible: {}", stats.3);
         assert!(stats.3.contains("drain_n="), "drain params visible: {}", stats.3);

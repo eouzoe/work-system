@@ -7,6 +7,9 @@ pub struct EngineHandle {
 
 pub(crate) const QUEUE_CAPACITY: usize = 1024;
 
+/// 讀取面（call_blocking）佇列滿時的等待上限（165）：逾時回 QueueFull，不再無界忙等。
+pub(crate) const CALL_BLOCKING_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+
 
 #[allow(clippy::large_enum_variant)]
 pub(crate) enum SendOutcome {
@@ -244,14 +247,29 @@ impl EngineHandle {
     }
 
     fn call_blocking<T>(&self, make: impl FnOnce(std::sync::mpsc::Sender<T>) -> Envelope) -> Result<T, KernelError> {
+        self.call_blocking_with_timeout(make, CALL_BLOCKING_TIMEOUT)
+    }
+
+    fn call_blocking_with_timeout<T>(
+        &self,
+        make: impl FnOnce(std::sync::mpsc::Sender<T>) -> Envelope,
+        budget: std::time::Duration,
+    ) -> Result<T, KernelError> {
         let (tx, rx) = std::sync::mpsc::channel();
         let mut envelope = make(tx);
+        let deadline = std::time::Instant::now() + budget;
         loop {
             match classify_send(self.sender.try_send(envelope)) {
                 SendOutcome::Sent => break,
                 SendOutcome::Full(returned) => {
                     envelope = returned;
-                    std::thread::yield_now();
+                    let now = std::time::Instant::now();
+                    if now >= deadline {
+                        return Err(KernelError::QueueFull(IoFailure::message(
+                            "engine mailbox is full (read wait timed out)".to_string(),
+                        )));
+                    }
+                    std::thread::sleep((deadline - now).min(std::time::Duration::from_millis(1)));
                 }
                 SendOutcome::Disconnected => {
                     return Err(KernelError::Broken(IoFailure::message("engine actor stopped".to_string())));
@@ -274,8 +292,8 @@ impl EngineHandle {
         })
     }
 
-    pub fn intent_state(&self) -> crate::intent::State {
-        self.call_blocking(Envelope::IntentState).expect("engine actor stopped")
+    pub fn intent_state(&self) -> Result<crate::intent::State, KernelError> {
+        self.call_blocking(Envelope::IntentState)
     }
 
     pub fn register_session_signer(&self, session: &str, seed: [u8; 32]) -> Result<(), KernelError> {
@@ -301,17 +319,16 @@ impl EngineHandle {
         }
     }
 
-    pub fn board(&self, order: &str) -> std::sync::Arc<BTreeMap<String, Task>> {
+    pub fn board(&self, order: &str) -> Result<std::sync::Arc<BTreeMap<String, Task>>, KernelError> {
         self.call_blocking(|tx| Envelope::Board(order.to_string(), tx))
-            .expect("engine actor stopped")
     }
 
-    pub fn stats(&self) -> (u64, usize, usize, String) {
-        self.call_blocking(Envelope::Stats).expect("engine actor stopped")
+    pub fn stats(&self) -> Result<(u64, usize, usize, String), KernelError> {
+        self.call_blocking(Envelope::Stats)
     }
 
-    pub fn order_ids(&self) -> Vec<String> {
-        self.call_blocking(Envelope::OrderIds).expect("engine actor stopped")
+    pub fn order_ids(&self) -> Result<Vec<String>, KernelError> {
+        self.call_blocking(Envelope::OrderIds)
     }
 
     pub fn checkpoint(&self) -> Result<(), KernelError> {
@@ -365,12 +382,11 @@ impl EngineHandle {
         })?
     }
 
-    pub fn ready_lines(&self, line: &str) -> Vec<String> {
+    pub fn ready_lines(&self, line: &str) -> Result<Vec<String>, KernelError> {
         self.call_blocking(|tx| Envelope::ReadyLines {
             line: line.to_string(),
             reply: tx,
         })
-        .expect("engine actor stopped")
     }
 
     pub fn set_prove_timeout(&self, timeout: std::time::Duration) -> Result<(), KernelError> {
@@ -389,13 +405,12 @@ impl EngineHandle {
         })?
     }
 
-    pub fn next_step(&self, order: &str, stage: &str) -> Option<Step> {
+    pub fn next_step(&self, order: &str, stage: &str) -> Result<Option<Step>, KernelError> {
         self.call(|tx| Envelope::NextStep {
             order: order.to_string(),
             stage: stage.to_string(),
             reply: tx,
         })
-        .expect("engine actor stopped")
     }
 
     pub fn close(&mut self) -> Result<(), KernelError> {
@@ -404,5 +419,52 @@ impl EngineHandle {
             let _ = join.join();
         }
         result
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn disconnected_handle() -> EngineHandle {
+        let (tx, rx) = std::sync::mpsc::sync_channel::<Envelope>(4);
+        drop(rx);
+        EngineHandle { sender: tx, join: None }
+    }
+
+    #[test]
+    fn read_path_returns_err_when_actor_gone_not_panic() {
+        let h = disconnected_handle();
+        assert!(matches!(h.board("900"), Err(KernelError::Broken(_))), "board must return Err, not panic");
+        assert!(matches!(h.stats(), Err(KernelError::Broken(_))));
+        assert!(matches!(h.order_ids(), Err(KernelError::Broken(_))));
+        assert!(matches!(h.ready_lines(""), Err(KernelError::Broken(_))));
+        assert!(matches!(h.intent_state(), Err(KernelError::Broken(_))));
+        assert!(matches!(h.next_step("900", "s1"), Err(KernelError::Broken(_))));
+    }
+
+    #[test]
+    fn call_blocking_queue_full_is_bounded_by_budget() {
+        let (tx, rx) = std::sync::mpsc::sync_channel::<Envelope>(1);
+        let (rtx, _rrx) = std::sync::mpsc::channel();
+        tx.try_send(Envelope::Stats(rtx)).unwrap();
+        let h = EngineHandle { sender: tx, join: None };
+        let started = std::time::Instant::now();
+        let r = h.call_blocking_with_timeout(|rtx| Envelope::Stats(rtx), std::time::Duration::from_millis(60));
+        let elapsed = started.elapsed();
+        assert!(matches!(r, Err(KernelError::QueueFull(_))), "full queue must yield QueueFull: {r:?}");
+        assert!(elapsed < std::time::Duration::from_secs(2), "wait must be bounded, took {elapsed:?}");
+        drop(rx);
+    }
+
+    #[test]
+    fn read_path_normal_board_still_works() {
+        let dir = std::env::temp_dir().join(format!("ws-actor-readpath-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let h = EngineHandle::open_no_sync(&dir, 1_000_000_000).unwrap();
+        assert!(h.board("900").map(|b| b.is_empty()).unwrap_or(false));
+        assert!(h.stats().is_ok());
+        assert!(h.order_ids().unwrap().contains(&"900".to_string()), "seeded order visible via Result read path");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
