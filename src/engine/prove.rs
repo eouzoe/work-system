@@ -831,3 +831,14 @@ impl Engine {
         }
     }
 }
+
+impl FailKind {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            FailKind::Exit => "exit",
+            FailKind::Timeout => "timeout",
+            FailKind::Spawn => "spawn",
+            FailKind::Condition => "condition",
+        }
+    }
+}
