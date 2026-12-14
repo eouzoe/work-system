@@ -275,6 +275,172 @@ pub fn decide_stage(stage: &str, format: &StageFormat) -> Vec<Violation> {
     out
 }
 
+pub fn effective_stage_kind(stage: &str, format: &StageFormat) -> Option<String> {
+    if let Some(kind) = &format.stage_kind {
+        let kind = kind.trim().to_lowercase();
+        if !kind.is_empty() {
+            return Some(kind);
+        }
+    }
+    match stage {
+        "verdict" => Some("verdict".to_string()),
+        "tech" => Some("tech".to_string()),
+        _ => None,
+    }
+}
+
+pub fn default_min_execution(kind: Option<&str>) -> f64 {
+    match kind {
+        Some("impl") => 0.5,
+        Some("verdict") => 0.34,
+        _ => 0.0,
+    }
+}
+
+fn waiver_covers(waivers: &[Waiver], scope: &str) -> bool {
+    waivers.iter().any(|w| {
+        (w.scope == scope || w.scope == "all")
+            && !w.reason.trim().is_empty()
+            && !w.signed_by.trim().is_empty()
+    })
+}
+
+fn path_intersects(a: &str, b: &str) -> bool {
+    let a = a.trim_end_matches('/');
+    let b = b.trim_end_matches('/');
+    a == b || a.starts_with(&format!("{b}/")) || b.starts_with(&format!("{a}/"))
+}
+
+/// 157 §3a 純判定：矩陣宣告、條件/產物覆蓋、touches 覆蓋。
+/// 僅當段類別可判定（宣告 stage_kind 或段名 tech/verdict）時適用，舊單未宣告形狀不回溯。
+pub fn decide_quality(stage: &str, format: &StageFormat, touches: &[String], touches_undeclared: bool) -> Vec<Violation> {
+    let mut out = Vec::new();
+    let Some(_kind) = effective_stage_kind(stage, format) else {
+        return out;
+    };
+    if format.matrix.is_empty() && !waiver_covers(&format.waivers, "matrix") {
+        out.push(Violation::MatrixMissing { stage: stage.to_string() });
+    }
+    if !format.deliverables.is_empty() || !format.change_defs.is_empty() {
+        let mut referenced: BTreeSet<&str> = BTreeSet::new();
+        for d in &format.deliverables {
+            referenced.extend(d.conditions.iter().map(|c| c.as_str()));
+        }
+        for c in &format.change_defs {
+            referenced.extend(c.conditions.iter().map(|x| x.as_str()));
+        }
+        for cond in &format.conditions {
+            if !referenced.contains(cond.id.as_str()) {
+                out.push(Violation::OrphanCondition { condition: cond.id.clone() });
+            }
+        }
+        if !format.matrix.is_empty() {
+            let by_id: BTreeMap<&str, &ConditionKind> =
+                format.conditions.iter().map(|c| (c.id.as_str(), &c.kind)).collect();
+            let cell_conditions: BTreeSet<&str> = format
+                .matrix
+                .iter()
+                .filter_map(|cell| cell.condition.as_deref())
+                .collect();
+            for d in &format.deliverables {
+                let covered_by_matrix = d.conditions.iter().any(|c| cell_conditions.contains(c.as_str()));
+                let has_execution = d
+                    .conditions
+                    .iter()
+                    .filter_map(|c| by_id.get(c.as_str()))
+                    .any(|kind| is_execution(kind));
+                if !covered_by_matrix && !has_execution {
+                    out.push(Violation::DeliverableUncovered { path: d.path.clone() });
+                }
+            }
+        }
+    }
+    if touches.is_empty() {
+        if !touches_undeclared {
+            out.push(Violation::TouchesUndeclared { stage: stage.to_string() });
+        }
+    } else {
+        let mut targets: Vec<&str> = format.deliverables.iter().map(|d| d.path.as_str()).collect();
+        for cond in &format.conditions {
+            if let ConditionKind::Absence { paths, .. } = &cond.kind {
+                targets.extend(paths.iter().map(|p| p.as_str()));
+            }
+        }
+        if !targets.is_empty() {
+            for prefix in touches {
+                if !targets.iter().any(|t| path_intersects(prefix, t)) {
+                    out.push(Violation::TouchesUncovered { prefix: prefix.clone() });
+                }
+            }
+        }
+    }
+    out
+}
+
+/// 157 §3b 純判定：行為級證據比例下限（分母＝宣告的執行型條件）。
+pub fn evidence_floor(stage: &str, conditions: &[ConditionDef], quality: &Quality, floor: f64) -> Option<crate::model::Refusal> {
+    if floor <= 0.0 {
+        return None;
+    }
+    let mut denominator = 0usize;
+    let mut numerator = 0usize;
+    for cond in conditions {
+        if !is_execution(&cond.kind) {
+            continue;
+        }
+        denominator += 1;
+        if quality.passed.contains(&cond.id)
+            && let Some(stamp) = quality.evidence.get(&cond.id)
+            && stamp.origin == "visible"
+            && stamp.capture
+        {
+            numerator += 1;
+        }
+    }
+    if denominator == 0 {
+        return None;
+    }
+    let ratio = numerator as f64 / denominator as f64;
+    if ratio < floor {
+        Some(crate::model::Refusal::EvidenceFloor {
+            stage: stage.to_string(),
+            got: format!("{numerator}/{denominator}"),
+            floor,
+        })
+    } else {
+        None
+    }
+}
+
+/// 157 §3c 純判定：verdict 段殘餘矩陣節門。
+pub fn decide_verdict_residual(stage: &str, format: &StageFormat) -> Option<crate::model::Refusal> {
+    if effective_stage_kind(stage, format).as_deref() != Some("verdict") {
+        return None;
+    }
+    if waiver_covers(&format.waivers, "verdict") {
+        return None;
+    }
+    let mut reasons: Vec<&str> = Vec::new();
+    if format.matrix.is_empty() {
+        reasons.push("matrix 為空");
+    }
+    let has_residual_manual = format.conditions.iter().any(|cond| {
+        matches!(&cond.kind, ConditionKind::Manual { why } if why.contains("殘餘")
+            && format.matrix.iter().any(|cell| !cell.id.is_empty() && why.contains(&cell.id)))
+    });
+    if !has_residual_manual {
+        reasons.push("缺少引用 matrix 格 id 的殘餘 Manual 條件");
+    }
+    if reasons.is_empty() {
+        None
+    } else {
+        Some(crate::model::Refusal::VerdictResidual {
+            stage: stage.to_string(),
+            reasons: reasons.join("；"),
+        })
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EvidenceStamp {
     #[serde(default)]
@@ -480,6 +646,70 @@ mod tests {
         let roundtrip = serde_json::to_string(&format).expect("serialize StageFormat");
         let back: StageFormat = serde_json::from_str(&roundtrip).expect("roundtrip StageFormat");
         assert_eq!(back, format);
+    }
+
+    fn quality_format(kind: &str) -> StageFormat {
+        StageFormat {
+            conditions: vec![
+                example("c1"),
+                ConditionDef { id: "c-orphan".into(), kind: ConditionKind::Example { run: "true".into() } },
+            ],
+            deliverables: vec![Deliverable { path: "src/lib.rs".into(), conditions: vec!["c1".into()] }],
+            stage_kind: Some(kind.into()),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn quality_matrix_missing_and_signed_waiver() {
+        let format = quality_format("verdict");
+        let violations = decide_quality("verdict", &format, &["src/".into()], false);
+        assert!(violations.contains(&Violation::MatrixMissing { stage: "verdict".into() }), "{violations:?}");
+        let mut waived = format.clone();
+        waived.waivers = vec![Waiver { id: "w1".into(), scope: "matrix".into(), reason: "單機矩陣不可得".into(), signed_by: "accepter-1".into(), at: "2026-12-14".into() }];
+        let violations = decide_quality("verdict", &waived, &["src/".into()], false);
+        assert!(!violations.iter().any(|v| matches!(v, Violation::MatrixMissing { .. })), "{violations:?}");
+        let mut unsigned = format;
+        unsigned.waivers = vec![Waiver { id: "w1".into(), scope: "matrix".into(), reason: "理由".into(), signed_by: String::new(), at: String::new() }];
+        let violations = decide_quality("verdict", &unsigned, &["src/".into()], false);
+        assert!(violations.contains(&Violation::MatrixMissing { stage: "verdict".into() }), "unsigned waiver counts as no waiver: {violations:?}");
+    }
+
+    #[test]
+    fn quality_orphan_touches_and_155_shape_red() {
+        // 155 形狀：verdict 類宣告、執行型自訂條件、未宣告矩陣與 touches → 必紅（matrix + orphan + touches）。
+        let format = quality_format("verdict");
+        let violations = decide_quality("verdict", &format, &[], false);
+        assert!(violations.contains(&Violation::MatrixMissing { stage: "verdict".into() }), "{violations:?}");
+        assert!(violations.contains(&Violation::OrphanCondition { condition: "c-orphan".into() }), "{violations:?}");
+        assert!(violations.contains(&Violation::TouchesUndeclared { stage: "verdict".into() }), "{violations:?}");
+        let uncovered = decide_quality("verdict", &format, &["docs/".into()], false);
+        assert!(uncovered.contains(&Violation::TouchesUncovered { prefix: "docs/".into() }), "{uncovered:?}");
+        let declared = decide_quality("verdict", &format, &[], true);
+        assert!(!declared.iter().any(|v| matches!(v, Violation::TouchesUndeclared { .. })), "{declared:?}");
+    }
+
+    #[test]
+    fn evidence_floor_ratio_gate() {
+        let format = quality_format("impl");
+        let mut quality = Quality::default();
+        quality.passed.insert("c1".into());
+        quality.evidence.insert("c1".into(), EvidenceStamp { origin: "visible".into(), capture: true, ..Default::default() });
+        assert!(evidence_floor("s1", &format.conditions, &quality, 0.5).is_none(), "1/2 meets 0.5");
+        let refusal = evidence_floor("s1", &format.conditions, &quality, 0.75).expect("1/2 below 0.75");
+        assert!(refusal.render().contains("未達下限"), "{}", refusal.render());
+        assert!(evidence_floor("s1", &format.conditions, &quality, 0.0).is_none(), "floor 0 disables");
+    }
+
+    #[test]
+    fn verdict_residual_gate_cases() {
+        let mut format = quality_format("verdict");
+        format.matrix = vec![MatrixCell { id: "m1".into(), env: "ci".into(), scenario: "happy".into(), expect: "pass".into(), condition: None }];
+        format.conditions = vec![ConditionDef { id: "c-res".into(), kind: ConditionKind::Manual { why: "殘餘風險對照 m1 矩陣格的未覆蓋面".into() } }];
+        assert!(decide_verdict_residual("verdict", &format).is_none(), "residual manual citing cell passes");
+        format.conditions = vec![ConditionDef { id: "c-res".into(), kind: ConditionKind::Manual { why: "殘餘風險手述".into() } }];
+        let refusal = decide_verdict_residual("verdict", &format).expect("manual without cell citation refuses");
+        assert!(refusal.render().contains("殘餘矩陣節門"), "{}", refusal.render());
     }
 
     #[test]
