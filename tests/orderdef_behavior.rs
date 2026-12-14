@@ -114,7 +114,7 @@ fn valid_definition_walks_full_lifecycle_and_survives_reopen() {
     ];
     for (id, cmd) in steps {
         let reply = engine.send(job("900", id, cmd)).expect("send accepted");
-        assert!(reply.is_none(), "step {id} accepted without refusal text");
+        assert!(reply.is_none(), "step {id} accepted, refusal text must be empty: {reply:?}");
     }
     let handin = HandInCmd {
         stage: "s1".into(),
@@ -131,7 +131,7 @@ fn valid_definition_walks_full_lifecycle_and_survives_reopen() {
         ("arc1", Command::Archive(ArchiveCmd { stage: "s1".into() })),
     ] {
         let reply = engine.send(job("900", id, cmd)).expect("send accepted");
-        assert!(reply.is_none(), "step {id} accepted without refusal text");
+        assert!(reply.is_none(), "step {id} accepted, refusal text must be empty: {reply:?}");
     }
     {
         let board = engine.board("900");
@@ -166,7 +166,7 @@ fn offer_take(engine: &mut Engine, order: &str, stage: &str, session: &str, atte
         (format!("t{tag}"), Command::Take(TakeCmd { stage: stage.into(), session: session.into(), attempt , pubkey: String::new(), sig: String::new()})),
     ] {
         let reply = engine.send(job(order, &id, cmd)).expect("step accepted");
-        assert!(reply.is_none(), "step {id} accepted");
+        assert!(reply.is_none(), "step {id} accepted, refusal text must be empty: {reply:?}");
     }
 }
 
@@ -357,9 +357,8 @@ fn purify_baseline_survives_reopen_and_blocks_overreach() {
 #[test]
 fn prove_timeout_kills_hanging_check() {
     let dir = tempdir("timeout");
-    unsafe { std::env::set_var("WS_PROVE_TIMEOUT_SECS", "1") };
     let mut engine = Engine::open_no_sync(&dir, 1_000_000_000).expect("open engine");
-    unsafe { std::env::remove_var("WS_PROVE_TIMEOUT_SECS") };
+    engine.set_prove_timeout(std::time::Duration::from_secs(1));
     let plan = PlanCmd {
         stage: "s1".into(),
         line: "feature".into(),

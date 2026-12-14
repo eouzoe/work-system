@@ -34,6 +34,13 @@ fn segment_path(dir: &Path, idx: u64) -> PathBuf {
     dir.join(format!("seg-{idx:06}.bin"))
 }
 
+static LOCK_CONTENTION_EVENTS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// 累計 open_segment 遇到 flock 競態並啟動有界重試的次數（可觀測）。
+pub fn lock_contention_events() -> u64 {
+    LOCK_CONTENTION_EVENTS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 fn list_segments(dir: &Path) -> Vec<u64> {
     let mut out = Vec::new();
     if let Ok(rd) = std::fs::read_dir(dir) {
@@ -93,7 +100,21 @@ impl MmapLog {
         if fd < 0 {
             return Err(LogError::Io("open failed".into()));
         }
-        let lock_rc = unsafe { libc::flock(fd, libc::LOCK_EX | libc::LOCK_NB) };
+        // flock 為 open-file-description 鎖：fork 出的子行程在 exec 前（CLOEXEC 關閉前）
+        // 與父行程共用同一 description，並行測試下重開可能短暫撞鎖。有界重試（2 秒）容忍
+        // 此類瞬態持有；真持有者仍在 2 秒後以 Locked fail-closed，禁止無限等待。
+        let mut lock_rc = unsafe { libc::flock(fd, libc::LOCK_EX | libc::LOCK_NB) };
+        if lock_rc != 0 {
+            LOCK_CONTENTION_EVENTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+            while std::time::Instant::now() < deadline {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+                lock_rc = unsafe { libc::flock(fd, libc::LOCK_EX | libc::LOCK_NB) };
+                if lock_rc == 0 {
+                    break;
+                }
+            }
+        }
         if lock_rc != 0 {
             unsafe { libc::close(fd) };
             return Err(LogError::Locked);

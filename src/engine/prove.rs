@@ -199,6 +199,12 @@ impl Engine {
         std::time::Duration::from_secs(secs)
     }
 
+    /// Per-call 正規注入路徑：逾時於 Engine 建構時由環境變數讀入（相容入口），
+    /// 之後可由本 setter 顯式覆寫；測試一律走此路徑，不再碰 process env（避免並行競態）。
+    pub fn set_prove_timeout(&mut self, timeout: std::time::Duration) {
+        self.prove_timeout = timeout.max(std::time::Duration::from_secs(1));
+    }
+
     fn run_timed<M: FnMut() -> std::process::Command>(
         mut make: M,
         capture_stdout: bool,
@@ -421,6 +427,15 @@ impl Engine {
                     }
                 }
                 ConditionKind::Absence { pattern, paths } => {
+                    // FIFO 路徑開啟讀取會阻塞至逾時；spawn 前先以 metadata 確定性分類 Timeout，
+                    // 避免掃描子行程被逾時殺掉或 spawn 環境失敗時被誤判 Spawn。
+                    let fifo_blocked = {
+                        use std::os::unix::fs::FileTypeExt;
+                        paths.iter().find(|p| std::fs::metadata(p).map(|m| m.file_type().is_fifo()).unwrap_or(false)).cloned()
+                    };
+                    if let Some(path) = fifo_blocked {
+                        Err(ProveFailure { kind: FailKind::Timeout, reason: format!("條件 {id} 缺席掃描逾時（{} 秒）：路徑 {path} 為 FIFO，讀取會阻塞至逾時，不交件", timeout.as_secs()) })
+                    } else {
                     match Self::run_timed(
                         || {
                             let mut rg_cmd = std::process::Command::new("rg");
@@ -446,6 +461,7 @@ impl Engine {
                             }
                         }
                         Err(e) => Err(e),
+                    }
                     }
                 }
                 ConditionKind::Manual { .. } => continue,

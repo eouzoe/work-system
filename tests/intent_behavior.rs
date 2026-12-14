@@ -109,7 +109,7 @@ fn plan_gate_requires_classified_said() {
     assert!(!engine.board("boot-1").contains_key("impl"), "refused stage never reaches board");
 
     let classified = engine.apply_intent(classify("aaaa0001", "req-one", Kind::Requirement)).expect("apply intent");
-    assert!(classified.is_none(), "classify accepted");
+    assert!(classified.is_none(), "classify accepted, refusal text must be empty: {classified:?}");
 
     let planned = engine
         .send(job("boot-1", "p-after", Command::Plan(stage_plan("impl", "aaaa0001"))))

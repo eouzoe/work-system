@@ -171,6 +171,8 @@ impl Engine {
     }
 
     pub(crate) fn sign_with_session_seed(&self, session: &str, command_id: &str, order: &str, command: &mut Command) {
+        // 僅對已知會話（已註冊或已登記 signer）簽章：session_seed 的 derive 兜底不可用於
+        // 內部命令，否則 prove 內部簽章會把裸會話意外登記，後續未簽章命令被 MissingSignature 拒絕。
         if (self.sessions.contains_key(session) || self.session_signers.contains_key(session))
             && let Some(seed) = self.session_seed(session)
         {

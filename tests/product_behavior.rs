@@ -72,7 +72,7 @@ fn planned_engine(dir: &Path) -> Engine {
         ("cmd-handin", Command::HandIn(handin)),
     ] {
         let result = engine.send(job("900", id, cmd)).expect("send accepted");
-        assert!(result.is_none(), "plain lifecycle steps return no reply payload");
+        assert!(result.is_none(), "plain lifecycle steps return no reply payload: {result:?}");
     }
     engine
 }
@@ -116,7 +116,7 @@ fn async_prove_hands_in_committed_changes() {
     let mut handle = EngineHandle::open_no_sync(&dir, 1_000_000_000).expect("open handle");
     let send = |id: &str, cmd: Command| {
         let reply = handle.send(job("900", id, cmd)).expect("send accepted");
-        assert!(reply.is_none(), "plain lifecycle steps return no reply payload");
+        assert!(reply.is_none(), "plain lifecycle steps return no reply payload: {reply:?}");
     };
     send(
         "p1",
@@ -170,7 +170,7 @@ fn async_prove_failure_visible_and_retryable() {
     let mut handle = EngineHandle::open_no_sync(&dir, 1_000_000_000).expect("open handle");
     let send = |id: &str, cmd: Command| {
         let reply = handle.send(job("900", id, cmd)).expect("send accepted");
-        assert!(reply.is_none(), "plain lifecycle steps return no reply payload");
+        assert!(reply.is_none(), "plain lifecycle steps return no reply payload: {reply:?}");
     };
     send(
         "p1",
@@ -238,7 +238,7 @@ fn async_prove_timeout_visible_and_stays_taken() {
     let mut handle = EngineHandle::open_no_sync(&dir, 1_000_000_000).expect("open handle");
     let send = |id: &str, cmd: Command| {
         let reply = handle.send(job("900", id, cmd)).expect("send accepted");
-        assert!(reply.is_none(), "plain lifecycle steps return no reply payload");
+        assert!(reply.is_none(), "plain lifecycle steps return no reply payload: {reply:?}");
     };
     send(
         "p1",

@@ -146,7 +146,7 @@ fn long_dependency_chain_walks_to_archive() {
         let reply = engine
             .send(job("900", &format!("p{i}"), Command::Plan(plan(&format!("s{i}"), &needs))))
             .expect("plan accepted");
-        assert!(reply.is_none(), "plan s{i} accepted");
+        assert!(reply.is_none(), "plan s{i} accepted, refusal text must be empty: {reply:?}");
     }
     for i in 0..200usize {
         let stage = format!("s{i}");
@@ -155,9 +155,10 @@ fn long_dependency_chain_walks_to_archive() {
             (format!("t{i}"), Command::Take(TakeCmd { stage: stage.clone(), session: "w".into(), attempt: 1 , pubkey: String::new(), sig: String::new()})),
         ] {
             let reply = engine.send(job("900", &id, cmd)).expect("step accepted");
-            assert!(reply.is_none(), "step {id} accepted");
+            assert!(reply.is_none(), "step {id} accepted, refusal text must be empty: {reply:?}");
         }
-        assert!(engine.prove_and_done("900", &stage).expect("prove").is_none(), "prove s{i}");
+        let proved = engine.prove_and_done("900", &stage).expect("prove");
+        assert!(proved.is_none(), "prove s{i} accepted, refusal text must be empty: {proved:?}");
         let mut accept_cmd = Command::Accept(AcceptCmd { stage: stage.clone(), session: "judge-1".into(), pubkey: String::new(), sig: String::new() , sealed: Vec::new()});
         apply_command_signature(&[9u8; 32], &format!("a{i}"), "900", &mut accept_cmd);
         for (id, cmd) in [
@@ -166,7 +167,7 @@ fn long_dependency_chain_walks_to_archive() {
             (format!("arc{i}"), Command::Archive(ArchiveCmd { stage: stage.clone() })),
         ] {
             let reply = engine.send(job("900", &id, cmd)).expect("step accepted");
-            assert!(reply.is_none(), "step {id} accepted");
+            assert!(reply.is_none(), "step {id} accepted, refusal text must be empty: {reply:?}");
         }
     }
     let board = engine.board("900");
