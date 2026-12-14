@@ -5,7 +5,7 @@
       "work-system": {
         "type": "local",
         "command": [
-          "/home/eouzoe/src/active/ws-legacy-build/target/debug/work-system-rust"
+          "/home/eouzoe/src/active/work-system-rust/target/debug/work-system-rust"
         ],
         "cwd": ".",
         "environment": {

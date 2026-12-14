@@ -1,0 +1,833 @@
+use super::*;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FailKind {
+    Exit,
+    Timeout,
+    Spawn,
+    Condition,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProveFailure {
+    pub kind: FailKind,
+    pub reason: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum PurifyVerdict {
+    Pass,
+    Violated(Vec<String>),
+    NoBaseline,
+    ScanFailed(String),
+}
+
+impl PurifyVerdict {
+    fn refusal(&self) -> Option<String> {
+        match self {
+            PurifyVerdict::Pass => None,
+            PurifyVerdict::Violated(over) => Some(format!("淨化未過，越權變更：{}", over.join("、"))),
+            PurifyVerdict::NoBaseline => Some("淨化未過：圍欄已宣告但基線缺席，拒絕證明（先重新接單建立基線）".into()),
+            PurifyVerdict::ScanFailed(e) => Some(format!("淨化檢查失敗：無法掃描工作區（{e}）")),
+        }
+    }
+}
+
+impl Engine {
+    pub(crate) fn execute_sealed(&mut self, order: &str, stage: &str, accepter_fp: &str, reveals: &[crate::orderdef::SealedReveal]) -> Result<Option<String>, KernelError> {
+        let pending: Vec<crate::orderdef::SealedCommit> = self
+            .sealed
+            .iter()
+            .filter(|((o, s, _), commit)| o == order && s == stage && !commit.executed)
+            .map(|(_, commit)| commit.clone())
+            .collect();
+        for commit in pending {
+            let Some(reveal) = reveals.iter().find(|r| r.id == commit.id) else {
+                return Ok(Some(format!("{stage} 缺少密封證據：{}", commit.id)));
+            };
+            if !accepter_fp.is_empty() && !commit.judge_fp.is_empty() && accepter_fp != commit.judge_fp {
+                return Ok(Some(format!("{stage} 密封承諾不符：驗收者不是密封承諾者")));
+            }
+            let expect = sealed_commitment(&reveal.salt, &reveal.run, reveal.bound, &reveal.metric, &reveal.direction);
+            if expect != commit.commitment {
+                return Ok(Some(format!("{stage} 密封承諾不符：{}", commit.id)));
+            }
+            let cond = crate::orderdef::ConditionDef {
+                id: commit.id.clone(),
+                kind: crate::orderdef::ConditionKind::Measure {
+                    metric: reveal.metric.clone(),
+                    run: reveal.run.clone(),
+                    direction: reveal.direction,
+                    bound: reveal.bound,
+                },
+            };
+            let format = crate::orderdef::StageFormat { conditions: vec![cond.clone()], ..Default::default() };
+            let violations = crate::orderdef::decide_stage(stage, &format);
+            if !violations.is_empty() {
+                let refusal = Refusal::FormatInvalid {
+                    stage: stage.to_string(),
+                    reasons: violations.iter().map(|v| v.render()).collect::<Vec<_>>().join("；"),
+                };
+                return Ok(Some(refusal.render()));
+            }
+            let sealed_quality = match Self::execute_conditions(std::slice::from_ref(&cond), "") {
+                Ok(q) => q,
+                Err(failure) => return Ok(Some(format!("{stage} 密封條件未過：{}（{}）", commit.id, failure.reason))),
+            };
+            let current = self.board(order).get(stage).and_then(|t| t.quality.clone()).unwrap_or_default();
+            let mut merged = current;
+            merged.passed.extend(sealed_quality.passed);
+            merged.proofs.extend(sealed_quality.proofs);
+            merged.metrics.extend(sealed_quality.metrics);
+            for (id, mut stamp) in sealed_quality.evidence {
+                stamp.origin = "sealed".to_string();
+                merged.evidence.insert(id, stamp);
+            }
+            merged.sig = String::new();
+            merged.metric_dirs.insert(reveal.metric.clone(), reveal.direction);
+            if let Some(reason) = self.record_quality(order, stage, merged)? {
+                return Ok(Some(reason));
+            }
+            if let Some(stored) = self.sealed.get_mut(&(order.to_string(), stage.to_string(), commit.id.clone())) {
+                stored.executed = true;
+            }
+        }
+        Ok(None)
+    }
+
+    fn landlock_create_probe() -> std::io::Result<i32> {
+        #[repr(C)]
+        struct RulesetAttr {
+            handled_access_fs: u64,
+            handled_access_net: u32,
+        }
+        let mut attr: RulesetAttr = unsafe { std::mem::zeroed() };
+        attr.handled_access_fs = (1 << 0) | (1 << 1) | (1 << 2) | (1 << 3) | (1 << 4) | (1 << 6) | (1 << 7) | (1 << 8) | (1 << 9) | (1 << 11) | (1 << 12) | (1 << 13) | (1 << 14);
+        attr.handled_access_net = 0b11;
+        let fd = unsafe { libc::syscall(libc::SYS_landlock_create_ruleset, &attr as *const RulesetAttr, std::mem::size_of::<RulesetAttr>(), 0) };
+        if fd < 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(fd as i32)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn landlock_create_unsupported(e: &std::io::Error) -> bool {
+        matches!(e.raw_os_error(), Some(libc::EPERM) | Some(libc::ENOSYS) | Some(libc::EOPNOTSUPP) | Some(libc::EINVAL))
+    }
+
+    pub(crate) fn landlock_spawn_is_create_unsupported(e: &std::io::Error) -> bool {
+        e.raw_os_error() == Some(libc::EOPNOTSUPP)
+    }
+
+    pub(crate) fn landlock_degraded_mode() -> bool {
+        use std::os::unix::process::CommandExt;
+        let mut cmd = std::process::Command::new("true");
+        unsafe {
+            cmd.pre_exec(|| {
+                libc::setsid();
+                libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0);
+                Self::landlock_prove_sandbox()
+            });
+        }
+        match cmd.status() {
+            Ok(s) if s.success() => false,
+            Ok(_) => false,
+            Err(e) if Self::landlock_spawn_is_create_unsupported(&e) => {
+                LANDLOCK_DEGRADES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                true
+            }
+            Err(_) => false,
+        }
+    }
+
+    pub(crate) fn landlock_prove_sandbox() -> std::io::Result<()> {
+        #[repr(C)]
+        struct PathBeneathAttr {
+            allowed_access: u64,
+            parent_fd: i32,
+        }
+        const FS_READ_FILE: u64 = 1 << 0;
+        const FS_WRITE_FILE: u64 = 1 << 1;
+        const FS_READ_DIR: u64 = 1 << 2;
+        const FS_REMOVE_DIR: u64 = 1 << 3;
+        const FS_REMOVE_FILE: u64 = 1 << 4;
+        const FS_MAKE_DIR: u64 = 1 << 6;
+        const FS_MAKE_REG: u64 = 1 << 7;
+        const FS_MAKE_SOCK: u64 = 1 << 8;
+        const FS_MAKE_FIFO: u64 = 1 << 9;
+        const FS_MAKE_SYMLINK: u64 = 1 << 11;
+        const FS_REFER: u64 = 1 << 12;
+        const FS_TRUNCATE: u64 = 1 << 13;
+        const FS_EXECUTE: u64 = 1 << 14;
+        const FS_ALL: u64 = FS_READ_FILE | FS_WRITE_FILE | FS_READ_DIR | FS_REMOVE_DIR | FS_REMOVE_FILE | FS_MAKE_DIR | FS_MAKE_REG | FS_MAKE_SOCK | FS_MAKE_FIFO | FS_MAKE_SYMLINK | FS_REFER | FS_TRUNCATE | FS_EXECUTE;
+        let fd = Self::landlock_create_probe().map_err(|_| std::io::Error::from_raw_os_error(libc::EOPNOTSUPP))?;
+        let add_rule = |path: &std::path::Path, access: u64| -> std::io::Result<()> {
+            let cpath = std::ffi::CString::new(path.as_os_str().as_encoded_bytes())
+                .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidInput, "path"))?;
+            let pfd = unsafe { libc::open(cpath.as_ptr(), libc::O_PATH | libc::O_CLOEXEC) };
+            if pfd < 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            let rule = PathBeneathAttr { allowed_access: access, parent_fd: pfd };
+            let rc = unsafe { libc::syscall(libc::SYS_landlock_add_rule, fd, 1, &rule as *const PathBeneathAttr, 0) };
+            unsafe { libc::close(pfd) };
+            if rc != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        };
+        let read_exec = FS_READ_FILE | FS_READ_DIR | FS_EXECUTE;
+        add_rule(std::path::Path::new("/"), read_exec)?;
+        let cwd = std::env::current_dir()?;
+        add_rule(&cwd, FS_ALL)?;
+        add_rule(std::path::Path::new("/tmp"), FS_ALL)?;
+        let rc = unsafe { libc::syscall(libc::SYS_landlock_restrict_self, fd, 0) };
+        unsafe { libc::close(fd) };
+        if rc != 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(())
+    }
+
+    fn prove_timeout() -> std::time::Duration {
+        let secs = std::env::var("WS_PROVE_TIMEOUT_SECS")
+            .ok()
+            .and_then(|v| v.parse::<u64>().ok())
+            .unwrap_or(120)
+            .max(1);
+        std::time::Duration::from_secs(secs)
+    }
+
+    fn run_timed<M: FnMut() -> std::process::Command>(
+        mut make: M,
+        capture_stdout: bool,
+    ) -> Result<(std::process::ExitStatus, Vec<u8>), ProveFailure> {
+        fn read_capture(path: &Option<PathBuf>) -> Vec<u8> {
+            match path {
+                Some(p) => {
+                    let bytes = std::fs::read(p).unwrap_or_default();
+                    let _ = std::fs::remove_file(p);
+                    bytes
+                }
+                None => Vec::new(),
+            }
+        }
+        let mut degraded = Self::landlock_degraded_mode();
+        for _attempt in 0..2 {
+            let mut command = make();
+            let mut capture_path: Option<PathBuf> = None;
+            if capture_stdout {
+                static CAPTURE_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+                let seq = CAPTURE_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+                let path = std::env::temp_dir().join(format!("ws-prove-{}-{seq}-{nanos}.out", std::process::id()));
+                let file = std::fs::OpenOptions::new().write(true).create_new(true).open(&path)
+                    .map_err(|e| ProveFailure { kind: FailKind::Spawn, reason: format!("檢查無法執行：{e}") })?;
+                command.stdout(std::process::Stdio::from(file));
+                capture_path = Some(path);
+            } else {
+                command.stdout(std::process::Stdio::null());
+            }
+            command.stderr(std::process::Stdio::null());
+            unsafe {
+                <std::process::Command as std::os::unix::process::CommandExt>::pre_exec(&mut command, move || {
+                    libc::setsid();
+                libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0);
+                    if degraded {
+                        Ok(())
+                    } else {
+                        Self::landlock_prove_sandbox()
+                    }
+                });
+            }
+            let mut child = match command.spawn() {
+                Ok(c) => c,
+                Err(e) => {
+                    let _ = read_capture(&capture_path);
+                    let unsupported = Self::landlock_spawn_is_create_unsupported(&e);
+                    if !degraded && unsupported {
+                        LANDLOCK_DEGRADES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        degraded = true;
+                        continue;
+                    }
+                    return Err(ProveFailure { kind: FailKind::Spawn, reason: format!("檢查無法執行：{e}") });
+                }
+            };
+            let pgid = child.id() as i32;
+            let deadline = std::time::Instant::now() + Self::prove_timeout();
+            loop {
+                match child.try_wait() {
+                    Ok(Some(status)) => {
+                        let out = read_capture(&capture_path);
+                        return Ok((status, out));
+                    }
+                    Ok(None) => {
+                        if std::time::Instant::now() >= deadline {
+                            unsafe {
+                                libc::kill(-pgid, libc::SIGKILL);
+                            }
+                            let _ = child.kill();
+                            let _ = child.wait();
+                            let _ = read_capture(&capture_path);
+                            return Err(ProveFailure { kind: FailKind::Timeout, reason: format!("檢查逾時（{} 秒），不交件", Self::prove_timeout().as_secs()) });
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(10));
+                    }
+                    Err(e) => {
+                        let _ = read_capture(&capture_path);
+                        return Err(ProveFailure { kind: FailKind::Spawn, reason: format!("檢查無法執行：{e}") });
+                    }
+                }
+            }
+        }
+        Err(ProveFailure { kind: FailKind::Spawn, reason: "檢查無法執行：spawn retry exhausted".into() })
+    }
+
+    fn spawn_timed(
+        cmd: &str,
+        envs: &[(&str, String)],
+        capture_stdout: bool,
+    ) -> Result<(std::process::ExitStatus, Vec<u8>), ProveFailure> {
+        Self::run_timed(
+            || {
+                let mut command = std::process::Command::new("sh");
+                command.arg("-c").arg(cmd).envs(envs.iter().cloned());
+                command
+            },
+            capture_stdout,
+        )
+    }
+
+    pub(crate) fn execute_conditions(
+        conditions: &[crate::orderdef::ConditionDef],
+        fallback_run: &str,
+    ) -> Result<crate::orderdef::Quality, ProveFailure> {
+        use crate::orderdef::{ConditionKind, Direction, Quality};
+
+
+
+        fn stamp_for(run: &str, status: &std::process::ExitStatus, stdout: &[u8]) -> crate::orderdef::EvidenceStamp {
+            crate::orderdef::EvidenceStamp {
+                output_sha256: sha256_hex(stdout),
+                run_sha256: sha256_hex(run.as_bytes()),
+                exit_code: i64::from(status.code().unwrap_or(-1)),
+                origin: "visible".to_string(),
+                capture: true,
+            }
+        }
+        let mut quality = Quality::default();
+        if conditions.is_empty() {
+            if fallback_run.trim().is_empty() {
+                return Err(ProveFailure { kind: FailKind::Condition, reason: "未宣告條件且無 legacy run，不交件".into() });
+            }
+            return match Self::spawn_timed(fallback_run, &[], true) {
+                Ok((s, stdout)) if s.success() => {
+                    quality.passed.insert("run".to_string());
+                    quality.evidence.insert("run".to_string(), stamp_for(fallback_run, &s, &stdout));
+                    Ok(quality)
+                }
+                Ok((s, _)) => Err(ProveFailure { kind: FailKind::Exit, reason: format!("檢查失敗（exit {}），不交件", s.code().unwrap_or(-1)) }),
+                Err(e) => Err(e),
+            };
+        }
+        let mut failures: Vec<ProveFailure> = Vec::new();
+        for cond in conditions {
+            let id = cond.id.as_str();
+            let mut stamp: Option<crate::orderdef::EvidenceStamp> = None;
+            let result: Result<(), ProveFailure> = match &cond.kind {
+                ConditionKind::Example { run } => match Self::spawn_timed(run, &[], true) {
+                    Ok((status, stdout)) => {
+                        stamp = Some(stamp_for(run, &status, &stdout));
+                        if status.success() {
+                            Ok(())
+                        } else {
+                            Err(ProveFailure { kind: FailKind::Condition, reason: format!("條件 {id} 失敗") })
+                        }
+                    }
+                    Err(e) => Err(e),
+                },
+                ConditionKind::Property { test, runs, seed } => {
+                    let mut ok = true;
+                    for i in 0..*runs {
+                        let envs = [("WS_SEED", (seed + u64::from(i)).to_string())];
+                        match Self::spawn_timed(test, &envs, true) {
+                            Ok((st, stdout)) => {
+                                stamp = Some(stamp_for(test, &st, &stdout));
+                                if !st.success() {
+                                    ok = false;
+                                    break;
+                                }
+                            }
+                            Err(e) => return Err(e),
+                        }
+                    }
+                    if ok { Ok(()) } else { Err(ProveFailure { kind: FailKind::Condition, reason: format!("條件 {id} 失敗") }) }
+                }
+                ConditionKind::Invariant { spec } => match Self::spawn_timed(spec, &[], true) {
+                    Ok((status, stdout)) => {
+                        stamp = Some(stamp_for(spec, &status, &stdout));
+                        if status.success() {
+                            Ok(())
+                        } else {
+                            Err(ProveFailure { kind: FailKind::Condition, reason: format!("條件 {id} 失敗") })
+                        }
+                    }
+                    Err(e) => Err(e),
+                },
+                ConditionKind::Trace { spec } => match Self::spawn_timed(spec, &[], true) {
+                    Ok((status, stdout)) => {
+                        stamp = Some(stamp_for(spec, &status, &stdout));
+                        if status.success() {
+                            Ok(())
+                        } else {
+                            Err(ProveFailure { kind: FailKind::Condition, reason: format!("條件 {id} 失敗") })
+                        }
+                    }
+                    Err(e) => Err(e),
+                },
+                ConditionKind::Measure { metric, run, direction, bound } => {
+                    match Self::spawn_timed(run, &[], true) {
+                        Ok((status, stdout)) if status.success() => {
+                            stamp = Some(stamp_for(run, &status, &stdout));
+                            let text = String::from_utf8_lossy(&stdout);
+                            let value = text
+                                .split_whitespace()
+                                .rev()
+                                .find_map(|tok| tok.parse::<f64>().ok())
+                                .map(|v| v.round() as i64);
+                            match value {
+                                Some(v) => {
+                                    let within = match direction {
+                                        Direction::LowerBetter => v <= *bound,
+                                        Direction::HigherBetter => v >= *bound,
+                                    };
+                                    if within {
+                                        quality.metrics.insert(metric.clone(), v);
+                                        Ok(())
+                                    } else {
+                                        Err(ProveFailure { kind: FailKind::Condition, reason: format!("條件 {id} 量測 {metric}={v} 超出界 {bound}") })
+                                    }
+                                }
+                                None => Err(ProveFailure { kind: FailKind::Condition, reason: format!("條件 {id} 量測輸出沒有數字") }),
+                            }
+                        }
+                        Ok((status, _)) => Err(ProveFailure { kind: FailKind::Exit, reason: format!("條件 {id} 失敗（exit {}）", status.code().unwrap_or(-1)) }),
+                        Err(e) => Err(e),
+                    }
+                }
+                ConditionKind::Absence { pattern, paths } => {
+                    match Self::run_timed(
+                        || {
+                            let mut rg_cmd = std::process::Command::new("rg");
+                            rg_cmd.arg("-q").arg("--").arg(pattern).args(paths.iter());
+                            rg_cmd
+                        },
+                        false,
+                    ) {
+                        Ok((s, _)) => {
+                            let absence_run = format!("rg -q -- {pattern} {}", paths.join(" "));
+                            stamp = Some(crate::orderdef::EvidenceStamp {
+                                output_sha256: sha256_hex(b""),
+                                run_sha256: sha256_hex(absence_run.as_bytes()),
+                                exit_code: i64::from(s.code().unwrap_or(-1)),
+                                origin: "visible".to_string(),
+                                capture: false,
+                            });
+                            match s.code() {
+                                Some(1) => Ok(()),
+                                Some(0) => Err(ProveFailure { kind: FailKind::Condition, reason: format!("條件 {id} 發現禁止內容") }),
+                                _ => Err(ProveFailure { kind: FailKind::Condition, reason: format!("條件 {id} 無法執行（exit {}）", s.code().unwrap_or(-1)) }),
+                            }
+                        }
+                        Err(e) => Err(e),
+                    }
+                }
+                ConditionKind::Manual { .. } => continue,
+            };
+            match result {
+                Ok(()) => {
+                    quality.passed.insert(id.to_string());
+                    if let Some(stamp) = stamp {
+                        quality.evidence.insert(id.to_string(), stamp);
+                    }
+                    match &cond.kind {
+                        ConditionKind::Invariant { .. } => {
+                            quality.proofs.insert(format!("invariant:{id}"));
+                        }
+                        ConditionKind::Trace { .. } => {
+                            quality.proofs.insert(format!("trace:{id}"));
+                        }
+                        _ => {}
+                    }
+                }
+                Err(reason) => failures.push(reason),
+            }
+        }
+        if failures.is_empty() && quality.passed.is_empty() && quality.proofs.is_empty() {
+            Err(ProveFailure { kind: FailKind::Condition, reason: "已宣告條件但沒有執行型證據通過，不交件".into() })
+        } else if failures.is_empty() {
+            Ok(quality)
+        } else {
+            let kind = failures[0].kind.clone();
+            let reasons: Vec<String> = failures.iter().map(|f| f.reason.clone()).collect();
+            Err(ProveFailure { kind, reason: reasons.join("；") })
+        }
+    }
+
+    pub(crate) fn ratchet_dirs(
+        conditions: &[crate::orderdef::ConditionDef],
+        registry: &BTreeMap<String, crate::orderdef::Direction>,
+        extra: Option<&BTreeMap<String, crate::orderdef::Direction>>,
+    ) -> BTreeMap<String, crate::orderdef::Direction> {
+        let mut dirs = registry.clone();
+        for c in conditions {
+            if let crate::orderdef::ConditionKind::Measure { metric, direction, .. } = &c.kind {
+                dirs.insert(metric.clone(), *direction);
+            }
+        }
+        if let Some(extra) = extra {
+            dirs.extend(extra.iter().map(|(k, v)| (k.clone(), *v)));
+        }
+        dirs
+    }
+
+    pub(crate) fn record_quality(
+        &mut self,
+        order: &str,
+        stage: &str,
+        quality: crate::orderdef::Quality,
+    ) -> Result<Option<String>, KernelError> {
+        let (current, prev, best, conditions, registry) = {
+            let board = self.board(order);
+            match board.get(stage) {
+                Some(t) => (t.quality.clone(), t.prev_quality.clone(), t.best_quality.clone(), t.conditions.clone(), t.metric_dirs.clone()),
+                None => return Ok(Some(Refusal::StageMissing { stage: stage.to_string() }.render())),
+            }
+        };
+        let dirs = Self::ratchet_dirs(&conditions, &registry, Some(&quality.metric_dirs));
+        let mut baseline = crate::orderdef::Quality::default();
+        for base in [&best, &prev, &current].into_iter().flatten() {
+            baseline = crate::orderdef::ratchet_join(&baseline, base, &dirs);
+        }
+        if !baseline.passed.is_empty() || !baseline.proofs.is_empty() || !baseline.metrics.is_empty() {
+            let violations = crate::orderdef::ratchet_check(&baseline, &quality, &dirs);
+            if !violations.is_empty() {
+                let reasons = violations.iter().map(|v| v.render()).collect::<Vec<_>>().join("；");
+                return Ok(Some(Refusal::RatchetRefused { stage: stage.to_string(), reasons }.render()));
+            }
+        }
+        self.next_seq();
+        let mut quality = quality;
+        quality.seq = self.seq;
+        quality.sig = self.quality_signature(order, stage, self.seq, &quality).unwrap_or_default();
+        let mut line = JournalLine {
+            v: 3,
+            seq: self.seq,
+            prev: self.last_hash.clone(),
+            hash: String::new(),
+            typ: "quality".to_string(),
+            order: order.to_string(),
+            kind: String::new(),
+            command_id: String::new(),
+            at: now_iso(),
+            input: None,
+            outcome: Some("ok".to_string()),
+            stage: stage.to_string(),
+            digest: String::new(),
+            payload: None,
+            intent_event: None,
+            quality: Some(quality.clone()),
+            epoch: self.epoch,
+        };
+        line.hash = self.hash_for(&line);
+        self.last_hash = line.hash.clone();
+        self.pending.push(serde_json::to_string(&line).map_err(|e| KernelError::Io(IoFailure::message(e.to_string())))?);
+        self.since_checkpoint += 1;
+        let joined = crate::orderdef::ratchet_join(&baseline, &quality, &dirs);
+        let mut new_registry = registry.clone();
+        new_registry.extend(quality.metric_dirs.iter().map(|(k, v)| (k.clone(), *v)));
+        let state = self.order_state(order);
+        if let Some(task) = state.stages.get_mut(stage) {
+            task.prev_quality = task.quality.take();
+            task.quality = Some(quality);
+            task.best_quality = Some(joined);
+            task.metric_dirs = new_registry;
+        }
+        state.version += 1;
+        state.snapshot = None;
+        Ok(None)
+    }
+
+    pub(crate) fn purify_check(&mut self, order: &str, stage: &str) -> PurifyVerdict {
+        let touches: Vec<String> = {
+            let board = self.board(order);
+            board.get(stage).map(|t| t.touches.clone()).unwrap_or_default()
+        };
+        if touches.is_empty() {
+            return PurifyVerdict::Pass;
+        }
+        let Some(baseline) = self.baselines.get(&(order.to_string(), stage.to_string())).cloned() else {
+            return PurifyVerdict::NoBaseline;
+        };
+        let root = self.workspace_root();
+        let outcome = match crate::snapshot::scan_fenced(&root, &baseline, &self.dir.join("blobs")) {
+            Ok(o) => o,
+            Err(e) => return PurifyVerdict::ScanFailed(e.to_string()),
+        };
+        let touched = crate::snapshot::touched(&baseline, &outcome.manifest);
+        let allowed: std::collections::BTreeSet<String> = touches.into_iter().collect();
+        match crate::orderdef::purify(&touched, &allowed) {
+            Ok(_) => PurifyVerdict::Pass,
+            Err(over) => PurifyVerdict::Violated(over),
+        }
+    }
+
+    pub fn prove_and_done(&mut self, order: &str, stage: &str) -> Result<Option<String>, KernelError> {
+        let (session, attempt, run, conditions) = {
+            let board = self.board(order);
+            match board.get(stage) {
+                Some(t) => (t.owner.clone(), t.attempt, t.run.clone(), t.conditions.clone()),
+                None => return Ok(Some(Refusal::StageMissing { stage: stage.to_string() }.render())),
+            }
+        };
+        if self.proving.iter().any(|(o, s, _, _)| o == order && s == stage) {
+            let reason = format!("{stage} 證明已在背景開始（在途），同步證明拒絕");
+            self.prove_error = Some(format!("prove failed: {order}:{stage}: kind=condition reason={reason}"));
+            return Ok(Some(reason));
+        }
+        let quality = match Self::execute_conditions(&conditions, &run) {
+            Ok(q) => q,
+            Err(failure) => {
+                self.prove_error = Some(format!("prove failed: {order}:{stage}: kind={} reason={}", failure.kind.as_str(), failure.reason));
+                return Ok(Some(failure.reason));
+            }
+        };
+        if let Some(reason) = self.purify_check(order, stage).refusal() {
+            self.prove_error = Some(format!("prove failed: {order}:{stage}: kind=condition reason={reason}"));
+            return Ok(Some(reason));
+        }
+        match self.record_quality(order, stage, quality) {
+            Ok(Some(reason)) => {
+                self.prove_error = Some(format!("prove failed: {order}:{stage}: kind=condition reason={reason}"));
+                return Ok(Some(reason));
+            }
+            Ok(None) => {
+                self.prove_error = None;
+            }
+            Err(e) => {
+                self.prove_error = Some(format!("prove failed: {order}:{stage}: kind=condition reason={e}"));
+                return Err(e);
+            }
+        }
+        let commit_id = Self::next_command_id();
+        let mut commit_cmd = Command::Commit(CommitCmd {
+            stage: stage.to_string(),
+            session: session.clone(),
+            attempt,
+            change: "micro-done".to_string(),
+            pubkey: String::new(),
+            sig: String::new(),
+        });
+        self.sign_with_session_seed(&session, &commit_id, order, &mut commit_cmd);
+        let committed = match self.send(Job {
+            command_id: commit_id,
+            command: commit_cmd,
+            order: order.to_string(),
+        }) {
+            Ok(v) => v,
+            Err(e) => {
+                self.prove_error = Some(format!("prove failed: {order}:{stage}: kind=condition reason={e}"));
+                return Err(e);
+            }
+        };
+        if committed.is_some() {
+            self.prove_error = Some(format!("prove failed: {order}:{stage}: kind=condition reason={}", committed.clone().unwrap_or_default()));
+            return Ok(committed);
+        }
+        let handin_id = Self::next_command_id();
+        let mut handin_cmd = Command::HandIn(HandInCmd {
+            stage: stage.to_string(),
+            session: session.clone(),
+            attempt,
+            changes: vec![Proven::from_proof("micro-done".to_string())],
+            pubkey: String::new(),
+            sig: String::new(),
+        });
+        self.sign_with_session_seed(&session, &handin_id, order, &mut handin_cmd);
+        self.send(Job {
+            command_id: handin_id,
+            command: handin_cmd,
+            order: order.to_string(),
+        })
+    }
+
+    pub(crate) fn begin_prove(
+        &mut self,
+        order: &str,
+        stage: &str,
+        feedback: std::sync::mpsc::SyncSender<Envelope>,
+    ) -> Result<Option<String>, KernelError> {
+        use crate::transitions::TaskState;
+        let (session, attempt, run, conditions) = {
+            let board = self.board(order);
+            match board.get(stage) {
+                Some(t) => {
+                    if t.state != TaskState::Taken {
+                        return Ok(Some(format!(
+                            "{stage} 現在是 {}，還不能證明",
+                            t.state.as_str()
+                        )));
+                    }
+                    if t.run.trim().is_empty() && t.line != "him" {
+                        return Ok(Some(
+                            Refusal::RunMissing { id: stage.to_string() }.render(),
+                        ));
+                    }
+                    (t.owner.clone(), t.attempt, t.run.clone(), t.conditions.clone())
+                }
+                None => {
+                    return Ok(Some(
+                        Refusal::StageMissing { stage: stage.to_string() }.render(),
+                    ));
+                }
+            }
+        };
+        if self.proving.iter().any(|(o, s, _, _)| o == order && s == stage) {
+            return Ok(Some(format!("{stage} 證明已在背景開始（在途），重複證明拒絕")));
+        }
+        let key = (order.to_string(), stage.to_string(), session.clone(), attempt);
+        self.proving.insert(key.clone());
+        let order_owned = order.to_string();
+        let stage_owned = stage.to_string();
+        let spawned = std::thread::Builder::new()
+            .name("work-system-proof".to_string())
+            .spawn(move || {
+                let (passed, quality, failure, failure_reason) = match Self::execute_conditions(&conditions, &run) {
+                    Ok(q) => (true, Some(q), None, String::new()),
+                    Err(f) => (false, None, Some(f.kind), f.reason),
+                };
+                if feedback.send(Envelope::ProofDone {
+                    order: order_owned,
+                    stage: stage_owned,
+                    session,
+                    attempt,
+                    passed,
+                    quality,
+                    failure,
+                    failure_reason,
+                }).is_err() {
+                    PROOF_FEEDBACK_DROPS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                }
+            });
+        if let Err(e) = spawned {
+            self.proving.remove(&key);
+            return Err(KernelError::Io(IoFailure::from(e)));
+        }
+        Ok(Some(format!("證明已在背景開始：{stage}")))
+    }
+
+    pub(crate) fn on_proof_done(
+        &mut self,
+        order: &str,
+        stage: &str,
+        session: &str,
+        attempt: u32,
+        outcome: ProofOutcome,
+    ) {
+        self.proving.remove(&(order.to_string(), stage.to_string(), session.to_string(), attempt));
+        let ProofOutcome { passed, quality, failure, failure_reason } = outcome;
+        let failure_reason = failure_reason.as_str();
+        use crate::transitions::TaskState;
+        if !passed {
+            let kind = failure.unwrap_or(FailKind::Exit).as_str();
+            self.prove_error = Some(format!("prove failed: {order}:{stage}: kind={kind} reason={failure_reason}"));
+            return;
+        }
+        if let Some(reason) = self.purify_check(order, stage).refusal() {
+            self.prove_error = Some(format!("prove failed: {order}:{stage}: kind=condition reason={reason}"));
+            return;
+        }
+        if let Some(quality) = quality {
+            match self.record_quality(order, stage, quality) {
+                Ok(None) => {
+                    self.prove_error = None;
+                }
+                Ok(Some(reason)) => {
+                    self.prove_error = Some(format!("prove failed: {order}:{stage}: kind=condition reason={reason}"));
+                    return;
+                }
+                Err(e) => {
+                    self.prove_error = Some(format!("prove failed: {order}:{stage}: kind=condition reason={e}"));
+                    return;
+                }
+            }
+        }
+        self.prove_error = None;
+        let committed: Vec<String> = {
+            let board = self.board(order);
+            match board.get(stage) {
+                Some(t) if t.state == TaskState::Taken && t.owner == session && t.attempt == attempt => {
+                    t.changes.clone()
+                }
+                _ => {
+                    self.prove_error = Some(format!("prove stale dropped: {order}:{stage} owner/attempt mismatch"));
+                    return;
+                }
+            }
+        };
+        let proven: Vec<Proven<String>> = if committed.is_empty() {
+            let id = Self::next_command_id();
+            let mut commit_cmd = Command::Commit(CommitCmd {
+                stage: stage.to_string(),
+                session: session.to_string(),
+                attempt,
+                change: "micro-done".to_string(),
+                pubkey: String::new(),
+                sig: String::new(),
+            });
+            self.sign_with_session_seed(session, &id, order, &mut commit_cmd);
+            let reply = self.send(Job {
+                command_id: id,
+                command: commit_cmd,
+                order: order.to_string(),
+            });
+            match reply {
+                Ok(None) => vec![Proven::from_proof("micro-done".to_string())],
+                Ok(Some(reason)) => {
+                    self.prove_error = Some(format!("prove failed: {order}:{stage}: kind=condition reason={reason}"));
+                    return;
+                }
+                Err(e) => {
+                    self.prove_error = Some(format!("prove failed: {order}:{stage}: kind=condition reason={e}"));
+                    return;
+                }
+            }
+        } else {
+            committed.into_iter().map(Proven::from_proof).collect()
+        };
+        let handin_id = Self::next_command_id();
+        let mut handin_cmd = Command::HandIn(HandInCmd {
+            stage: stage.to_string(),
+            session: session.to_string(),
+            attempt,
+            changes: proven,
+            pubkey: String::new(),
+            sig: String::new(),
+        });
+        self.sign_with_session_seed(session, &handin_id, order, &mut handin_cmd);
+        match self.send(Job {
+            command_id: handin_id,
+            command: handin_cmd,
+            order: order.to_string(),
+        }) {
+            Ok(None) => {}
+            Ok(Some(reason)) => {
+                self.prove_error = Some(format!("prove failed: {order}:{stage}: kind=condition reason={reason}"));
+            }
+            Err(e) => {
+                self.prove_error = Some(format!("prove failed: {order}:{stage}: kind=condition reason={e}"));
+            }
+        }
+    }
+}
