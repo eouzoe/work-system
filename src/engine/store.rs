@@ -380,7 +380,7 @@ impl Engine {
                 return Err(KernelError::UnverifiableEpoch { epoch: record.epoch });
             }
             if record.prev != self.last_hash || !verify_line_hash(&self.secret_bytes, raw, &record) {
-                return Err(KernelError::HashChainBroken { seq: record.seq });
+                return Err(KernelError::HashChainBroken { seq: record.seq, version: u64::from(record.v) });
             }
             self.last_hash = record.hash.clone();
             self.seq = next;
@@ -656,16 +656,32 @@ impl Engine {
         }
     }
 
-    pub fn migrate_journal(dir: &Path) -> Result<usize, KernelError> {
-        let engine = Engine::open(dir, u64::MAX)?;
-        let text = engine.journal_text();
-        let epoch = engine.epoch;
+    // 一次性遷移救援：先驗證 prev 鏈連續與每行 raw 雜湊（不以現行 struct 重序列化比對舊雜湊），
+    // 通過後整鏈重寫為 v3；prev 真斷裂或雜湊不符即 fail-closed 並明示斷點 seq。
+    fn stamp_migration(text: &str, secret: &[u8], epoch: u32) -> Result<Vec<JournalLine>, KernelError> {
+        let key = epoch_key(secret, epoch);
         let mut stamped: Vec<JournalLine> = Vec::new();
         let mut prev = ZERO_HASH.to_string();
+        let mut expect_prev = ZERO_HASH.to_string();
         for raw in text.lines().filter(|l| !l.trim().is_empty()) {
             let value: serde_json::Value = serde_json::from_str(raw)
                 .map_err(|e| KernelError::JournalCorrupt { line: 0, detail: format!("migrate parse: {e}") })?;
             let version = value.get("v").and_then(|v| v.as_u64()).unwrap_or(1);
+            let seq = value.get("seq").and_then(|v| v.as_u64()).unwrap_or(0);
+            if version >= 2 {
+                let orig_prev = value.get("prev").and_then(|v| v.as_str()).unwrap_or("");
+                let orig_hash = value.get("hash").and_then(|v| v.as_str()).unwrap_or("");
+                let raw_ok = if version >= 3 {
+                    let ep = value.get("epoch").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
+                    hash_v3_raw(raw, &epoch_key(secret, ep), seq, orig_prev).as_deref() == Some(orig_hash)
+                } else {
+                    record_hash_raw(raw).as_deref() == Some(orig_hash)
+                };
+                if orig_prev != expect_prev || !raw_ok {
+                    return Err(KernelError::HashChainBroken { seq, version });
+                }
+                expect_prev = orig_hash.to_string();
+            }
             let mut line: JournalLine = if version == 1 {
                 let input: WireInput = value
                     .get("input")
@@ -699,16 +715,50 @@ impl Engine {
                 l.hash = String::new();
                 l
             };
-            line.hash = engine.hash_for(&line);
+            line.hash = hash_v3(&line, &key);
             prev = line.hash.clone();
             stamped.push(line);
         }
+        Ok(stamped)
+    }
+
+    pub fn migrate_journal(dir: &Path) -> Result<usize, KernelError> {
+        let has_segments = std::fs::read_dir(dir)
+            .map(|rd| rd.flatten().any(|e| e.file_name().to_string_lossy().starts_with("seg-")))
+            .unwrap_or(false);
+        let journal_log = dir.join("journal.log");
+        // journal.log 型目錄走結構先驗路徑：不經 Engine::open 全量 replay，
+        // 形狀漂移的舊 journal 也能救援；segment 型仍經 Engine 讀取原文。
+        let (text, secret, epoch, engine_opt): (String, Vec<u8>, u32, Option<Engine>) = if !has_segments && journal_log.is_file() {
+            let text = std::fs::read_to_string(&journal_log)?;
+            let secret = load_or_create_secret(&dir.join("secret"))?;
+            let epoch = std::fs::read_to_string(dir.join("checkpoint.json"))
+                .ok()
+                .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+                .and_then(|v| v.get("epoch").and_then(|e| e.as_u64()))
+                .unwrap_or(0) as u32;
+            (text, secret, epoch, None)
+        } else {
+            let engine = Engine::open(dir, u64::MAX)?;
+            let text = engine.journal_text();
+            let epoch = engine.epoch;
+            let secret = engine.secret_bytes.clone();
+            (text, secret, epoch, Some(engine))
+        };
+        let stamped = Self::stamp_migration(&text, &secret, epoch)?;
         let count = stamped.len();
-        drop(engine);
+        drop(engine_opt);
         let archive = dir.join(".migrated-v2");
         if archive.exists() {
             return Err(KernelError::Io(IoFailure::message("migration archive already exists".to_string())));
         }
+        // 原 journal 逐字備份（fail-closed 驗證通過後才寫，備份已存在即拒絕覆寫）。
+        let backup = dir.join("journal.log.v2.bak");
+        if backup.exists() {
+            return Err(KernelError::Io(IoFailure::message("migration backup already exists".to_string())));
+        }
+        std::fs::write(&backup, &text)?;
+        sync_dir(dir)?;
         let mut moved = Vec::new();
         if let Ok(rd) = std::fs::read_dir(dir) {
             for entry in rd.flatten() {

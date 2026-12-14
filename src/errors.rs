@@ -52,7 +52,7 @@ pub enum KernelError {
     Refusal(Refusal),
     Io(IoFailure),
     JournalCorrupt { line: usize, detail: String },
-    HashChainBroken { seq: u64 },
+    HashChainBroken { seq: u64, version: u64 },
     UnverifiableEpoch { epoch: u32 },
     UnsupportedVersion { version: u64 },
     SecretCorrupt,
@@ -82,7 +82,13 @@ impl fmt::Display for KernelError {
             KernelError::Refusal(r) => write!(f, "{}", r.render()),
             KernelError::Io(e) => write!(f, "io: {e}"),
             KernelError::JournalCorrupt { line, detail } => write!(f, "journal corrupt at line {line}: {detail}"),
-            KernelError::HashChainBroken { seq } => write!(f, "journal hash chain broken at seq {seq}"),
+            KernelError::HashChainBroken { seq, version } => {
+                if *version < 3 {
+                    write!(f, "journal hash chain broken at seq {seq}（v{version} 行：可能是舊形狀 journal，請先跑 journal-migrate 遷移至 v3 後再啟動）")
+                } else {
+                    write!(f, "journal hash chain broken at seq {seq}")
+                }
+            }
             KernelError::UnverifiableEpoch { epoch } => write!(f, "journal epoch {epoch} outside the accepted key ring"),
             KernelError::UnsupportedVersion { version } => write!(f, "journal version {version} unsupported"),
             KernelError::SecretCorrupt => write!(f, "secret corrupt: expected 32 bytes"),

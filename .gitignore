@@ -2,6 +2,10 @@
 /.devenv/
 /.work-system-rust/
 
+# journal fixture 語料逐字入庫（覆寫全域 *.log 忽略）
+!/tests/fixtures/*.log
+!/tests/fixtures/journal/*.log
+
 # cutover archive (cp-lab copies, never shipped)
 /dev-archive/
 
