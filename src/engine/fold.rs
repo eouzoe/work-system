@@ -125,7 +125,8 @@ impl Engine {
                     min_execution: p.min_execution,
                     verify_envs: p.verify_envs.clone(),
                 };
-                let violations = crate::orderdef::decide_stage(&stage, &format);
+                let mut violations = crate::orderdef::decide_stage(&stage, &format);
+                violations.extend(crate::orderdef::decide_quality(&stage, &format, &p.touches, p.touches_undeclared));
                 if !violations.is_empty() {
                     return Err(Refusal::FormatInvalid {
                         stage: stage.clone(),

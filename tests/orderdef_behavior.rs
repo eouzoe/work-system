@@ -93,6 +93,39 @@ fn absence_only_prove_passes_with_executed_evidence() {
 }
 
 #[test]
+fn verdict_plan_without_matrix_refused_and_signed_waiver_admits() {
+    let dir = tempdir("verdict-gate");
+    let mut engine = Engine::open_no_sync(&dir, 1_000_000_000).expect("open engine");
+    let base = PlanCmd {
+        stage: "verdict".into(),
+        line: "feature".into(),
+        run: "true".into(),
+        outcome: "deliver".into(),
+        conditions: vec![example_condition()],
+        deliverables: vec![Deliverable { path: "src/lib.rs".into(), conditions: vec!["c-test".into()] }],
+        stage_kind: Some("verdict".into()),
+        touches: vec!["src/".into()],
+        ..Default::default()
+    };
+    let refused = engine.send(job("900", "p-verdict", Command::Plan(base.clone()))).expect("plan returns");
+    let reason = refused.expect("verdict plan without matrix must refuse");
+    assert!(reason.contains("矩陣"), "matrix refusal named: {reason}");
+    assert!(!engine.board("900").contains_key("verdict"), "refused stage never reaches board");
+    let mut waived = base;
+    waived.waivers = vec![work_system_rust::orderdef::Waiver {
+        id: "w-matrix".into(),
+        scope: "matrix".into(),
+        reason: "單機無法宣告環境矩陣，逐格以全域條件覆蓋".into(),
+        signed_by: "accepter-1".into(),
+        at: "2026-12-14".into(),
+    }];
+    let admitted = engine.send(job("900", "p-verdict-waived", Command::Plan(waived))).expect("plan returns");
+    assert!(admitted.is_none(), "signed matrix waiver admits plan: {admitted:?}");
+    assert!(engine.board("900").contains_key("verdict"));
+    let _ = engine.close();
+}
+
+#[test]
 fn valid_definition_walks_full_lifecycle_and_survives_reopen() {
     let dir = tempdir("valid");
     let mut engine = Engine::open_no_sync(&dir, 1_000_000_000).expect("open engine");

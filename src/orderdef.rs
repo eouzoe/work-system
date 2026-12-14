@@ -282,9 +282,9 @@ pub fn effective_stage_kind(stage: &str, format: &StageFormat) -> Option<String>
             return Some(kind);
         }
     }
+    // 段名 fallback 只認 verdict（§3c 明示過渡雙認）；tech 僅認宣告，避免 trace 回放誤傷。
     match stage {
         "verdict" => Some("verdict".to_string()),
-        "tech" => Some("tech".to_string()),
         _ => None,
     }
 }
@@ -312,7 +312,7 @@ fn path_intersects(a: &str, b: &str) -> bool {
 }
 
 /// 157 §3a 純判定：矩陣宣告、條件/產物覆蓋、touches 覆蓋。
-/// 僅當段類別可判定（宣告 stage_kind 或段名 tech/verdict）時適用，舊單未宣告形狀不回溯。
+/// 僅當段類別可判定（宣告 stage_kind 或段名 verdict）時適用，舊單未宣告形狀不回溯。
 pub fn decide_quality(stage: &str, format: &StageFormat, touches: &[String], touches_undeclared: bool) -> Vec<Violation> {
     let mut out = Vec::new();
     let Some(_kind) = effective_stage_kind(stage, format) else {
