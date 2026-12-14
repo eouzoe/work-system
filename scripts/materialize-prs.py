@@ -94,7 +94,9 @@ def tier_transform(work: Path, split_formal: bool):
         block = text[start:end]
         tlc_at = block.index("      - name: TLC bounded protocol specs")
         head, tlc = block[:tlc_at], block[tlc_at:]
-        inst_at = head.index("      - uses: actions/checkout@v4")
+        checkout_m = re.search(r"      - uses: actions/checkout@v\d+\n", head)
+        assert checkout_m, "checkout step not found in legacy formal block"
+        inst_at = checkout_m.start()
         lint_at = head.index("      - name: Formal spec lint")
         install = head[inst_at:lint_at]
         check_block = head.replace("  formal:\n", "  formal-check:\n", 1)
