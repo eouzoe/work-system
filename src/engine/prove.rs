@@ -741,6 +741,10 @@ impl Engine {
         if let Some(refusal) = crate::orderdef::decide_verdict_residual(stage, &format) {
             return Some(refusal.render());
         }
+        // debt 與 claimed 節點檢查同屬 verdict 段門（§3d/附錄B），非 verdict 段不適用。
+        if crate::orderdef::effective_stage_kind(stage, &format).as_deref() != Some("verdict") {
+            return None;
+        }
         let waived = format.waivers.iter().any(|w| {
             (w.scope == "gate-debt" || w.scope == "all")
                 && !w.reason.trim().is_empty()
