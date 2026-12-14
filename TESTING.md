@@ -112,7 +112,7 @@
 | Kani harness（router route_is_total 等） | CI kani job | 已有：Kani 在生產樹內跑真 route_anomaly，證 totality 與五分支條件斷言（route_is_total、route_holdask_strict_branch、route_holdask_compensation_branch、route_undo_branch、route_proceed_assumed_branch、route_proceed_branch，288 組合 Arbitrary 域；模型距離：生產真函式全稱，不含 engine Offer 接線映射）；seq_advance_properties、seq_advance_monotone_chain、seq_next_increments（純函式算術，單 actor 與不溢位假設明記）；queue_invariants_hold、queue_full_reachable_and_recovers、queue_push_blocking_conditional（抽象計數器模型；真 channel 試片經本地 Kani 0.68 試跑不可行——kani-compiler ICE 與 CBMC futex 不termin，依設計備案全程採抽象模型，std channel 本體為可信邊界、真 channel 行為由 Rust 單元測試守，見 §1 佇列行）；Verus 鏡像另證六分支分類意圖（見下行），兩者互補，接線映射歸 Rust 測試 |
 | Verus 證明（棘輪算術 + decide 合取核心鏡像 + fold 生成式等價） | CI verus job 跑 verus/*.rs | 部分：fold 生成式 iff（逐列雙向蘊含、全狀態正反例）已進 base 與發佈樹 CI，兩樹一致；dedup 決策核心案例鏡像與 fence 掩碼鏡像已進 CI（不變量範圍見各檔頭 ASSUMPTIONS，持久面與字串前綴不歸 Verus）；ratchet 集版三維已證（passed/proofs 集合包含 subset_of，trigger 落 old.contains(id)，雙向：包含傳遞與遺失 witness；metrics 映射 metrics_ok 含登記、缺失、方向三分支，違規 witness 可分類為未登記/缺失/退化），算術鏡像保留為計數層陳述；decide 鏡像已進 CI；router 意圖六分支蘊含已釘死（含 Proceed 落地、cls/clarity ≤2 碼域 requires，288 組合域全稱），手寫 is_legal 複本已刪（合法性表只留生成版 fold_proof）；intent 集邏輯全稱證明待補（143 verus-kernel） |
 | Miri 跑 unsafe 面（mmaplog raw pointer） | CI miri job（nightly 釘版） | 已有 |
-| 突變殺傷：改動行存活突變為零 | cargo-mutants --in-diff | 缺失（guard2 段） |
+| 突變殺傷：改動行存活突變為零 | cargo-mutants --in-diff | CI nightly mutants job（cargo-mutants 27.1.0 釘版，本機僅取樣/--in-diff）；missed 清單對 `dev-archive/mutants-baseline.txt` 採棘輪：新增存活為零，基線僅得以逐條處置更新（報告 153/160） |
 | 條件強度憲法：每產物/變更至少一執行型條件 | Plan 進門 decide | 已有（申報時生效） |
 | INTENT 標籤測試真被執行且通過（syn 解析對帳，非 rg 計次） | xtask intents | 缺失 |
 
