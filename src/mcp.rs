@@ -1,6 +1,7 @@
 use crate::engine::{apply_command_signature, AcceptCmd, Command, EngineHandle, Job, OfferCmd, PlanCmd, SealCommitCmd, TakeCmd};
 use crate::orderdef::{Direction, SealedReveal};
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use crate::model::Refusal;
 use crate::router::{AnomalyInput, Clarity, EffectClass};
@@ -11,17 +12,23 @@ use serde::Deserialize;
 
 #[derive(Deserialize, JsonSchema)]
 struct OrderStage {
+    #[serde(default)]
+    project: Option<String>,
     order: String,
     stage: String,
 }
 #[derive(Deserialize, JsonSchema)]
 struct OrderStageSession {
+    #[serde(default)]
+    project: Option<String>,
     order: String,
     stage: String,
     session: String,
 }
 #[derive(Deserialize, JsonSchema)]
 struct OfferParams {
+    #[serde(default)]
+    project: Option<String>,
     order: String,
     stage: String,
     session: String,
@@ -71,6 +78,8 @@ impl OfferParams {
 
 #[derive(Deserialize, JsonSchema)]
 struct ReleaseParams {
+    #[serde(default)]
+    project: Option<String>,
     order: String,
     stage: String,
     session: String,
@@ -79,6 +88,8 @@ struct ReleaseParams {
 #[derive(Deserialize, JsonSchema)]
 struct PriorityBoostParams {
     order: String,
+    #[serde(default)]
+    project: Option<String>,
     stage: String,
     #[serde(rename = "toClass")]
     to_class: String,
@@ -87,6 +98,8 @@ struct PriorityBoostParams {
 }
 #[derive(Deserialize, JsonSchema)]
 struct AcceptParams {
+    #[serde(default)]
+    project: Option<String>,
     order: String,
     stage: String,
     session: String,
@@ -106,6 +119,8 @@ struct AcceptParams {
 
 #[derive(Deserialize, JsonSchema)]
 struct SealParams {
+    #[serde(default)]
+    project: Option<String>,
     order: String,
     stage: String,
     session: String,
@@ -115,11 +130,17 @@ struct SealParams {
 
 #[derive(Deserialize, JsonSchema)]
 struct StatusParams {
+    #[serde(default)]
+    project: Option<String>,
     order: String,
 }
 #[derive(Deserialize, JsonSchema)]
 struct NextParams {
     line: Option<String>,
+    #[serde(default)]
+    project: Option<String>,
+    #[serde(default, rename = "allProjects")]
+    all_projects: bool,
 }
 #[derive(Deserialize, JsonSchema)]
 struct RootParams {
@@ -174,6 +195,8 @@ struct IntentImportParams {
 
 #[derive(Deserialize, JsonSchema)]
 struct PlanParams {
+    #[serde(default)]
+    project: Option<String>,
     order: String,
     stage: String,
     line: String,
@@ -190,7 +213,8 @@ struct PlanParams {
 }
 
 pub struct WorkServer {
-    engine: Option<EngineHandle>,
+    engine: Option<std::sync::Arc<EngineHandle>>,
+    engines: Mutex<HashMap<String, std::sync::Arc<EngineHandle>>>,
     startup_error: Option<String>,
     keys: Mutex<HashMap<String, [u8; 32]>>,
 }
@@ -251,13 +275,66 @@ fn doctor_report(root: &str) -> String {
 
 #[tool_router(server_handler)]
 impl WorkServer {
-    fn eng(&self) -> Result<&EngineHandle, String> {
-        self.engine.as_ref().ok_or_else(|| self.startup_error.clone().unwrap_or_else(|| "板面未開啟".to_string()))
+    fn eng(&self) -> Result<std::sync::Arc<EngineHandle>, String> {
+        self.resolve_engine(None).map(|(_, e)| e)
+    }
+
+    fn resolve_engine(&self, project: Option<&str>) -> Result<(String, std::sync::Arc<EngineHandle>), String> {
+        if let Some(token) = project {
+            let path = crate::projects::projects_registry_path();
+            let registry = crate::projects::ProjectRegistry::load(&path)?;
+            let entry = registry
+                .by_token(token)
+                .ok_or_else(|| format!("project {token} 未登記於 projects.json（先以 work_init 登記該專案）"))?;
+            return self.cached_open(&entry.board_dir);
+        }
+        if let Some(engine) = &self.engine {
+            let key = self
+                .engines
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .iter()
+                .find(|(_, v)| std::sync::Arc::ptr_eq(*v, engine))
+                .map(|(k, _)| k.clone())
+                .unwrap_or_else(|| "default".to_string());
+            return Ok((key, engine.clone()));
+        }
+        let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
+        let path = crate::projects::projects_registry_path();
+        let registry = crate::projects::ProjectRegistry::load(&path)?;
+        match registry.lookup_cwd(&cwd) {
+            Some(entry) => self.cached_open(&entry.board_dir),
+            None => Err(self.startup_error.clone().unwrap_or_else(|| {
+                format!(
+                    "cwd {} 未登記於 projects.json，板面未綁定：帶 project 參數、先 work_init 登記，或設定 WS_ENGINE_DIR",
+                    cwd.display()
+                )
+            })),
+        }
+    }
+
+    fn cached_open(&self, board_dir: &str) -> Result<(String, std::sync::Arc<EngineHandle>), String> {
+        let key = std::path::Path::new(board_dir)
+            .canonicalize()
+            .map(|p| p.to_string_lossy().to_string())
+            .unwrap_or_else(|_| board_dir.to_string());
+        if let Some(existing) = self.engines.lock().unwrap_or_else(|e| e.into_inner()).get(&key) {
+            return Ok((key, existing.clone()));
+        }
+        let handle = EngineHandle::open(std::path::Path::new(board_dir), 1000)
+            .map_err(|e| format!("開啟板面 {board_dir} 失敗：{e}"))?;
+        let arc = std::sync::Arc::new(handle);
+        self.engines.lock().unwrap_or_else(|e| e.into_inner()).insert(key.clone(), arc.clone());
+        Ok((key, arc))
     }
 
     fn send(&self, order: &str, command: Command) -> String {
-        let engine = match self.eng() {
-            Ok(e) => e,
+        self.send_project(None, order, command)
+    }
+
+    fn send_project(&self, project: Option<&str>, order: &str, command: Command) -> String {
+        let (_key, engine) = match self.resolve_engine(project) {
+            Ok(pair) => pair,
             Err(m) => return m,
         };
         let job = Job { command_id: new_command_id(), command, order: order.to_string() };
@@ -268,11 +345,12 @@ impl WorkServer {
         }
     }
 
-    fn session_seed(&self, session: &str) -> Result<[u8; 32], String> {
-        if let Some(seed) = self.keys.lock().unwrap_or_else(|e| e.into_inner()).get(session).copied() {
+    fn session_seed_for(&self, engine_key: &str, engine: &EngineHandle, session: &str) -> Result<[u8; 32], String> {
+        let cache_key = format!("{engine_key}\0{session}");
+        if let Some(seed) = self.keys.lock().unwrap_or_else(|e| e.into_inner()).get(&cache_key).copied() {
             return Ok(seed);
         }
-        let seed = match self.eng()?.session_seed(session) {
+        let seed = match engine.session_seed(session) {
             Ok(Some(seed)) => seed,
             Ok(None) => {
                 let mut seed = [0u8; 32];
@@ -281,26 +359,26 @@ impl WorkServer {
             }
             Err(e) => return Err(e.to_string()),
         };
-        self.keys.lock().unwrap_or_else(|e| e.into_inner()).insert(session.to_string(), seed);
+        self.keys.lock().unwrap_or_else(|e| e.into_inner()).insert(cache_key, seed);
         Ok(seed)
     }
 
-    fn register_signer(&self, session: &str, seed: [u8; 32]) -> Result<(), String> {
-        self.eng()?.register_session_signer(session, seed).map_err(|e| e.to_string())
+    fn register_signer_on(engine: &EngineHandle, session: &str, seed: [u8; 32]) -> Result<(), String> {
+        engine.register_session_signer(session, seed).map_err(|e| e.to_string())
     }
 
-    fn signed_send(&self, order: &str, mut command: Command, session: &str) -> String {
-        let seed = match self.session_seed(session) {
+    fn signed_send(&self, project: Option<&str>, order: &str, mut command: Command, session: &str) -> String {
+        let (engine_key, engine) = match self.resolve_engine(project) {
+            Ok(pair) => pair,
+            Err(m) => return m,
+        };
+        let seed = match self.session_seed_for(&engine_key, &engine, session) {
             Ok(seed) => seed,
             Err(e) => return e,
         };
-        if let Err(e) = self.register_signer(session, seed) {
+        if let Err(e) = Self::register_signer_on(&engine, session, seed) {
             return e;
         }
-        let engine = match self.eng() {
-            Ok(e) => e,
-            Err(m) => return m,
-        };
         let command_id = new_command_id();
         apply_command_signature(&seed, &command_id, order, &mut command);
         match engine.send(Job { command_id, command, order: order.to_string() }) {
@@ -310,11 +388,7 @@ impl WorkServer {
         }
     }
 
-    fn board_text(&self, order: &str) -> String {
-        let engine = match self.eng() {
-            Ok(e) => e,
-            Err(m) => return m,
-        };
+    fn board_text(&self, engine: &EngineHandle, order: &str) -> String {
         let board = engine.board(order);
         if board.is_empty() {
             format!("（單 {order} 尚無任何段）")
@@ -329,7 +403,10 @@ impl WorkServer {
 
     #[tool(name = "work_status", description = "看一張單的派工板（每段狀態、持有者、結果）")]
     fn work_status(&self, Parameters(p): Parameters<StatusParams>) -> String {
-        self.board_text(&p.order)
+        match self.resolve_engine(p.project.as_deref()) {
+            Ok((_key, engine)) => self.board_text(&engine, &p.order),
+            Err(m) => m,
+        }
     }
 
     #[tool(name = "work_intent_classify", description = "把一句原話分類成意圖節點（開新節點、掛既有節點、或判無關）")]
@@ -378,6 +455,7 @@ impl WorkServer {
     #[tool(name = "work_plan", description = "開一個新階段（格式與原話引用先過進門檢查）")]
     fn work_plan(&self, Parameters(p): Parameters<PlanParams>) -> String {
         self.signed_send(
+            p.project.as_deref(),
             &p.order,
             Command::Plan(PlanCmd {
                 stage: p.stage,
@@ -420,11 +498,37 @@ impl WorkServer {
 
     #[tool(name = "work_next", description = "列出現在能接的段")]
     fn work_next(&self, Parameters(p): Parameters<NextParams>) -> String {
-        let engine = match self.eng() {
-            Ok(e) => e,
+        let line = p.line.clone().unwrap_or_default();
+        if p.all_projects {
+            let path = crate::projects::projects_registry_path();
+            let registry = match crate::projects::ProjectRegistry::load(&path) {
+                Ok(r) => r,
+                Err(e) => return e,
+            };
+            let mut entries = registry.projects.clone();
+            entries.sort_by_key(|e| e.name.clone());
+            let mut lines: Vec<String> = Vec::new();
+            for entry in entries {
+                let label = if entry.name.is_empty() { entry.key.clone() } else { entry.name.clone() };
+                match self.resolve_engine(Some(&entry.key)) {
+                    Ok((_key, engine)) => {
+                        for ready in engine.ready_lines(&line) {
+                            lines.push(format!("{label}: {ready}"));
+                        }
+                    }
+                    Err(m) => lines.push(format!("{label}: unavailable ({m})")),
+                }
+            }
+            return if lines.is_empty() {
+                "（目前沒有能接的段）".to_string()
+            } else {
+                lines.join("\n")
+            };
+        }
+        let engine = match self.resolve_engine(p.project.as_deref()) {
+            Ok((_key, e)) => e,
             Err(m) => return m,
         };
-        let line = p.line.clone().unwrap_or_default();
         let lines = engine.ready_lines(&line);
         if lines.is_empty() {
             "（目前沒有能接的段）".to_string()
@@ -439,7 +543,8 @@ impl WorkServer {
             Ok(intent) => intent,
             Err(e) => return e,
         };
-        self.send(
+        self.send_project(
+            p.project.as_deref(),
             &p.order,
             Command::Offer(OfferCmd {
                 stage: p.stage.clone(),
@@ -454,8 +559,8 @@ impl WorkServer {
     #[tool(name = "work_take", description = "接下一段並簽發段憑證")]
     fn work_take(&self, Parameters(p): Parameters<OrderStageSession>) -> String {
         let attempt = {
-            let engine = match self.eng() {
-                Ok(e) => e,
+            let engine = match self.resolve_engine(p.project.as_deref()) {
+                Ok((_key, e)) => e,
                 Err(m) => return m,
             };
             let board = engine.board(&p.order);
@@ -465,6 +570,7 @@ impl WorkServer {
             }
         };
         let r = self.signed_send(
+            p.project.as_deref(),
             &p.order,
             Command::Take(TakeCmd {
                 stage: p.stage.clone(),
@@ -484,17 +590,17 @@ impl WorkServer {
 
     #[tool(name = "work_done", description = "交件（照任務驗收，通過才收）")]
     fn work_done(&self, Parameters(p): Parameters<OrderStage>) -> String {
-        let engine = match self.eng() {
-            Ok(e) => e,
+        let (engine_key, engine) = match self.resolve_engine(p.project.as_deref()) {
+            Ok(pair) => pair,
             Err(m) => return m,
         };
         let owner = engine.board(&p.order).get(&p.stage).map(|t| t.owner.clone());
         if let Some(owner) = owner.filter(|o| !o.is_empty()) {
-            let seed = match self.session_seed(&owner) {
+            let seed = match self.session_seed_for(&engine_key, &engine, &owner) {
                 Ok(seed) => seed,
                 Err(e) => return e,
             };
-            if let Err(e) = self.register_signer(&owner, seed) {
+            if let Err(e) = Self::register_signer_on(&engine, &owner, seed) {
                 return e;
             }
         }
@@ -513,7 +619,8 @@ impl WorkServer {
             "P2" => crate::orderdef::PriorityClass::P2,
             other => return format!("優先級類別不認識：{other}（只接受 P0/P1/P2）"),
         };
-        self.send(
+        self.send_project(
+            p.project.as_deref(),
             &p.order,
             Command::PriorityBoost(crate::engine::PriorityBoostCmd { stage: p.stage, to_class, said: p.said, reason: p.reason }),
         )
@@ -521,17 +628,17 @@ impl WorkServer {
 
     #[tool(name = "work_release", description = "把手上的段退回待做（要理由）")]
     fn work_release(&self, Parameters(p): Parameters<ReleaseParams>) -> String {
-        let seed = match self.session_seed(&p.session) {
+        let (engine_key, engine) = match self.resolve_engine(p.project.as_deref()) {
+            Ok(pair) => pair,
+            Err(m) => return m,
+        };
+        let seed = match self.session_seed_for(&engine_key, &engine, &p.session) {
             Ok(seed) => seed,
             Err(e) => return e,
         };
-        if let Err(e) = self.register_signer(&p.session, seed) {
+        if let Err(e) = Self::register_signer_on(&engine, &p.session, seed) {
             return e;
         }
-        let engine = match self.eng() {
-            Ok(e) => e,
-            Err(m) => return m,
-        };
         match engine.release_stage(&p.order, &p.stage, &p.session, &p.reason) {
             Ok(None) => "ok".to_string(),
             Ok(Some(reason)) => reason,
@@ -554,6 +661,7 @@ impl WorkServer {
             _ => return "密封揭露欄位不完整：六個欄位要嘛全給，要嘛都不給".to_string(),
         };
         self.signed_send(
+            p.project.as_deref(),
             &p.order,
             Command::Accept(AcceptCmd { stage: p.stage.clone(), session: p.session.clone(), pubkey: String::new(), sig: String::new(), sealed }),
             &p.session,
@@ -563,6 +671,7 @@ impl WorkServer {
     #[tool(name = "work_seal", description = "登記密封條件承諾（只送雜湊，不送明文）")]
     fn work_seal(&self, Parameters(p): Parameters<SealParams>) -> String {
         self.signed_send(
+            p.project.as_deref(),
             &p.order,
             Command::SealCommit(SealCommitCmd { stage: p.stage.clone(), id: p.id.clone(), commitment: p.commitment.clone(), session: p.session.clone(), pubkey: String::new(), sig: String::new() }),
             &p.session,
@@ -571,17 +680,17 @@ impl WorkServer {
 
     #[tool(name = "work_archive", description = "歸檔已合併的段（驗收者身分會被檢查不是實作者）")]
     fn work_archive(&self, Parameters(p): Parameters<OrderStageSession>) -> String {
-        let seed = match self.session_seed(&p.session) {
+        let (engine_key, engine) = match self.resolve_engine(p.project.as_deref()) {
+            Ok(pair) => pair,
+            Err(m) => return m,
+        };
+        let seed = match self.session_seed_for(&engine_key, &engine, &p.session) {
             Ok(seed) => seed,
             Err(e) => return e,
         };
-        if let Err(e) = self.register_signer(&p.session, seed) {
+        if let Err(e) = Self::register_signer_on(&engine, &p.session, seed) {
             return e;
         }
-        let engine = match self.eng() {
-            Ok(e) => e,
-            Err(m) => return m,
-        };
         match engine.settle_as(&p.order, &p.stage, &p.session) {
             Ok(None) => "ok".to_string(),
             Ok(Some(reason)) => reason,
@@ -591,25 +700,25 @@ impl WorkServer {
 
     #[tool(name = "work_settle", description = "一次走完交件→驗收→歸檔（驗收者不能是實作者）")]
     fn work_settle(&self, Parameters(p): Parameters<OrderStageSession>) -> String {
-        let engine = match self.eng() {
-            Ok(e) => e,
+        let (engine_key, engine) = match self.resolve_engine(p.project.as_deref()) {
+            Ok(pair) => pair,
             Err(m) => return m,
         };
         let owner = engine.board(&p.order).get(&p.stage).map(|t| t.owner.clone());
         if let Some(owner) = owner.filter(|o| !o.is_empty()) {
-            let seed = match self.session_seed(&owner) {
+            let seed = match self.session_seed_for(&engine_key, &engine, &owner) {
                 Ok(seed) => seed,
                 Err(e) => return e,
             };
-            if let Err(e) = self.register_signer(&owner, seed) {
+            if let Err(e) = Self::register_signer_on(&engine, &owner, seed) {
                 return e;
             }
         }
-        let seed = match self.session_seed(&p.session) {
+        let seed = match self.session_seed_for(&engine_key, &engine, &p.session) {
             Ok(seed) => seed,
             Err(e) => return e,
         };
-        if let Err(e) = self.register_signer(&p.session, seed) {
+        if let Err(e) = Self::register_signer_on(&engine, &p.session, seed) {
             return e;
         }
         match engine.done_stage(&p.order, &p.stage) {
@@ -653,7 +762,14 @@ impl WorkServer {
             body.push_str(&format!("micro_order = \"{micro_order}\"\n"));
         }
         match std::fs::write(cfg_dir.join("config.toml"), body) {
-            Ok(()) => format!("initialized {}", p.root),
+            Ok(()) => {
+                let root_canon = std::fs::canonicalize(base).unwrap_or_else(|_| base.to_path_buf());
+                let eng_canon = std::fs::canonicalize(&eng_dir).unwrap_or_else(|_| eng_dir.clone());
+                match crate::projects::register_project(&p.name, &root_canon, &eng_canon) {
+                    Ok(entry) => format!("initialized {} project={}", p.root, entry.key),
+                    Err(e) => format!("initialized {} （專案登記失敗：{e}）", p.root),
+                }
+            }
             Err(e) => format!("init 失敗：{e}"),
         }
     }
@@ -667,6 +783,7 @@ impl WorkServer {
             format!("{} touches={}", p.title, p.touches.join(","))
         };
         let planned = self.signed_send(
+            None,
             "micro",
             Command::Plan(PlanCmd {
                 stage: p.slug.clone(),
@@ -692,6 +809,7 @@ impl WorkServer {
             order: "micro".into(),
             stage: p.slug.clone(),
             session,
+            project: None,
         }));
         if taken.starts_with("taken") {
             format!("micro {} taken ({})", p.slug, p.said)
@@ -702,17 +820,17 @@ impl WorkServer {
 
     #[tool(name = "work_prove", description = "在背景執行該段的檢查，通過後自動交件（不等待）")]
     fn work_prove(&self, Parameters(p): Parameters<OrderStage>) -> String {
-        let engine = match self.eng() {
-            Ok(e) => e,
+        let (engine_key, engine) = match self.resolve_engine(p.project.as_deref()) {
+            Ok(pair) => pair,
             Err(m) => return m,
         };
         let owner = engine.board(&p.order).get(&p.stage).map(|t| t.owner.clone());
         if let Some(owner) = owner.filter(|o| !o.is_empty()) {
-            let seed = match self.session_seed(&owner) {
+            let seed = match self.session_seed_for(&engine_key, &engine, &owner) {
                 Ok(seed) => seed,
                 Err(e) => return e,
             };
-            if let Err(e) = self.register_signer(&owner, seed) {
+            if let Err(e) = Self::register_signer_on(&engine, &owner, seed) {
                 return e;
             }
         }
@@ -781,17 +899,78 @@ impl WorkServer {
     }
 }
 
+fn board_cache_key(board_dir: &str) -> String {
+    std::path::Path::new(board_dir)
+        .canonicalize()
+        .map(|p| p.to_string_lossy().to_string())
+        .unwrap_or_else(|_| board_dir.to_string())
+}
+
+fn project_root_for_board(board_dir: &Path) -> PathBuf {
+    if board_dir.file_name().map(|n| n == ".work-system-rust").unwrap_or(false) {
+        board_dir.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| board_dir.to_path_buf())
+    } else {
+        board_dir.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| board_dir.to_path_buf())
+    }
+}
+
+/// 啟動綁定登記：僅當顯式設定 WS_PROJECTS_FILE 或註冊表檔已存在時 upsert
+/// （避免既有測試/部署在未 opt-in 時改寫機器註冊表）。
+fn maybe_register_startup(board_dir: &str) {
+    let path = crate::projects::projects_registry_path();
+    if std::env::var("WS_PROJECTS_FILE").is_err() && !path.exists() {
+        return;
+    }
+    let board = std::path::Path::new(board_dir);
+    let root = project_root_for_board(board);
+    let name = root.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    let _ = crate::projects::register_project(&name, &root, board);
+}
+
 pub async fn serve_stdio() -> Result<(), String> {
     use rmcp::ServiceExt;
-    let dir = std::env::var("WS_ENGINE_DIR").unwrap_or_else(|_| ".work-system-rust".to_string());
-    let (engine, startup_error) = match EngineHandle::open(std::path::Path::new(&dir), 1000) {
-        Ok(e) => (Some(e), None),
-        Err(err) => {
-            eprintln!("work-system: 板面啟動失敗，degraded 模式繼續服務（work_init/work_doctor 可用）：{err}");
-            (None, Some(format!("板面啟動失敗：{err}。work_init/work_doctor 仍可用，其餘工具待板面修復後重啟")))
-        }
-    };
-    let server = WorkServer { engine, startup_error, keys: Mutex::new(HashMap::new()) };
+    let (engine, startup_error, bound_dir): (Option<std::sync::Arc<EngineHandle>>, Option<String>, Option<String>) =
+        match std::env::var("WS_ENGINE_DIR") {
+            Ok(dir) => match EngineHandle::open(std::path::Path::new(&dir), 1000) {
+                Ok(e) => (Some(std::sync::Arc::new(e)), None, Some(dir)),
+                Err(err) => {
+                    eprintln!("work-system: 板面啟動失敗，degraded 模式繼續服務（work_init/work_doctor 可用）：{err}");
+                    (None, Some(format!("板面啟動失敗：{err}。work_init/work_doctor 仍可用，其餘工具待板面修復後重啟")), None)
+                }
+            },
+            Err(_) => {
+                let cwd = std::env::current_dir().unwrap_or_default();
+                let reg_path = crate::projects::projects_registry_path();
+                match crate::projects::ProjectRegistry::load(&reg_path) {
+                    Ok(registry) => match registry.lookup_cwd(&cwd) {
+                        Some(entry) => match EngineHandle::open(std::path::Path::new(&entry.board_dir), 1000) {
+                            Ok(e) => (Some(std::sync::Arc::new(e)), None, Some(entry.board_dir.clone())),
+                            Err(err) => {
+                                eprintln!("work-system: 板面啟動失敗，degraded 模式繼續服務（work_init/work_doctor 可用）：{err}");
+                                (None, Some(format!("板面啟動失敗：{err}。work_init/work_doctor 仍可用，其餘工具待板面修復後重啟")), None)
+                            }
+                        },
+                        None => (
+                            None,
+                            Some(format!(
+                                "cwd {} 未登記於 projects.json，板面未綁定：先 work_init 登記、呼叫時帶 project 參數，或設定 WS_ENGINE_DIR",
+                                cwd.display()
+                            )),
+                            None,
+                        ),
+                    },
+                    Err(e) => (None, Some(format!("projects.json 載入失敗：{e}")), None),
+                }
+            }
+        };
+    if let Some(dir) = &bound_dir {
+        maybe_register_startup(dir);
+    }
+    let mut engines: HashMap<String, std::sync::Arc<EngineHandle>> = HashMap::new();
+    if let (Some(e), Some(d)) = (&engine, &bound_dir) {
+        engines.insert(board_cache_key(d), e.clone());
+    }
+    let server = WorkServer { engine, engines: Mutex::new(engines), startup_error, keys: Mutex::new(HashMap::new()) };
     let service = server
         .serve(rmcp::transport::stdio())
         .await

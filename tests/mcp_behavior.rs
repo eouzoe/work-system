@@ -35,6 +35,34 @@ struct Mcp {
 }
 
 impl Mcp {
+    fn spawn_env(cwd: &Path, envs: &[(&str, &Path)]) -> Self {
+        let mut command = ProcessCommand::new(binary_path());
+        command.current_dir(cwd).env_remove("WS_ENGINE_DIR");
+        for (k, v) in envs {
+            command.env(k, v);
+        }
+        let mut child = command
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .expect("spawn product binary");
+        let stdin = child.stdin.take().expect("stdin");
+        let stdout = BufReader::new(child.stdout.take().expect("stdout"));
+        let mut mcp = Mcp { child, stdin, stdout, next_id: 0 };
+        let init = mcp.rpc(
+            "initialize",
+            serde_json::json!({
+                "protocolVersion": "2025-11-25",
+                "capabilities": {},
+                "clientInfo": {"name": "behavior-test", "version": "0"}
+            }),
+        );
+        assert!(init.get("result").is_some(), "initialize answered: {init}");
+        mcp.notify("notifications/initialized", serde_json::json!({}));
+        mcp
+    }
+
     fn spawn(engine_dir: &Path, cwd: &Path) -> Self {
         let mut child = ProcessCommand::new(binary_path())
             .current_dir(cwd)
@@ -336,5 +364,56 @@ fn gate_matrix_matches_tools_list() {
     for row in work_system_rust::orderdef::GATE_MATRIX {
         assert!(!row.gates.is_empty(), "gate row {} declares no gates", row.tool);
     }
+    mcp.shutdown();
+}
+
+#[test]
+fn project_routing_cwd_lookup_param_and_all_projects() {
+    use work_system_rust::engine::{Command, Engine, Job, PlanCmd};
+    let base = tempdir("project-routing");
+    let root_a = base.join("alpha");
+    let root_b = base.join("beta");
+    let seed = |root: &Path, stage: &str| {
+        let eng_dir = root.join(".work-system-rust");
+        let mut engine = Engine::open_no_sync(&eng_dir, 1_000_000_000).expect("seed engine");
+        let job = Job {
+            command_id: "p1".into(),
+            order: "900".into(),
+            command: Command::Plan(PlanCmd {
+                stage: stage.into(),
+                line: "feature".into(),
+                run: "true".into(),
+                outcome: "done".into(),
+                conditions: vec![work_system_rust::orderdef::ConditionDef { id: "c1".into(), kind: work_system_rust::orderdef::ConditionKind::Example { run: "true".into() } }],
+                deliverables: vec![work_system_rust::orderdef::Deliverable { path: "src/lib.rs".into(), conditions: vec!["c1".into()] }],
+                touches: vec!["src/".into()],
+                ..Default::default()
+            }),
+        };
+        assert!(engine.send(job).unwrap().is_none(), "seed plan accepted");
+        engine.close().expect("seed close");
+        std::fs::canonicalize(root).expect("canonical root")
+    };
+    let canon_a = seed(&root_a, "sa");
+    let canon_b = seed(&root_b, "sb");
+    let registry_path = base.join("projects.json");
+    let registry = serde_json::json!({
+        "projects": [
+            {"key": "keyalpha1", "name": "alpha", "dir": canon_a.to_string_lossy(), "board_dir": canon_a.join(".work-system-rust").to_string_lossy(), "last_seen": 1},
+            {"key": "keybeta99", "name": "beta", "dir": canon_b.to_string_lossy(), "board_dir": canon_b.join(".work-system-rust").to_string_lossy(), "last_seen": 1},
+        ]
+    });
+    std::fs::write(&registry_path, serde_json::to_string(&registry).unwrap()).unwrap();
+    let mut mcp = Mcp::spawn_env(&canon_a, &[("WS_PROJECTS_FILE", registry_path.as_path())]);
+    let home = mcp.call_text("work_status", serde_json::json!({"order": "900"}));
+    assert!(home.contains("sa"), "cwd registry lookup binds alpha board: {home}");
+    let beta = mcp.call_text("work_status", serde_json::json!({"order": "900", "project": "beta"}));
+    assert!(beta.contains("sb"), "project param routes to beta board: {beta}");
+    assert!(!beta.contains(" sa "), "beta board does not leak alpha stage: {beta}");
+    let missing = mcp.call_text("work_status", serde_json::json!({"order": "900", "project": "gamma"}));
+    assert!(missing.contains("未登記"), "unknown project names the miss: {missing}");
+    let all = mcp.call_text("work_next", serde_json::json!({"allProjects": true}));
+    assert!(all.contains("alpha: 900:sa ready"), "all-projects includes alpha ready: {all}");
+    assert!(all.contains("beta: 900:sb ready"), "all-projects includes beta ready: {all}");
     mcp.shutdown();
 }

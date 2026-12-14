@@ -1,0 +1,171 @@
+//! 機器註冊表（171 §2 軸一）：plugin state 目錄的 projects.json。
+//! 路徑常數由 engine 側定義供 plugin 對齊；`WS_PROJECTS_FILE` 可覆寫（測試與部署隔離用）。
+
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::path::{Path, PathBuf};
+
+pub const PROJECTS_FILE_ENV: &str = "WS_PROJECTS_FILE";
+
+pub fn projects_registry_path() -> PathBuf {
+    if let Ok(p) = std::env::var(PROJECTS_FILE_ENV)
+        && !p.trim().is_empty()
+    {
+        return PathBuf::from(p);
+    }
+    let base = std::env::var("XDG_STATE_HOME")
+        .map(PathBuf::from)
+        .ok()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| {
+            let home = std::env::var("HOME").unwrap_or_default();
+            PathBuf::from(home).join(".local").join("state")
+        });
+    base.join("opencode").join("work-system").join("projects.json")
+}
+
+pub fn project_key(root: &Path) -> String {
+    let canon = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    let mut h = Sha256::new();
+    h.update(canon.to_string_lossy().as_bytes());
+    let digest = h.finalize();
+    let hex: String = digest.iter().map(|b| format!("{b:02x}")).collect();
+    hex[..8].to_string()
+}
+
+fn now_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectEntry {
+    #[serde(default)]
+    pub key: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub dir: String,
+    #[serde(default)]
+    pub board_dir: String,
+    #[serde(default)]
+    pub last_seen: u64,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct ProjectRegistry {
+    #[serde(default)]
+    pub projects: Vec<ProjectEntry>,
+}
+
+impl ProjectRegistry {
+    pub fn load(path: &Path) -> Result<Self, String> {
+        match std::fs::read_to_string(path) {
+            Ok(text) => serde_json::from_str(&text).map_err(|e| format!("projects registry corrupt: {e}")),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
+            Err(e) => Err(format!("read projects registry {}: {e}", path.display())),
+        }
+    }
+
+    pub fn save(&self, path: &Path) -> Result<(), String> {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| format!("create registry dir {}: {e}", parent.display()))?;
+        }
+        let tmp = path.with_extension("json.tmp");
+        let body = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
+        std::fs::write(&tmp, body).map_err(|e| format!("write registry {}: {e}", tmp.display()))?;
+        std::fs::rename(&tmp, path).map_err(|e| format!("rename registry {}: {e}", path.display()))
+    }
+
+    pub fn register(&mut self, name: &str, root: &Path, board_dir: &Path) -> ProjectEntry {
+        let key = project_key(root);
+        let dir = root.to_string_lossy().to_string();
+        let board = board_dir.to_string_lossy().to_string();
+        if let Some(entry) = self.projects.iter_mut().find(|e| e.key == key) {
+            if !name.trim().is_empty() {
+                entry.name = name.to_string();
+            }
+            entry.dir = dir;
+            entry.board_dir = board;
+            entry.last_seen = now_secs();
+            return entry.clone();
+        }
+        let entry = ProjectEntry {
+            key,
+            name: name.to_string(),
+            dir,
+            board_dir: board,
+            last_seen: now_secs(),
+        };
+        self.projects.push(entry.clone());
+        entry
+    }
+
+    pub fn lookup_cwd(&self, cwd: &Path) -> Option<ProjectEntry> {
+        let cwd_text = cwd.to_string_lossy().to_string();
+        self.projects
+            .iter()
+            .filter(|e| cwd_text == e.dir || cwd_text.starts_with(&format!("{}/", e.dir.trim_end_matches('/'))))
+            .max_by_key(|e| e.dir.len())
+            .cloned()
+    }
+
+    pub fn by_token(&self, token: &str) -> Option<ProjectEntry> {
+        self.projects.iter().find(|e| e.key == token || e.name == token).cloned()
+    }
+}
+
+/// 登記（load→register→save）；註冊表損壞時以空表重建並覆寫，明示於錯誤回傳路徑由呼叫端決定。
+pub fn register_project(name: &str, root: &Path, board_dir: &Path) -> Result<ProjectEntry, String> {
+    let path = projects_registry_path();
+    let mut registry = ProjectRegistry::load(&path).unwrap_or_default();
+    let entry = registry.register(name, root, board_dir);
+    registry.save(&path)?;
+    Ok(entry)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn registry_lookup_and_tokens() {
+        let mut registry = ProjectRegistry::default();
+        let a = registry.register("alpha", Path::new("/work/alpha"), Path::new("/work/alpha/.work-system-rust"));
+        let _b = registry.register("beta", Path::new("/work/alpha/sub"), Path::new("/work/alpha/sub/.work-system-rust"));
+        assert_eq!(registry.lookup_cwd(Path::new("/work/alpha/src/deep")).map(|e| e.name).as_deref(), Some("alpha"));
+        assert_eq!(registry.lookup_cwd(Path::new("/work/alpha/sub/pkg")).map(|e| e.name).as_deref(), Some("beta"), "longest prefix wins");
+        assert!(registry.lookup_cwd(Path::new("/elsewhere")).is_none());
+        assert_eq!(registry.by_token("alpha").map(|e| e.key.clone()), Some(a.key.clone()));
+        assert_eq!(registry.by_token(&a.key).map(|e| e.name).as_deref(), Some("alpha"));
+        assert!(registry.by_token("gamma").is_none());
+        let again = registry.register("", Path::new("/work/alpha"), Path::new("/work/alpha/.work-system-rust"));
+        assert_eq!(again.key, a.key);
+        assert_eq!(registry.projects.len(), 2, "upsert by key, no duplicate");
+    }
+
+    #[test]
+    fn registry_roundtrip_and_missing_file() {
+        let dir = std::env::temp_dir().join(format!("ws-projects-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("projects.json");
+        assert_eq!(ProjectRegistry::load(&path).unwrap().projects.len(), 0, "missing file loads empty");
+        let mut registry = ProjectRegistry::default();
+        registry.register("alpha", Path::new("/work/alpha"), Path::new("/work/alpha/.work-system-rust"));
+        registry.save(&path).unwrap();
+        let loaded = ProjectRegistry::load(&path).unwrap();
+        assert_eq!(loaded.projects.len(), 1);
+        assert_eq!(loaded.projects[0].name, "alpha");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn project_key_stable_for_same_root() {
+        assert_eq!(project_key(Path::new("/work/alpha")), project_key(Path::new("/work/alpha")));
+        assert_ne!(project_key(Path::new("/work/alpha")), project_key(Path::new("/work/beta")));
+        assert_eq!(project_key(Path::new("/work/alpha")).len(), 8);
+    }
+}
