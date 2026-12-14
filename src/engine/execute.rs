@@ -495,7 +495,7 @@ impl Engine {
             };
             for (gstage, gsession, gattempt, gchange) in checks {
                 let caller_fp = self.sessions.get(gsession).cloned().unwrap_or_default();
-                if let Some(reason) = self.capability_refusal(&job.order, gstage, gsession, gattempt, job.command.kind(), gchange, &at, &caller_fp) {
+                if let Some(reason) = self.capability_refusal(&job.order, gstage, gsession, gattempt, job.command.kind(), gchange, at, &caller_fp) {
                     let state = self.order_state(&job.order);
                     state.dedup.insert(job.command_id.clone(), DedupEntry { outcome: Some(reason.clone()), stage: Some(job.command.stage().to_string()) });
                     return Ok(Some(reason));

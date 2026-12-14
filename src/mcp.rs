@@ -205,31 +205,31 @@ fn doctor_report(root: &str) -> String {
         missing.push(".work-system-rust".to_string());
     }
     let journal_path = base.join(".work-system-rust").join("journal.log");
-    if journal_path.is_file() {
-        if let Ok(text) = std::fs::read_to_string(&journal_path) {
-            let mut last = String::new();
-            for (i, line) in text.lines().filter(|l| !l.trim().is_empty()).enumerate() {
-                let ok = (|| {
-                    let v: serde_json::Value = serde_json::from_str(line).ok()?;
-                    let prev = v.get("prev")?.as_str()?;
-                    let hash = v.get("hash")?.as_str()?;
-                    if last.is_empty() {
-                        last = prev.to_string();
-                    }
-                    if prev != last {
-                        return None;
-                    }
-                    if crate::engine::record_hash_raw(line).as_deref() != Some(hash) {
-                        return None;
-                    }
-                    last = hash.to_string();
-                    Some(())
-                })()
-                .is_some();
-                if !ok {
-                    missing.push(format!("journal 斷鏈於第 {} 行", i + 1));
-                    break;
+    if journal_path.is_file()
+        && let Ok(text) = std::fs::read_to_string(&journal_path)
+    {
+        let mut last = String::new();
+        for (i, line) in text.lines().filter(|l| !l.trim().is_empty()).enumerate() {
+            let ok = (|| {
+                let v: serde_json::Value = serde_json::from_str(line).ok()?;
+                let prev = v.get("prev")?.as_str()?;
+                let hash = v.get("hash")?.as_str()?;
+                if last.is_empty() {
+                    last = prev.to_string();
                 }
+                if prev != last {
+                    return None;
+                }
+                if crate::engine::record_hash_raw(line).as_deref() != Some(hash) {
+                    return None;
+                }
+                last = hash.to_string();
+                Some(())
+            })()
+            .is_some();
+            if !ok {
+                missing.push(format!("journal 斷鏈於第 {} 行", i + 1));
+                break;
             }
         }
     }

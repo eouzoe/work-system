@@ -70,7 +70,7 @@ fn journal_fixture_tampered_credential_rejected_both_paths() {
 fn journal_fixture_v1_credential_replays_and_migrates() {
     let journal = include_str!("fixtures/journal/v1-credential.log");
     let dir = fixture_dir("v1", journal);
-    let mut engine = Engine::open_no_sync(&dir, 1_000_000_000).expect("v1 credential line must replay");
+    let engine = Engine::open_no_sync(&dir, 1_000_000_000).expect("v1 credential line must replay");
     drop(engine);
     let n = Engine::migrate_journal(&dir).expect("v1 migrate must succeed");
     assert_eq!(n, 1);

@@ -28,6 +28,7 @@ pub(crate) use actor::QUEUE_CAPACITY;
 
 pub(crate) use auth::{Capability, CapabilityPayload};
 
+#[allow(unused_imports)]
 pub(crate) use store::{epoch_in_ring, epoch_key, hash_v3, record_hash, record_hash_raw, seq_advance, seq_next, sync_dir, CheckpointFile, JournalLine, SavedOrder};
 
 pub(crate) use fold::{DedupEntry, OrderState};
@@ -82,7 +83,7 @@ const ZERO_HASH: &str = "0000000000000000000000000000000000000000000000000000000
 
 
 
-struct ProofOutcome {
+pub(crate) struct ProofOutcome {
     passed: bool,
     quality: Option<crate::orderdef::Quality>,
     failure: Option<FailKind>,

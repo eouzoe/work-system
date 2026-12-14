@@ -886,3 +886,10 @@ title = "chore: sync materializer transforms to split engine modules, add gen13 
 mode = "cherry"
 source = "orxxktptqmqnrxwqzpzrrkpppvqxumnv"
 exception = "Exception: materializer split-sync plus gen13 plan entries lands as one tooling unit (over the 200-line guide)."
+
+[[pr]]
+n = 114
+slug = "final-tree-clippy-clean"
+title = "fix: clear final-tree clippy warnings"
+mode = "cherry"
+source = "mzplwxxzwktnnvqmosyrqyzpyuxrqrwk"
