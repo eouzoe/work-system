@@ -733,6 +733,7 @@ impl Engine {
                 matrix: t.matrix.clone(),
                 waivers: t.waivers.clone(),
                 stage_kind: t.stage_kind.clone(),
+                priority: Some(t.priority),
                 min_execution: t.min_execution,
                 verify_envs: t.verify_envs.clone(),
             }, all_saids)

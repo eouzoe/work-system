@@ -46,6 +46,38 @@ pub struct ChangeDef {
     pub conditions: Vec<String>,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
+pub enum PriorityClass {
+    P0,
+    #[default]
+    P1,
+    P2,
+}
+
+impl PriorityClass {
+    pub fn index(self) -> u8 {
+        match self {
+            PriorityClass::P0 => 0,
+            PriorityClass::P1 => 1,
+            PriorityClass::P2 => 2,
+        }
+    }
+    pub fn from_index(index: u8) -> PriorityClass {
+        match index {
+            0 => PriorityClass::P0,
+            1 => PriorityClass::P1,
+            _ => PriorityClass::P2,
+        }
+    }
+    pub fn as_str(self) -> &'static str {
+        match self {
+            PriorityClass::P0 => "P0",
+            PriorityClass::P1 => "P1",
+            PriorityClass::P2 => "P2",
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct MatrixCell {
     #[serde(default)]
@@ -115,6 +147,8 @@ pub struct StageFormat {
     pub waivers: Vec<Waiver>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stage_kind: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub priority: Option<PriorityClass>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub min_execution: Option<f64>,
     #[serde(default)]
@@ -287,6 +321,18 @@ pub fn effective_stage_kind(stage: &str, format: &StageFormat) -> Option<String>
         "verdict" => Some("verdict".to_string()),
         _ => None,
     }
+}
+
+pub const AGE_WINDOW_SEQ: u64 = 500;
+
+/// 老化：等待窗數把有效類往 P1 拉（上限 P1，永不產生新 P0）。
+pub fn effective_priority(declared: PriorityClass, ready_since_seq: u64, current_seq: u64) -> PriorityClass {
+    if ready_since_seq == 0 || current_seq <= ready_since_seq {
+        return declared;
+    }
+    let windows = (current_seq - ready_since_seq) / AGE_WINDOW_SEQ;
+    let shifted = declared.index().saturating_sub(windows.min(2) as u8);
+    PriorityClass::from_index(shifted.max(1))
 }
 
 pub fn default_min_execution(kind: Option<&str>) -> f64 {

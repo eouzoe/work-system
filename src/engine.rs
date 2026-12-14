@@ -1501,6 +1501,57 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[test]
+    fn priority_inheritance_ready_order_and_aging() {
+        let dir = tmpdir("priority-inherit");
+        let mut engine = Engine::open_memory(&dir, 1_000_000_000).unwrap();
+        let plan_job = |cid: &str, order: &str, stage: &str, priority: Option<crate::orderdef::PriorityClass>| Job {
+            command_id: cid.into(),
+            order: order.into(),
+            command: Command::Plan(PlanCmd {
+                stage: stage.into(),
+                line: "feature".into(),
+                run: "true".into(),
+                outcome: "done".into(),
+                conditions: vec![crate::orderdef::ConditionDef { id: "c1".into(), kind: crate::orderdef::ConditionKind::Example { run: "true".into() } }],
+                deliverables: vec![crate::orderdef::Deliverable { path: "src/lib.rs".into(), conditions: vec!["c1".into()] }],
+                priority,
+                ..Default::default()
+            }),
+        };
+        for job in [
+            plan_job("p1", "900", "s1", Some(crate::orderdef::PriorityClass::P0)),
+            plan_job("p2", "900", "s2", None),
+            plan_job("p3", "900", "s3", Some(crate::orderdef::PriorityClass::P2)),
+            plan_job("p4", "901", "s1", None),
+        ] {
+            let reply = engine.send(job).unwrap();
+            assert!(reply.is_none(), "plan admitted: {reply:?}");
+        }
+        assert_eq!(engine.board("900")["s1"].priority, crate::orderdef::PriorityClass::P0);
+        assert_eq!(engine.board("900")["s2"].priority, crate::orderdef::PriorityClass::P0, "stage inherits order declaration");
+        assert_eq!(engine.board("900")["s3"].priority, crate::orderdef::PriorityClass::P2);
+        assert_eq!(engine.board("901")["s1"].priority, crate::orderdef::PriorityClass::P1, "undeclared order defaults P1");
+        assert_eq!(
+            engine.ready_lines(""),
+            vec!["900:s1 ready".to_string(), "900:s2 ready".to_string(), "901:s1 ready".to_string(), "900:s3 ready".to_string()],
+            "ready order = (priority, ready_since_seq, order, stage)"
+        );
+        // 老化：P2 段等待一窗後有效類升至 P1（上限，不產生新 P0）。
+        let s3_since = engine.board("900")["s3"].ready_since_seq;
+        assert!(s3_since > 0);
+        assert_eq!(
+            crate::orderdef::effective_priority(crate::orderdef::PriorityClass::P2, s3_since, s3_since + crate::orderdef::AGE_WINDOW_SEQ),
+            crate::orderdef::PriorityClass::P1
+        );
+        assert_eq!(
+            crate::orderdef::effective_priority(crate::orderdef::PriorityClass::P2, s3_since, s3_since + 3 * crate::orderdef::AGE_WINDOW_SEQ),
+            crate::orderdef::PriorityClass::P1,
+            "aging never creates P0"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     fn ratchet_engine_memory(tag: &str) -> Engine {
         let dir = tmpdir(tag);
         let mut engine = Engine::open_memory(&dir, 1_000_000_000).unwrap();

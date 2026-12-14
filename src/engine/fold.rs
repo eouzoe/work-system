@@ -11,6 +11,7 @@ pub(crate) struct OrderState {
     pub(crate) dependents: HashMap<String, HashSet<String>>,
     pub(crate) settled_ids: HashSet<String>,
     pub(crate) stamp_line: Option<String>,
+    pub(crate) stamp_priority: Option<crate::orderdef::PriorityClass>,
     pub(crate) stamp_title: Option<String>,
     pub(crate) stages: BTreeMap<String, Task>,
     pub(crate) version: u64,
@@ -25,6 +26,7 @@ impl OrderState {
             dependents: HashMap::new(),
             settled_ids: HashSet::new(),
             stamp_line: None,
+            stamp_priority: None,
             stamp_title: None,
             stages: BTreeMap::new(),
             version: 0,
@@ -33,6 +35,9 @@ impl OrderState {
         }
     }
     pub(crate) fn rebuild_indexes(&mut self) {
+        if self.stamp_priority.is_none() {
+            self.stamp_priority = self.stages.values().next().map(|t| t.priority);
+        }
         self.stamp_title = self.stages.values().find_map(|t| t.order_title.clone());
         self.stamp_line = self.stages.values().find_map(|t| t.order_line.clone());
         self.settled_ids = self
@@ -122,6 +127,7 @@ impl Engine {
                     matrix: p.matrix.clone(),
                     waivers: p.waivers.clone(),
                     stage_kind: p.stage_kind.clone(),
+                    priority: p.priority,
                     min_execution: p.min_execution,
                     verify_envs: p.verify_envs.clone(),
                 };
@@ -145,6 +151,10 @@ impl Engine {
                 task.min_execution = p.min_execution;
                 task.verify_envs = p.verify_envs.clone();
                 task.touches_undeclared = p.touches_undeclared;
+                if p.priority.is_some() && state.stamp_priority.is_none() {
+                    state.stamp_priority = p.priority;
+                }
+                task.priority = p.priority.or(state.stamp_priority).unwrap_or_default();
                 task.line = p.line.clone();
                 task.run = p.run.clone();
                 task.outcome = p.outcome.clone();

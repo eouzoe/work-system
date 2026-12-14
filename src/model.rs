@@ -62,6 +62,10 @@ pub struct Task {
     pub verify_envs: Vec<crate::orderdef::EnvDecl>,
     #[serde(default)]
     pub touches_undeclared: bool,
+    #[serde(default)]
+    pub priority: crate::orderdef::PriorityClass,
+    #[serde(default)]
+    pub ready_since_seq: u64,
 }
 
 impl Task {
@@ -96,6 +100,8 @@ impl Task {
             min_execution: None,
             verify_envs: Vec::new(),
             touches_undeclared: false,
+            priority: crate::orderdef::PriorityClass::P1,
+            ready_since_seq: 0,
         }
     }
     pub fn tries(&self) -> u32 {

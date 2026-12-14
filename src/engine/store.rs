@@ -355,12 +355,20 @@ impl Engine {
                     let command = Command::from_kind_str(&kind, input.clone())
                         .ok_or_else(|| KernelError::Refusal(Refusal::UnknownCommand { kind: kind.clone() }))?;
                     let plan_saids: Option<Vec<String>> = if let Command::Plan(pc) = &command { Some(pc.said.clone()) } else { None };
+                    let pre_ready = self.orders.get(&order).and_then(|s| s.stages.get(command.stage())).map(|t| t.state);
                     let state = self.order_state(&order);
                     Self::apply_fold(state, &command, &at).map_err(KernelError::Refusal)?;
                     state.version += 1;
                     state.dedup.insert(command_id, DedupEntry { outcome: None, stage: Some(command.stage().to_string()) });
                     if let Some(saids) = plan_saids {
                         self.mark_said_ordered(&saids);
+                    }
+                    if pre_ready != Some(crate::transitions::TaskState::Ready)
+                        && let Some(s) = self.orders.get_mut(&order)
+                        && let Some(t) = s.stages.get_mut(command.stage())
+                        && t.state == crate::transitions::TaskState::Ready
+                    {
+                        t.ready_since_seq = seq;
                     }
                     if matches!(kind.as_str(), "CommitChange" | "HandIn" | "ReleaseStage") {
                         let key = format!("{}:{}", order, input.stage);
@@ -467,6 +475,7 @@ impl Engine {
                 let command = Command::from_kind_str(&record.kind, input.clone())
                     .ok_or_else(|| KernelError::Refusal(Refusal::UnknownCommand { kind: record.kind.clone() }))?;
                 let plan_saids: Option<Vec<String>> = if let Command::Plan(pc) = &command { Some(pc.said.clone()) } else { None };
+                let pre_ready = self.orders.get(&record.order).and_then(|s| s.stages.get(command.stage())).map(|t| t.state);
                 let state = self.order_state(&record.order);
                 Self::apply_fold(state, &command, &record.at).map_err(KernelError::Refusal)?;
                 state.version += 1;
@@ -474,6 +483,13 @@ impl Engine {
                 state.dedup.insert(record.command_id.clone(), DedupEntry { outcome: None, stage: Some(replay_stage) });
                 if let Some(saids) = plan_saids {
                     self.mark_said_ordered(&saids);
+                }
+                if pre_ready != Some(crate::transitions::TaskState::Ready)
+                    && let Some(s) = self.orders.get_mut(&record.order)
+                    && let Some(t) = s.stages.get_mut(command.stage())
+                    && t.state == crate::transitions::TaskState::Ready
+                {
+                    t.ready_since_seq = record.seq;
                 }
                 if matches!(record.kind.as_str(), "CommitChange" | "HandIn" | "ReleaseStage") {
                     let key = format!("{}:{}", record.order, input.stage);

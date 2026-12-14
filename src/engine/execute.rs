@@ -137,6 +137,11 @@ impl Engine {
                 }
             }
         }
+        let pre_ready_state = self
+            .orders
+            .get(&job.order)
+            .and_then(|s| s.stages.get(job.command.stage()))
+            .map(|t| t.state);
         let fold_result = {
             let state = self.order_state(&job.order);
             Self::apply_fold(state, &job.command, &at)
@@ -147,6 +152,21 @@ impl Engine {
             state.dedup.insert(job.command_id.clone(), DedupEntry { outcome: Some(rendered.clone()), stage: Some(job.command.stage().to_string()) });
             self.maybe_gate_debt(&job.order.clone(), &refusal);
             return Ok(Some(rendered));
+        }
+        {
+            let stage_name = job.command.stage().to_string();
+            let now_ready = self
+                .orders
+                .get(&job.order)
+                .and_then(|s| s.stages.get(&stage_name))
+                .map(|t| t.state)
+                == Some(crate::transitions::TaskState::Ready);
+            if now_ready && pre_ready_state != Some(crate::transitions::TaskState::Ready)
+                && let Some(state) = self.orders.get_mut(&job.order)
+                && let Some(task) = state.stages.get_mut(&stage_name)
+            {
+                task.ready_since_seq = self.seq + 1;
+            }
         }
         if let Command::Plan(pc) = &job.command {
             let saids = pc.said.clone();
@@ -543,16 +563,21 @@ impl Engine {
     }
 
     pub fn ready_lines(&mut self, line: &str) -> Vec<String> {
-        let mut out = Vec::new();
+        let mut rows: Vec<(crate::orderdef::PriorityClass, u64, String, String)> = Vec::new();
         for order in self.order_ids() {
             let board = self.board(&order);
             for t in board.values() {
                 if t.state.as_str() == "ready" && (line.is_empty() || t.line == line) {
-                    out.push(format!("{order}:{} ready", t.id));
+                    rows.push((self.effective_priority(t), t.ready_since_seq, order.clone(), t.id.clone()));
                 }
             }
         }
-        out
+        rows.sort();
+        rows.iter().map(|(_, _, order, stage)| format!("{order}:{stage} ready")).collect()
+    }
+
+    pub(crate) fn effective_priority(&self, task: &Task) -> crate::orderdef::PriorityClass {
+        crate::orderdef::effective_priority(task.priority, task.ready_since_seq, self.seq)
     }
 
     pub fn stats(&self) -> (u64, usize, usize, String) {
