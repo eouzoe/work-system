@@ -44,7 +44,7 @@ pub(crate) struct CheckpointFile {
     pub(crate) sealed: Vec<SavedSealed>,
     #[serde(default)]
     pub(crate) baselines: Vec<SavedBaseline>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) gate_debts: Vec<crate::orderdef::GateDebt>,
 }
 

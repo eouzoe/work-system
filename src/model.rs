@@ -4,6 +4,18 @@ use std::collections::{BTreeMap, HashSet};
 
 pub const MAX_ATTEMPTS: u32 = 3;
 
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
+fn is_zero_u64(value: &u64) -> bool {
+    *value == 0
+}
+
+fn is_default_priority(value: &crate::orderdef::PriorityClass) -> bool {
+    *value == crate::orderdef::PriorityClass::P1
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Event {
     pub at: String,
@@ -52,21 +64,21 @@ pub struct Task {
     pub metric_dirs: BTreeMap<String, crate::orderdef::Direction>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stage_kind: Option<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub matrix: Vec<crate::orderdef::MatrixCell>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub waivers: Vec<crate::orderdef::Waiver>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub min_execution: Option<f64>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub verify_envs: Vec<crate::orderdef::EnvDecl>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "is_false")]
     pub touches_undeclared: bool,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "is_default_priority")]
     pub priority: crate::orderdef::PriorityClass,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
     pub ready_since_seq: u64,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "is_false")]
     pub p0_pending: bool,
 }
 
