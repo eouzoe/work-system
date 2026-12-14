@@ -29,7 +29,7 @@ fn flush_pending_jobs(core: &mut Engine, pending: &mut Vec<(Job, JobReply)>) {
     if pending.is_empty() {
         return;
     }
-    let taken: Vec<(Job, JobReply)> = pending.drain(..).collect();
+    let taken: Vec<(Job, JobReply)> = std::mem::take(pending);
     let (jobs, replies): (Vec<Job>, Vec<JobReply>) = taken.into_iter().unzip();
     let results = core.send_batch(jobs);
     core.jobs_done += results.len() as u64;

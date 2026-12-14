@@ -1693,7 +1693,7 @@ mod tests {
     #[test]
     fn actor_drain_reorders_by_priority_and_counts_throughput() {
         let dir = tmpdir("actor-drain");
-        let handle = EngineHandle::open_no_sync(&dir, 1_000_000_000).unwrap();
+        let mut handle = EngineHandle::open_no_sync(&dir, 1_000_000_000).unwrap();
         let plan_job = |cid: &str, order: &str, stage: &str, priority: Option<crate::orderdef::PriorityClass>| Job {
             command_id: cid.into(),
             order: order.into(),
