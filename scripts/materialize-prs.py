@@ -983,42 +983,52 @@ def _dedupe_literal_fields(text, marker):
     return "".join(out)
 
 
-def _fix_dedup_entry_shape(work: Path):
+def _engine_files(work: Path):
+    files = []
     gp = work / "src/engine.rs"
-    if not gp.exists():
-        return
-    txt = gp.read_text(encoding="utf-8")
-    for var in ("rendered", "reason"):
-        old = f"state.dedup.insert(job.command_id.clone(), Some({var}.clone()));"
-        new = f"state.dedup.insert(job.command_id.clone(), DedupEntry {{ outcome: Some({var}.clone()), stage: Some(job.command.stage().to_string()) }});"
-        txt = txt.replace(old, new)
-    txt = txt.replace(
-        "state.dedup.insert(job.command_id.clone(), None);",
-        "state.dedup.insert(job.command_id.clone(), DedupEntry { outcome: None, stage: Some(job.command.stage().to_string()) });",
-    )
-    txt = txt.replace(
-        "state.dedup.insert(command_id, None);",
-        "state.dedup.insert(command_id, DedupEntry { outcome: None, stage: Some(command.stage().to_string()) });",
-    )
-    txt = txt.replace(
-        "dedup.insert(key, None);",
-        "dedup.insert(key, DedupEntry { outcome: None, stage: None });",
-    )
-    txt = txt.replace(
-        ".map(|k| (k, None))",
-        ".map(|k| (k, DedupEntry { outcome: None, stage: None }))",
-    )
-    assert "dedup.insert(job.command_id.clone(), Some(" not in txt, "stale dedup insert shape remains"
-    assert "dedup.insert(key, None)" not in txt, "stale dedup restore shape remains"
-    assert "dedup.insert(command_id, None)" not in txt, "stale dedup replay shape remains"
-    gp.write_text(txt, encoding="utf-8")
+    if gp.exists():
+        files.append(gp)
+    edir = work / "src/engine"
+    if edir.is_dir():
+        files.extend(sorted(edir.glob("*.rs")))
+    return files
+
+
+def _engine_union_text(work: Path) -> str:
+    return "\n".join(fp.read_text(encoding="utf-8") for fp in _engine_files(work))
+
+
+def _fix_dedup_entry_shape(work: Path):
+    for gp in _engine_files(work):
+        txt = gp.read_text(encoding="utf-8")
+        for var in ("rendered", "reason"):
+            old = f"state.dedup.insert(job.command_id.clone(), Some({var}.clone()));"
+            new = f"state.dedup.insert(job.command_id.clone(), DedupEntry {{ outcome: Some({var}.clone()), stage: Some(job.command.stage().to_string()) }});"
+            txt = txt.replace(old, new)
+        txt = txt.replace(
+            "state.dedup.insert(job.command_id.clone(), None);",
+            "state.dedup.insert(job.command_id.clone(), DedupEntry { outcome: None, stage: Some(job.command.stage().to_string()) });",
+        )
+        txt = txt.replace(
+            "state.dedup.insert(command_id, None);",
+            "state.dedup.insert(command_id, DedupEntry { outcome: None, stage: Some(command.stage().to_string()) });",
+        )
+        txt = txt.replace(
+            "dedup.insert(key, None);",
+            "dedup.insert(key, DedupEntry { outcome: None, stage: None });",
+        )
+        txt = txt.replace(
+            ".map(|k| (k, None))",
+            ".map(|k| (k, DedupEntry { outcome: None, stage: None }))",
+        )
+        gp.write_text(txt, encoding="utf-8")
+    union = _engine_union_text(work)
+    assert "dedup.insert(job.command_id.clone(), Some(" not in union, "stale dedup insert shape remains"
+    assert "dedup.insert(key, None)" not in union, "stale dedup restore shape remains"
+    assert "dedup.insert(command_id, None)" not in union, "stale dedup replay shape remains"
 
 
 def fix_checkpoint_digest_tail(work: Path):
-    gp = work / "src/engine.rs"
-    if not gp.exists():
-        return
-    txt = gp.read_text(encoding="utf-8")
     broken = """                if expect != cp.digest {
                     return Err(KernelError::Checkpoint(IoFailure::message(
                         "checkpoint digest mismatch".to_string(),
@@ -1026,12 +1036,14 @@ def fix_checkpoint_digest_tail(work: Path):
                     let legacy_ok = cp.baselines.is_empty()"""
     fixed = """                if expect != cp.digest {
                     let legacy_ok = cp.baselines.is_empty()"""
-    if broken in txt:
-        gp.write_text(txt.replace(broken, fixed, 1), encoding="utf-8")
-    elif fixed in txt:
-        return
-    elif "let legacy_ok" in txt:
-        assert False, "checkpoint digest tail shape mismatch (fix_checkpoint_digest_tail)"
+    for gp in _engine_files(work):
+        txt = gp.read_text(encoding="utf-8")
+        if broken in txt:
+            gp.write_text(txt.replace(broken, fixed, 1), encoding="utf-8")
+        elif fixed in txt:
+            continue
+        elif "let legacy_ok" in txt:
+            assert False, "checkpoint digest tail shape mismatch (fix_checkpoint_digest_tail)"
 
 
 LICENSE_TEXT = """MIT License
@@ -1093,8 +1105,8 @@ def fix_clippy_sweep(work: Path, n: int = 0):
         assert nested not in txt, "mmaplog nested limit gate remains (fix_clippy_sweep)"
         if txt != orig_txt:
             mp.write_text(txt, encoding="utf-8")
-    gp = work / "src/engine.rs"
-    if gp.exists():
+    _union_calls = _engine_union_text(work)
+    for gp in _engine_files(work):
         txt = gp.read_text(encoding="utf-8")
         lines = txt.splitlines()
         for i, l in enumerate(lines):
@@ -1190,8 +1202,7 @@ def fix_clippy_sweep(work: Path, n: int = 0):
                         break
                 if j < 0:
                     break
-                outside_lines = [ol for ol in lines[:i] + lines[j + 1:] if not ol.lstrip().startswith("fn " + dead_name + "(")]
-                outside = chr(10).join(outside_lines)
+                outside = chr(10).join(ol for ol in _union_calls.splitlines() if not ol.lstrip().startswith("fn " + dead_name + "("))
                 calls = len(re.findall(r"(?<![\w:])" + dead_name + r"\(", outside))
                 if calls == 0:
                     del lines[i:j + 1]
@@ -1377,7 +1388,7 @@ def fix_clippy_sweep(work: Path, n: int = 0):
     if mcp_path.exists():
         mtxt = mcp_path.read_text(encoding="utf-8")
         orig_mtxt = mtxt
-        engine_txt = gp.read_text(encoding="utf-8") if gp.exists() else ""
+        engine_txt = _engine_union_text(work)
         if "touches" in _struct_field_names(engine_txt, "PlanCmd"):
             plan_broken = """            Command::Plan(PlanCmd {
                 stage: p.stage,
@@ -1564,13 +1575,18 @@ def fix_clippy_sweep(work: Path, n: int = 0):
 
 
 def fix_security2_fields(work: Path):
-    gp = work / "src/engine.rs"
-    if not gp.exists():
+    files = _engine_files(work)
+    if not files:
         return
-    txt = gp.read_text(encoding="utf-8")
-    txt = _dedupe_struct_fields(txt, "CheckpointFile")
-    txt = _dedupe_struct_fields(txt, "Engine")
-    engine_fields = _struct_field_names(txt, "Engine")
+    union = _engine_union_text(work)
+    for fp in files:
+        ftext = fp.read_text(encoding="utf-8")
+        orig = ftext
+        ftext = _dedupe_struct_fields(ftext, "CheckpointFile")
+        ftext = _dedupe_struct_fields(ftext, "Engine")
+        if ftext != orig:
+            fp.write_text(ftext, encoding="utf-8")
+    engine_fields = _struct_field_names(union, "Engine")
     engine_required = []
     if "epoch" in engine_fields:
         engine_required.append("epoch: 0")
@@ -1582,9 +1598,7 @@ def fix_security2_fields(work: Path):
         engine_required.append("sessions: BTreeMap::new()")
     if "session_signers" in engine_fields:
         engine_required.append("session_signers: HashMap::new()")
-    txt = _ensure_literal_fields(txt, r"let mut engine = Engine \{", engine_required)
-    txt = _ensure_literal_fields(txt, r"Engine \{\s*\n\s*baselines:", engine_required)
-    cp_fields = _struct_field_names(txt, "CheckpointFile")
+    cp_fields = _struct_field_names(union, "CheckpointFile")
     cp_required = []
     if "epoch" in cp_fields:
         cp_required.append("epoch: self.epoch")
@@ -1596,30 +1610,37 @@ def fix_security2_fields(work: Path):
         cp_required.append("credential_epoch: self.credential_epoch")
     if "sealed" in cp_fields:
         cp_required.append("sealed: self.sealed.iter().map(|((order, stage, _), commit)| SavedSealed { order: order.clone(), stage: stage.clone(), commit: commit.clone() }).collect()")
-    txt = _ensure_literal_fields(txt, r"let mut cp = CheckpointFile \{", cp_required)
-    txt = _dedupe_literal_fields(txt, r"let mut cp = CheckpointFile \{")
-    if "epoch" in _struct_field_names(txt, "JournalLine"):
-        txt = _ensure_literal_fields(txt, r"JournalLine \{", ["epoch: 0"])
-    txt = txt.replace(
-        "        handle.close().unwrap();\n    #[test]\n    fn prove_sandbox_blocks_escape_write",
-        "        handle.close().unwrap();\n    }\n\n    #[test]\n    fn prove_sandbox_blocks_escape_write",
-    )
-    txt = txt.replace(
-        'assert!(engine.stats().3.contains("s1"), "prove failure visible in stats");\n    #[test]\n    fn prove_sandbox_blocks_escape_write',
-        'assert!(engine.stats().3.contains("s1"), "prove failure visible in stats");\n    }\n\n    #[test]\n    fn prove_sandbox_blocks_escape_write',
-    )
-    txt = txt.replace(
-        "Ok(Envelope::ProofDone { order, stage, session, attempt, passed, quality })",
-        "Ok(Envelope::ProofDone { order, stage, session, attempt, passed, quality, .. })",
-    )
-    txt = txt.replace(
-        "engine.on_proof_done(&order, &stage, &session, attempt, passed, quality);",
-        "engine.on_proof_done(&order, &stage, &session, attempt, ProofOutcome { passed, quality, failure: None, failure_reason: String::new() });",
-    )
-    gp.write_text(txt, encoding="utf-8")
-    offer_fields = _struct_field_names(txt, "OfferCmd")
-    accept_fields = _struct_field_names(txt, "AcceptCmd")
-    plan_fields = _struct_field_names(txt, "PlanCmd")
+    has_journal_epoch = "epoch" in _struct_field_names(union, "JournalLine")
+    for fp in files:
+        txt = fp.read_text(encoding="utf-8")
+        orig = txt
+        txt = _ensure_literal_fields(txt, r"let mut engine = Engine \{", engine_required)
+        txt = _ensure_literal_fields(txt, r"Engine \{\s*\n\s*baselines:", engine_required)
+        txt = _ensure_literal_fields(txt, r"let mut cp = CheckpointFile \{", cp_required)
+        txt = _dedupe_literal_fields(txt, r"let mut cp = CheckpointFile \{")
+        if has_journal_epoch:
+            txt = _ensure_literal_fields(txt, r"JournalLine \{", ["epoch: 0"])
+        txt = txt.replace(
+            "        handle.close().unwrap();\n    #[test]\n    fn prove_sandbox_blocks_escape_write",
+            "        handle.close().unwrap();\n    }\n\n    #[test]\n    fn prove_sandbox_blocks_escape_write",
+        )
+        txt = txt.replace(
+            'assert!(engine.stats().3.contains("s1"), "prove failure visible in stats");\n    #[test]\n    fn prove_sandbox_blocks_escape_write',
+            'assert!(engine.stats().3.contains("s1"), "prove failure visible in stats");\n    }\n\n    #[test]\n    fn prove_sandbox_blocks_escape_write',
+        )
+        txt = txt.replace(
+            "Ok(Envelope::ProofDone { order, stage, session, attempt, passed, quality })",
+            "Ok(Envelope::ProofDone { order, stage, session, attempt, passed, quality, .. })",
+        )
+        txt = txt.replace(
+            "engine.on_proof_done(&order, &stage, &session, attempt, passed, quality);",
+            "engine.on_proof_done(&order, &stage, &session, attempt, ProofOutcome { passed, quality, failure: None, failure_reason: String::new() });",
+        )
+        if txt != orig:
+            fp.write_text(txt, encoding="utf-8")
+    offer_fields = _struct_field_names(union, "OfferCmd")
+    accept_fields = _struct_field_names(union, "AcceptCmd")
+    plan_fields = _struct_field_names(union, "PlanCmd")
     command_fields = ["pubkey: String::new()", "sig: String::new()"] if "pubkey" in offer_fields else []
     accept_required = list(command_fields)
     if "sealed" in accept_fields:
@@ -1627,10 +1648,7 @@ def fix_security2_fields(work: Path):
     plan_required = ["session: String::new()", "pubkey: String::new()", "sig: String::new()"] if "session" in plan_fields else []
     for base in ["src", "tests"]:
         for rs_path in sorted((work / base).rglob("*.rs")):
-            if rs_path == gp:
-                body = gp.read_text(encoding="utf-8")
-            else:
-                body = rs_path.read_text(encoding="utf-8")
+            body = rs_path.read_text(encoding="utf-8")
             original = body
             body = _ensure_literal_fields(body, r"\bJob \{", ['order: "900".into()'])
             if command_fields:
@@ -1642,7 +1660,6 @@ def fix_security2_fields(work: Path):
                 body = _ensure_literal_fields(body, r"\bPlanCmd \{", plan_required)
             if body != original:
                 rs_path.write_text(body, encoding="utf-8")
-
 
 _ENGINE_FIELD_DEFAULTS = {
     "broken": "None",
@@ -1667,6 +1684,9 @@ _ENGINE_FIELD_DEFAULTS = {
     "session_signers": "HashMap::new()",
     "credential_epoch": "0",
     "sealed": "BTreeMap::new()",
+    "proving": "HashSet::new()",
+    "prove_timeout": "std::time::Duration::from_secs(120)",
+    "baseline_seqs": "HashMap::new()",
 }
 
 
@@ -1710,22 +1730,27 @@ def _verify_replay_fn_text(txt):
     )
 
 
-def _inject_verify_replay(txt):
-    if "fn blank" in txt or "self.verify_replay(&job.order)?" not in txt:
-        return txt
-    fn_text = _verify_replay_fn_text(txt)
-    start = txt.find("    pub fn verify_replay")
-    if start >= 0:
-        brace = txt.index("{", start)
-        end = _matching_brace(txt, brace)
-        if end < 0:
-            return txt
-        return txt[:start] + fn_text + txt[end + 1:]
-    anchor = txt.find("\n    fn mint_capability")
-    if anchor < 0:
-        return txt
-    return txt[:anchor] + "\n" + fn_text + txt[anchor:]
-
+def _inject_verify_replay_union(work: Path):
+    union = _engine_union_text(work)
+    if "fn blank" in union or "self.verify_replay(&job.order)?" not in union:
+        return
+    fn_text = _verify_replay_fn_text(union)
+    for gp in _engine_files(work):
+        txt = gp.read_text(encoding="utf-8")
+        start = txt.find("    pub fn verify_replay")
+        if start >= 0:
+            brace = txt.index("{", start)
+            end = _matching_brace(txt, brace)
+            if end < 0:
+                return
+            gp.write_text(txt[:start] + fn_text + txt[end + 1:], encoding="utf-8")
+            return
+    for gp in _engine_files(work):
+        txt = gp.read_text(encoding="utf-8")
+        anchor = txt.find("\n    fn mint_capability")
+        if anchor >= 0:
+            gp.write_text(txt[:anchor] + "\n" + fn_text + txt[anchor:], encoding="utf-8")
+            return
 
 def _archive_gate_spans(lines):
     spans = []
@@ -1777,14 +1802,14 @@ def _restore_accept_close(txt):
     return "".join(lines)
 
 
-def _normalize_archive_gate(txt):
+def _normalize_archive_gate(txt, dedup_struct=None):
     lines = txt.splitlines(keepends=True)
     spans = _archive_gate_spans(lines)
     if not spans:
         return txt
     insert_line = (
         "            state.dedup.insert(job.command_id.clone(), DedupEntry { outcome: Some(reason.clone()), stage: Some(job.command.stage().to_string()) });\n"
-        if "struct DedupEntry" in txt
+        if ("struct DedupEntry" in txt if dedup_struct is None else dedup_struct)
         else "            state.dedup.insert(job.command_id.clone(), Some(reason.clone()));\n"
     )
     canonical = (
@@ -1970,49 +1995,53 @@ def _fix_queue_full_test(work: Path):
     gp.write_text(txt, encoding="utf-8")
 
 def fix_kani_fields(work: Path):
-    gp = work / "src/engine.rs"
-    if not gp.exists():
+    union = _engine_union_text(work)
+    if not union:
         return
-    txt = gp.read_text(encoding="utf-8")
-    if "pub fn seq_advance" in txt:
-        txt = txt.replace(
-            "self.seq = self.seq.max(record.seq);",
-            "let (_, next_seq) = seq_advance(self.seq, record.seq, checkpoint_seq);\n            self.seq = next_seq;",
-        )
-        txt = txt.replace(
-            "self.seq = self.seq.max(seq);",
-            "let (_, next_seq) = seq_advance(self.seq, seq, checkpoint_seq);\n                self.seq = next_seq;",
-        )
-    if "fn seq_next" in txt:
-        txt = txt.replace("self.seq += 1;", "self.next_seq();")
-    if "classify_send" in txt:
-        queue_full = (
-            'KernelError::QueueFull(IoFailure::message("engine mailbox is full".to_string()))'
-            if "QueueFull(IoFailure" in txt
-            else "KernelError::QueueFull"
-        )
-        call_start = txt.find("    fn call<T>")
-        call_end = txt.find("    fn call_blocking", call_start)
-        if call_start >= 0 and call_end > call_start:
-            replacement = (
-                "    fn call<T>(&self, make: impl FnOnce(std::sync::mpsc::Sender<T>) -> Envelope) -> Result<T, KernelError> {\n"
-                "        let (tx, rx) = std::sync::mpsc::channel();\n"
-                "        match classify_send(self.sender.try_send(make(tx))) {\n"
-                "            SendOutcome::Sent => {}\n"
-                f"            SendOutcome::Full(_) => return Err({queue_full}),\n"
-                "            SendOutcome::Disconnected => {\n"
-                '                return Err(KernelError::Broken(IoFailure::message("engine actor stopped".to_string())));\n'
-                "            }\n"
-                "        }\n"
-                "        rx.recv()\n"
-                '            .map_err(|_| KernelError::Broken(IoFailure::message("engine actor stopped".to_string())))\n'
-                "    }\n"
-                "\n"
+    dedup_struct = "struct DedupEntry" in union
+    for gp in _engine_files(work):
+        txt = gp.read_text(encoding="utf-8")
+        orig = txt
+        if "pub fn seq_advance" in union:
+            txt = txt.replace(
+                "self.seq = self.seq.max(record.seq);",
+                "let (_, next_seq) = seq_advance(self.seq, record.seq, checkpoint_seq);\n            self.seq = next_seq;",
             )
-            txt = txt[:call_start] + replacement + txt[call_end:]
-    txt = _normalize_archive_gate(txt)
-    txt = _inject_verify_replay(txt)
-    gp.write_text(txt, encoding="utf-8")
+            txt = txt.replace(
+                "self.seq = self.seq.max(seq);",
+                "let (_, next_seq) = seq_advance(self.seq, seq, checkpoint_seq);\n                self.seq = next_seq;",
+            )
+        if "fn seq_next" in union:
+            txt = txt.replace("self.seq += 1;", "self.next_seq();")
+        if "classify_send" in union:
+            queue_full = (
+                'KernelError::QueueFull(IoFailure::message("engine mailbox is full".to_string()))'
+                if "QueueFull(IoFailure" in union
+                else "KernelError::QueueFull"
+            )
+            call_start = txt.find("    fn call<T>")
+            call_end = txt.find("    fn call_blocking", call_start)
+            if call_start >= 0 and call_end > call_start:
+                replacement = (
+                    "    fn call<T>(&self, make: impl FnOnce(std::sync::mpsc::Sender<T>) -> Envelope) -> Result<T, KernelError> {\n"
+                    "        let (tx, rx) = std::sync::mpsc::channel();\n"
+                    "        match classify_send(self.sender.try_send(make(tx))) {\n"
+                    "            SendOutcome::Sent => {}\n"
+                    f"            SendOutcome::Full(_) => return Err({queue_full}),\n"
+                    "            SendOutcome::Disconnected => {\n"
+                    '                return Err(KernelError::Broken(IoFailure::message("engine actor stopped".to_string())));\n'
+                    "            }\n"
+                    "        }\n"
+                    "        rx.recv()\n"
+                    '            .map_err(|_| KernelError::Broken(IoFailure::message("engine actor stopped".to_string())))\n'
+                    "    }\n"
+                    "\n"
+                )
+                txt = txt[:call_start] + replacement + txt[call_end:]
+        txt = _normalize_archive_gate(txt, dedup_struct)
+        if txt != orig:
+            gp.write_text(txt, encoding="utf-8")
+    _inject_verify_replay_union(work)
     mp = work / "src/mmaplog.rs"
     if mp.exists():
         mtxt = mp.read_text(encoding="utf-8")
@@ -2027,7 +2056,6 @@ def fix_kani_fields(work: Path):
             mtxt = mtxt.replace(misplaced_block, "", 1)
             mtxt = mtxt.replace(first_binding, "", 1)
             mp.write_text(mtxt, encoding="utf-8")
-
 
 def fix_queuefull_dup(work: Path):
     ep = work / "src/errors.rs"
@@ -2195,7 +2223,7 @@ def build(ctx: Ctx, plan):
         if mode == "builtin" and e["source"] == "cwd-test":
             builtin_cwd_test(ctx.work)
         if (e.get("builtin") or "") == "collapse-archive":
-            ep = ctx.work / "src/engine.rs"
+          for ep in _engine_files(ctx.work):
             txt = ep.read_text(encoding="utf-8")
             pat = re.compile(
                 r"        if matches!\(job\.command, Command::Archive\(_\)\) \{\n"
@@ -2213,6 +2241,14 @@ def build(ctx: Ctx, plan):
                         "            && let Some(reason) = self.verify_replay(&job.order)?\n"
                         "        {\n" + dedented + "\n        }\n")
                 ep.write_text(txt[: m.start()] + repl + txt[m.end():], encoding="utf-8")
+        if e["n"] >= 109:
+            for rel in ("tests/fixtures/dec13-v2-journal.log", "tests/fixtures/journal/v1-credential.log", "tests/fixtures/journal/v3-epoch1-plan.log"):
+                src_fp = ctx.repo / rel
+                if src_fp.exists():
+                    dst_fp = ctx.work / rel
+                    dst_fp.parent.mkdir(parents=True, exist_ok=True)
+                    if not dst_fp.exists():
+                        dst_fp.write_bytes(src_fp.read_bytes())
         if e["n"] == 51:
             fix_prove_error_stats(ctx.work)
         if e["n"] == 59:
@@ -2241,14 +2277,11 @@ def build(ctx: Ctx, plan):
             trailing += strip_rs(ctx.work / "tests")
         trailing_all += [f"pr{e['n']:02d}:{t}" for t in trailing]
         if e["n"] >= 24:
-            ep = ctx.work / "src/engine.rs"
-            if ep.exists():
-                txt = ep.read_text(encoding="utf-8")
-                txt = _normalize_archive_gate(txt)
-                ep.write_text(txt, encoding="utf-8")
-                assert "self.verify_replay(&job.order)?" in txt, f"pr{e['n']:02d}: archive gate call missing after normalization"
-                assert "pub fn verify_replay" in txt, f"pr{e['n']:02d}: verify_replay fn missing after injection"
-                glines = txt.splitlines()
+            union = _engine_union_text(ctx.work)
+            assert "self.verify_replay(&job.order)?" in union, f"pr{e['n']:02d}: archive gate call missing after normalization"
+            assert "pub fn verify_replay" in union, f"pr{e['n']:02d}: verify_replay fn missing after injection"
+            for ep in _engine_files(ctx.work):
+                glines = ep.read_text(encoding="utf-8").splitlines()
                 for gi, gl in enumerate(glines):
                     if "if matches!(job.command, Command::Archive(_))" in gl and gl.rstrip().endswith("{"):
                         window = glines[gi + 1:gi + 5]

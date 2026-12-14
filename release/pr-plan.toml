@@ -784,3 +784,105 @@ title = "fix: stage landlock degradation on create failure and absolutize engine
 mode = "cherry"
 source = "kqlmnwuxkoroxloyzrrsmywpwxmtxwuz"
 exception = "Exception: staged landlock degradation plus split step 1 prove move lands as one unit (over the 200-line guide)."
+
+[[pr]]
+n = 101
+slug = "split-command-dtos"
+title = "refactor: move command DTOs into engine/command.rs (split step 3)"
+mode = "cherry"
+source = "prulymmmnlomylvnykxrzonlyvopllvo"
+exception = "Exception: engine split step 3 (command DTO move) lands as one unit (over the 200-line guide)."
+
+[[pr]]
+n = 102
+slug = "split-fold"
+title = "refactor: move fold into engine/fold.rs (split step 4)"
+mode = "cherry"
+source = "ryqsqmpmszltqlnlpkrsxmwxnvyxzwon"
+exception = "Exception: engine split step 4 (fold move) lands as one unit (over the 200-line guide)."
+
+[[pr]]
+n = 103
+slug = "split-store"
+title = "refactor: move store/journal/checkpoint into engine/store.rs (split step 5)"
+mode = "cherry"
+source = "qnrutspoltlzqwtzrsrpmszssknznprz"
+exception = "Exception: engine split step 5 (store move) lands as one unit (over the 200-line guide)."
+
+[[pr]]
+n = 104
+slug = "split-auth"
+title = "refactor: move auth into engine/auth.rs (split step 6)"
+mode = "cherry"
+source = "wyvoswlqzrpxkxqtntlsxqvzqlquwmzu"
+exception = "Exception: engine split step 6 (auth move) lands as one unit (over the 200-line guide)."
+
+[[pr]]
+n = 105
+slug = "split-execute"
+title = "refactor: move execute_job and glue into engine/execute.rs with gate cuts (split step 7)"
+mode = "cherry"
+source = "tkyknztzyvsxvtzlonkvpmypourruwmr"
+exception = "Exception: engine split step 7 (execute move with gate cuts) lands as one unit (over the 200-line guide)."
+
+[[pr]]
+n = 106
+slug = "split-actor"
+title = "refactor: move actor handle into engine/actor.rs (split step 8)"
+mode = "cherry"
+source = "qwkpymmuyztkozvvqrvvnwpzwyopqtrt"
+exception = "Exception: engine split step 8 (actor move) lands as one unit (over the 200-line guide)."
+
+[[pr]]
+n = 107
+slug = "split-actor-timeout-injection"
+title = "refactor: move actor handle into engine/actor.rs (split step 8)"
+mode = "cherry"
+source = "zwvourmlrzpxstokpxpynvpwnrrkmunz"
+exception = "Exception: split step 8 completion plus per-call prove timeout injection lands as one unit (over the 200-line guide)."
+
+[[pr]]
+n = 108
+slug = "purify-baseline-lifecycle"
+title = "fix: purify baseline lifecycle — release invalidates, offered cancel, stale replacement, VCS exclusion"
+mode = "cherry"
+source = "oxqwuyouwnttmstrzvlvovrnlymqsqns"
+exception = "Exception: purify baseline lifecycle repair (five mandated items with regression tests) lands as one unit (over the 200-line guide)."
+
+[[pr]]
+n = 109
+slug = "mcp-degraded-startup"
+title = "fix(mcp): degraded startup when board replay fails, raw-byte journal hash verification, doctor chain check"
+mode = "cherry"
+source = "nomlmopmqyokkpvkyzsnnlvyyyxpmyxz"
+
+[[pr]]
+n = 110
+slug = "mcp-doctor-chain-anchor"
+title = "fix(mcp): doctor verifies journal.log chain from first-record anchor"
+mode = "cherry"
+source = "ynvxvnuqwwlvuwzlrvrxxpokqpsmzpnz"
+
+[[pr]]
+n = 111
+slug = "deflake-prove-timeout-asserts-mmaplog"
+title = "fix: de-flake prove timeout injection, FIFO classification, assertion replies, mmaplog lock retry"
+mode = "cherry"
+source = "rkkvuqkmxpnlssttvykvkvxsxspssszw"
+exception = "Exception: de-flake package (timeout injection completion, FIFO classification, assertion replies, mmaplog bounded lock retry) lands as one unit (over the 200-line guide)."
+
+[[pr]]
+n = 112
+slug = "journal-migrate-fixture-corpus"
+title = "fix: journal-migrate rescue, hash-chain guidance, fixture corpus matrix"
+mode = "cherry"
+source = "xsuvouowlsnuzullrqlzqlyroxmulwxp"
+exception = "Exception: journal-migrate rescue plus fixture corpus matrix (verbatim .log fixtures now tracked) lands as one unit (over the 200-line guide)."
+
+[[pr]]
+n = 113
+slug = "materializer-split-sync"
+title = "chore: sync materializer transforms to split engine modules, add gen13 plan entries"
+mode = "cherry"
+source = "orxxktptqmqnrxwqzpzrrkpppvqxumnv"
+exception = "Exception: materializer split-sync plus gen13 plan entries lands as one tooling unit (over the 200-line guide)."
