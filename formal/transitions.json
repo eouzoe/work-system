@@ -86,7 +86,8 @@
       "command": "ReleaseStage",
       "event": "release",
       "from": [
-        "taken"
+        "taken",
+        "offered"
       ]
     },
     {

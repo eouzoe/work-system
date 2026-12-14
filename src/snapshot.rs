@@ -55,7 +55,7 @@ fn walk(root: &Path, out: &mut Vec<PathBuf>, fenced: bool) -> Result<(), KernelE
             .to_string_lossy()
             .to_string();
         let excluded = if fenced {
-            rel.split('/').any(|c| matches!(c, ".git" | ".work-system-rust" | ".wsrust" | "target"))
+            rel.split('/').any(|c| matches!(c, ".git" | ".jj" | ".work-system-rust" | ".wsrust" | "target"))
         } else {
             rel == ".wsrust"
                 || rel.starts_with(".wsrust/")
@@ -133,9 +133,18 @@ fn scan_with(root: &Path, baseline: &BTreeMap<String, ManifestEntry>, blob_dir: 
     Ok(outcome)
 }
 
+fn is_vcs_metadata(path: &str) -> bool {
+    // .jj/ 與 .git/ 是 VCS 內部狀態而非工作區交付物，排除於淨化 diff 外
+    // （舊基線可能已含 .jj 目錄條目，過濾同時涵蓋舊基線的增刪）。
+    path.split('/').any(|c| matches!(c, ".jj" | ".git"))
+}
+
 pub fn touched(baseline: &BTreeMap<String, ManifestEntry>, current: &BTreeMap<String, ManifestEntry>) -> BTreeSet<String> {
     let mut out = BTreeSet::new();
     for (path, entry) in current {
+        if is_vcs_metadata(path) {
+            continue;
+        }
         match baseline.get(path) {
             None => {
                 out.insert(path.clone());
@@ -147,7 +156,7 @@ pub fn touched(baseline: &BTreeMap<String, ManifestEntry>, current: &BTreeMap<St
         }
     }
     for path in baseline.keys() {
-        if !current.contains_key(path) {
+        if !current.contains_key(path) && !is_vcs_metadata(path) {
             out.insert(path.clone());
         }
     }
@@ -231,6 +240,26 @@ mod tests {
         assert!(!outcome.manifest.contains_key("build/out.bin"));
         assert!(outcome.manifest.contains_key("loop"));
         assert!(outcome.manifest.contains_key("link.txt"));
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&blobs);
+    }
+
+    #[test]
+    fn fenced_scan_excludes_vcs_metadata_dirs() {
+        let root = tmpdir("fenced-vcs");
+        let blobs = tmpdir("fenced-vcs-blobs");
+        std::fs::create_dir_all(root.join(".jj/repo")).unwrap();
+        std::fs::write(root.join(".jj/repo/index"), "v1").unwrap();
+        std::fs::create_dir_all(root.join(".git/objects")).unwrap();
+        std::fs::write(root.join(".git/objects/pack"), "p1").unwrap();
+        std::fs::write(root.join("keep.txt"), "keep").unwrap();
+        let outcome = scan_fenced(&root, &BTreeMap::new(), &blobs).unwrap();
+        assert!(outcome.manifest.contains_key("keep.txt"));
+        assert!(!outcome.manifest.keys().any(|k| k.starts_with(".jj/") || k.starts_with(".git/")), "manifest: {:?}", outcome.manifest.keys().collect::<Vec<_>>());
+        std::fs::write(root.join(".jj/repo/index"), "v2-changed").unwrap();
+        std::fs::write(root.join("keep.txt"), "keep-changed").unwrap();
+        let after = scan_fenced(&root, &outcome.manifest, &blobs).unwrap();
+        assert_eq!(touched(&outcome.manifest, &after.manifest), BTreeSet::from(["keep.txt".to_string()]));
         let _ = std::fs::remove_dir_all(&root);
         let _ = std::fs::remove_dir_all(&blobs);
     }

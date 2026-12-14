@@ -334,7 +334,20 @@ pub fn repair(task: &mut Task, at: &str, cause: &str) -> Outcome {
 
 pub fn release(task: &mut Task, session: &str, attempt: u32, at: &str, reason: &str) -> Outcome {
     legal(task, "ReleaseStage", "不能退件")?;
-    fenced(task, session, attempt)?;
+    // offered 狀態的取消（release 語意）：尚未 take、無段憑證可言，改以指派憑證驗證——
+    // 受派者（owner）或派單者（"plan"）持目前 attempt 即可取消，不合者拒絕。
+    let offered_cancel = task.state == TaskState::Offered && (session == task.owner || session == "plan");
+    if offered_cancel {
+        if task.attempt != attempt {
+            return Err(Refusal::FencedAttempt {
+                id: task.id.clone(),
+                attempt: task.attempt,
+                given: attempt,
+            });
+        }
+    } else {
+        fenced(task, session, attempt)?;
+    }
     give_back(task, at, session, "release", reason, false);
     Ok(())
 }

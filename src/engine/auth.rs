@@ -230,12 +230,16 @@ impl Engine {
             return Ok(Some(rendered));
         }
         if registered.is_none() {
-            let capability_bound = matches!(job.command, Command::Commit(_) | Command::HandIn(_) | Command::Release(_) | Command::Refresh(_));
+            // offered 狀態的 release（取消 offer）尚無段憑證，不走憑證綁定註冊規則，
+            // 改以指派憑證（owner/plan + attempt，見 model::release）驗證。
+            let offered_release = matches!(job.command, Command::Release(_))
+                && matches!(self.board(&job.order).get(&stage).map(|t| t.state), Some(crate::transitions::TaskState::Offered));
+            let capability_bound = matches!(job.command, Command::Commit(_) | Command::HandIn(_) | Command::Release(_) | Command::Refresh(_)) && !offered_release;
             let registrable = match &job.command {
                 Command::Plan(_) | Command::Offer(_) => false,
                 Command::Commit(_) | Command::HandIn(_) | Command::Release(_) | Command::Refresh(_) => {
                     let key = format!("{}:{}", job.order, stage);
-                    matches!(self.capabilities.get(&key), Some(cap) if cap.payload.v == 2 && cap.payload.pubkey_fp == candidate)
+                    offered_release || matches!(self.capabilities.get(&key), Some(cap) if cap.payload.v == 2 && cap.payload.pubkey_fp == candidate)
                 }
                 _ => true,
             };

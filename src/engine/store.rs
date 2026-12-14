@@ -51,6 +51,9 @@ pub(crate) struct SavedBaseline {
     pub(crate) order: String,
     pub(crate) stage: String,
     pub(crate) manifest: BTreeMap<String, crate::snapshot::ManifestEntry>,
+    // 建立該基線的 journal seq（0 = 舊檢查點無此欄，序列化跳過以維持舊檢查點摘要相容）。
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub(crate) seq: u64,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -126,7 +129,49 @@ pub(crate) fn record_hash(line: &JournalLine) -> String {
     sha256_hex(serde_json::to_string(&probe).unwrap_or_default().as_bytes())
 }
 
+pub(crate) fn blank_hash_raw(raw: &str) -> Option<String> {
+    let anchor = "\"hash\":\"";
+    let start = raw.find(anchor)? + anchor.len();
+    let rest = &raw[start..];
+    let end = rest.find('"')?;
+    if end == 0 {
+        return None;
+    }
+    let mut out = String::with_capacity(raw.len() - end);
+    out.push_str(&raw[..start]);
+    out.push_str(&rest[end..]);
+    Some(out)
+}
+
+pub(crate) fn record_hash_raw(raw: &str) -> Option<String> {
+    let json = blank_hash_raw(raw)?;
+    Some(sha256_hex(json.as_bytes()))
+}
+
+pub(crate) fn hash_v3_raw(raw: &str, key: &[u8; 32], seq: u64, prev: &str) -> Option<String> {
+    let json = blank_hash_raw(raw)?;
+    let mut material = Vec::with_capacity(32 + 8 + prev.len() + json.len());
+    material.extend_from_slice(key);
+    material.extend_from_slice(&seq.to_le_bytes());
+    material.extend_from_slice(prev.as_bytes());
+    material.extend_from_slice(json.as_bytes());
+    Some(sha256_hex(&material))
+}
+
+pub(crate) fn verify_line_hash(secret: &[u8], raw: &str, record: &JournalLine) -> bool {
+    if record.v >= 3 {
+        let key = epoch_key(secret, record.epoch);
+        hash_v3_raw(raw, &key, record.seq, &record.prev).as_deref() == Some(record.hash.as_str())
+    } else {
+        record_hash_raw(raw).as_deref() == Some(record.hash.as_str())
+    }
+}
+
 fn is_zero_u32(v: &u32) -> bool {
+    *v == 0
+}
+
+fn is_zero_u64(v: &u64) -> bool {
     *v == 0
 }
 
@@ -211,6 +256,7 @@ impl Engine {
         };
         let mut engine = Engine {
             baselines: HashMap::new(),
+            baseline_seqs: HashMap::new(),
             intent: crate::intent::State::default(),
             broken: None,
             capabilities: HashMap::new(),
@@ -291,6 +337,10 @@ impl Engine {
                     let digest = value.get("digest").and_then(|v| v.as_str()).unwrap_or("").to_string();
                     let key = format!("{}:{}", order, stage);
                     self.capabilities.insert(key, Capability { consumed: HashSet::new(), digest, payload, deadline: None });
+                } else if typ == "baseline_replaced" {
+                    let stage = value.get("stage").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                    self.baselines.remove(&(order.clone(), stage.clone()));
+                    self.baseline_seqs.remove(&(order, stage));
                 } else {
                     let kind = value.get("kind").and_then(|v| v.as_str()).unwrap_or("").to_string();
                     let command_id = value.get("commandId").and_then(|v| v.as_str()).unwrap_or("").to_string();
@@ -311,6 +361,10 @@ impl Engine {
                             cap.consumed.insert(format!("{}:{}", kind, input.change));
                         }
                     }
+                    if kind == "ReleaseStage" {
+                        self.baselines.remove(&(order.clone(), input.stage.clone()));
+                        self.baseline_seqs.remove(&(order, input.stage.clone()));
+                    }
                 }
                 continue;
             }
@@ -325,7 +379,7 @@ impl Engine {
             if record.v >= 3 && !epoch_in_ring(self.epoch, record.epoch) {
                 return Err(KernelError::UnverifiableEpoch { epoch: record.epoch });
             }
-            if record.prev != self.last_hash || record.hash != self.hash_for(&record) {
+            if record.prev != self.last_hash || !verify_line_hash(&self.secret_bytes, raw, &record) {
                 return Err(KernelError::HashChainBroken { seq: record.seq });
             }
             self.last_hash = record.hash.clone();
@@ -376,6 +430,9 @@ impl Engine {
                         commit.executed = true;
                     }
                 }
+            } else if record.typ == "baseline_replaced" {
+                self.baselines.remove(&(record.order.clone(), record.stage.clone()));
+                self.baseline_seqs.remove(&(record.order.clone(), record.stage.clone()));
             } else if record.typ == "credential" {
                 let payload = record.payload.ok_or_else(|| KernelError::JournalCorrupt { line: i + 1, detail: "credential without payload".to_string() })?;
                 if payload.v == 2 && !self.credential_sig_valid(&payload, &record.digest) {
@@ -397,6 +454,10 @@ impl Engine {
                     if let Some(cap) = self.capabilities.get_mut(&key) {
                         cap.consumed.insert(format!("{}:{}", record.kind, input.change));
                     }
+                }
+                if record.kind == "ReleaseStage" {
+                    self.baselines.remove(&(record.order.clone(), input.stage.clone()));
+                    self.baseline_seqs.remove(&(record.order.clone(), input.stage.clone()));
                 }
             }
         }
@@ -497,6 +558,7 @@ impl Engine {
             }
             for saved in &cp.baselines {
                 self.baselines.insert((saved.order.clone(), saved.stage.clone()), saved.manifest.clone());
+                self.baseline_seqs.insert((saved.order.clone(), saved.stage.clone()), saved.seq);
             }
             for (order, saved) in cp.orders {
                 let mut state = OrderState::new();
@@ -537,6 +599,7 @@ impl Engine {
     fn blank(dir: &Path) -> Engine {
         Engine {
             baselines: HashMap::new(),
+            baseline_seqs: HashMap::new(),
             intent: crate::intent::State::default(),
             broken: None,
             capabilities: HashMap::new(),
@@ -720,7 +783,12 @@ impl Engine {
                 let mut saved: Vec<SavedBaseline> = self
                     .baselines
                     .iter()
-                    .map(|((order, stage), manifest)| SavedBaseline { order: order.clone(), stage: stage.clone(), manifest: manifest.clone() })
+                    .map(|((order, stage), manifest)| SavedBaseline {
+                        order: order.clone(),
+                        stage: stage.clone(),
+                        manifest: manifest.clone(),
+                        seq: self.baseline_seqs.get(&(order.clone(), stage.clone())).copied().unwrap_or(0),
+                    })
                     .collect();
                 saved.sort_by_key(|a| (a.order.clone(), a.stage.clone()));
                 saved.sort_by_key(|b| (b.order.clone(), b.stage.clone()));

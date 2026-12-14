@@ -28,7 +28,7 @@ pub(crate) use actor::QUEUE_CAPACITY;
 
 pub(crate) use auth::{Capability, CapabilityPayload};
 
-pub(crate) use store::{epoch_in_ring, epoch_key, hash_v3, record_hash, seq_advance, seq_next, sync_dir, CheckpointFile, JournalLine, SavedOrder};
+pub(crate) use store::{epoch_in_ring, epoch_key, hash_v3, record_hash, record_hash_raw, seq_advance, seq_next, sync_dir, CheckpointFile, JournalLine, SavedOrder};
 
 pub(crate) use fold::{DedupEntry, OrderState};
 
@@ -94,6 +94,7 @@ struct ProofOutcome {
 
 pub struct Engine {
     baselines: HashMap<(String, String), BTreeMap<String, crate::snapshot::ManifestEntry>>,
+    baseline_seqs: HashMap<(String, String), u64>,
     intent: crate::intent::State,
     broken: Option<KernelError>,
     capabilities: HashMap<String, Capability>,
@@ -194,6 +195,7 @@ impl Engine {
         let secret_bytes = load_or_create_secret(&dir.join("secret"))?;
         let mut engine = Engine {
             baselines: HashMap::new(),
+            baseline_seqs: HashMap::new(),
             intent: crate::intent::State::default(),
             broken: None,
             capabilities: HashMap::new(),
@@ -1419,10 +1421,13 @@ mod tests {
     }
 
     #[test]
-    fn purify_repeat_take_does_not_launder_overreach() {
+    fn purify_retake_after_release_snapshots_fresh_baseline() {
+        // 語意更新（purify 基線生命週期修復）：release 即作廢基線，retake 重新快照——
+        // taken 期間的越權由 purify_check / prove 在該 attempt 內攔截，不靠凍結後續 attempt。
         let (mut engine, ws, _) = purify_setup("purify-launder", ".work-system-rust");
         purify_offer_take(&mut engine, 1, "1");
         std::fs::write(ws.join("outside.txt"), "x").unwrap();
+        assert!(matches!(engine.purify_check("900", "s1"), PurifyVerdict::Violated(_)), "taken period still flags overreach");
         let release = Job {
             command_id: "rel1".into(),
             order: "900".into(),
@@ -1441,10 +1446,8 @@ mod tests {
             command: Command::Take(TakeCmd { stage: "s1".into(), session: "sess-1".into(), attempt: 2, pubkey: String::new(), sig: String::new() }),
         };
         let reply = engine.send(take2).unwrap();
-        let refusal = reply.expect("repeat take must refuse to absorb overreach into a fresh baseline");
-        assert!(refusal.contains("淨化基線覆寫拒絕"), "overwrite refusal named: {refusal}");
-        let verdict = engine.purify_check("900", "s1");
-        assert!(matches!(&verdict, PurifyVerdict::Violated(over) if over.iter().any(|p| p == "outside.txt")), "original baseline still flags the overreach: {verdict:?}");
+        assert!(reply.is_none(), "retake after release snapshots a fresh baseline, reply: {reply:?}");
+        assert_eq!(engine.purify_check("900", "s1"), PurifyVerdict::Pass, "fresh baseline includes the between-attempts change");
         let _ = std::fs::remove_dir_all(&ws);
     }
 
@@ -1694,5 +1697,66 @@ mod tests {
             PathBuf::from("/opt/bin/.work-system-rust")
         );
         assert_eq!(Engine::absolutize_engine_dir_with(rel, None, None), PathBuf::from(".work-system-rust"));
+    }
+
+    #[test]
+    fn purify_baseline_lifecycle_release_then_retake() {
+        let (mut engine, ws, _) = purify_setup("purify-lifecycle", ".work-system-rust");
+        purify_offer_take(&mut engine, 1, "1");
+        std::fs::write(ws.join("outside.txt"), "x").unwrap();
+        assert!(matches!(engine.purify_check("900", "s1"), PurifyVerdict::Violated(_)), "taken period still guards");
+        let release = Job { command_id: "rel1".into(), order: "900".into(), command: Command::Release(ReleaseCmd { stage: "s1".into(), session: "sess-1".into(), attempt: 1, reason: "先處理".into(), pubkey: String::new(), sig: String::new() }) };
+        assert!(engine.send(release).unwrap().is_none(), "release accepted");
+        assert_eq!(engine.board("900")["s1"].state.as_str(), "ready");
+        std::fs::write(ws.join("src/a.rs"), "two\n").unwrap();
+        purify_offer_take(&mut engine, 2, "2");
+        assert_eq!(engine.purify_check("900", "s1"), PurifyVerdict::Pass, "new baseline captured at retake includes prior outside change");
+        let _ = std::fs::remove_dir_all(&ws);
+    }
+
+    #[test]
+    fn purify_offered_cancel_returns_ready() {
+        let (mut engine, ws, _) = purify_setup("purify-offered", ".work-system-rust");
+        let offer = Job { command_id: "o1".into(), order: "900".into(), command: Command::Offer(OfferCmd { stage: "s1".into(), session: "sess-1".into(), intent: None, pubkey: String::new(), sig: String::new() }) };
+        assert!(engine.send(offer).unwrap().is_none(), "offer accepted");
+        assert_eq!(engine.board("900")["s1"].state.as_str(), "offered");
+        let wrong = Job { command_id: "relx".into(), order: "900".into(), command: Command::Release(ReleaseCmd { stage: "s1".into(), session: "intruder".into(), attempt: 1, reason: "x".into(), pubkey: String::new(), sig: String::new() }) };
+        let refused = engine.send(wrong).unwrap();
+        assert!(refused.is_some(), "non-assignee offered release must refuse");
+        let cancel = Job { command_id: "rel1".into(), order: "900".into(), command: Command::Release(ReleaseCmd { stage: "s1".into(), session: "sess-1".into(), attempt: 1, reason: "取消接單".into(), pubkey: String::new(), sig: String::new() }) };
+        assert!(engine.send(cancel).unwrap().is_none(), "assignee offered cancel accepted");
+        assert_eq!(engine.board("900")["s1"].state.as_str(), "ready");
+        assert!(!engine.baselines.contains_key(&("900".into(), "s1".into())));
+        let _ = std::fs::remove_dir_all(&ws);
+    }
+
+    #[test]
+    fn purify_offered_cancel_by_plan_returns_ready() {
+        let (mut engine, ws, _) = purify_setup("purify-offered-plan", ".work-system-rust");
+        let offer = Job { command_id: "o1".into(), order: "900".into(), command: Command::Offer(OfferCmd { stage: "s1".into(), session: "sess-1".into(), intent: None, pubkey: String::new(), sig: String::new() }) };
+        assert!(engine.send(offer).unwrap().is_none(), "offer accepted");
+        let wrong_attempt = Job { command_id: "relx".into(), order: "900".into(), command: Command::Release(ReleaseCmd { stage: "s1".into(), session: "plan".into(), attempt: 9, reason: "x".into(), pubkey: String::new(), sig: String::new() }) };
+        assert!(engine.send(wrong_attempt).unwrap().is_some(), "plan cancel with wrong attempt must refuse");
+        let cancel = Job { command_id: "rel1".into(), order: "900".into(), command: Command::Release(ReleaseCmd { stage: "s1".into(), session: "plan".into(), attempt: 1, reason: "改派".into(), pubkey: String::new(), sig: String::new() }) };
+        assert!(engine.send(cancel).unwrap().is_none(), "plan offered cancel accepted");
+        assert_eq!(engine.board("900")["s1"].state.as_str(), "ready");
+        let _ = std::fs::remove_dir_all(&ws);
+    }
+
+    #[test]
+    fn purify_stale_baseline_replaced_on_retake_after_expire() {
+        let (mut engine, ws, _) = purify_setup("purify-stale", ".work-system-rust");
+        purify_offer_take(&mut engine, 1, "1");
+        // 舊路徑殘留：expire 離開 taken 不清基線（修復前的歷史形狀），
+        // 變更在 taken 結束後發生，再 take 不得 wedge，須以取代事件換基線。
+        let expire = Job { command_id: "exp1".into(), order: "900".into(), command: Command::Expire(ExpireCmd { stage: "s1".into(), reason: "收回".into() }) };
+        assert!(engine.send(expire).unwrap().is_none(), "expire accepted");
+        assert_eq!(engine.board("900")["s1"].state.as_str(), "ready");
+        assert!(engine.baselines.contains_key(&("900".into(), "s1".into())), "stale baseline remains after expire");
+        std::fs::write(ws.join("outside.txt"), "x").unwrap();
+        purify_offer_take(&mut engine, 2, "2");
+        assert!(engine.journal_text().contains("baseline_replaced"), "stale replacement journaled: {}", engine.journal_text());
+        assert_eq!(engine.purify_check("900", "s1"), PurifyVerdict::Pass, "replaced baseline includes post-expire change");
+        let _ = std::fs::remove_dir_all(&ws);
     }
 }

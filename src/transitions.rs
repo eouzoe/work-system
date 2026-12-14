@@ -58,7 +58,7 @@ pub const TRANSITIONS: &[TransitionDef] = &[
     TransitionDef { command: "RejectStage", event: "reject", from: &[TaskState::HandedIn] },
     TransitionDef { command: "FailMerge", event: "merge-fail", from: &[TaskState::Merging] },
     TransitionDef { command: "RepairStage", event: "repair", from: &[TaskState::Escalated] },
-    TransitionDef { command: "ReleaseStage", event: "release", from: &[TaskState::Taken] },
+    TransitionDef { command: "ReleaseStage", event: "release", from: &[TaskState::Taken, TaskState::Offered] },
     TransitionDef { command: "ExpireStage", event: "expire", from: &[TaskState::Offered, TaskState::Taken] },
     TransitionDef { command: "RetractStage", event: "retract", from: &[TaskState::Blocked, TaskState::Ready] },
 ];

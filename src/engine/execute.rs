@@ -94,21 +94,35 @@ impl Engine {
             return Ok(Some(reason));
         }
         let mut take_baseline: Option<BTreeMap<String, crate::snapshot::ManifestEntry>> = None;
+        let mut stale_baseline_seq: Option<u64> = None;
         if matches!(job.command, Command::Take(_)) {
             let take_stage_name = job.command.stage().to_string();
-            let touches: Vec<String> = self.board(&job.order).get(&take_stage_name).map(|t| t.touches.clone()).unwrap_or_default();
+            let (touches, stage_state): (Vec<String>, Option<crate::transitions::TaskState>) = {
+                let board = self.board(&job.order);
+                match board.get(&take_stage_name) {
+                    Some(t) => (t.touches.clone(), Some(t.state)),
+                    None => (Vec::new(), None),
+                }
+            };
             if !touches.is_empty() {
                 let root = self.workspace_root();
                 match crate::snapshot::scan_fenced(&root, &BTreeMap::new(), &self.dir.join("blobs")) {
                     Ok(outcome) => {
                         if let Some(existing) = self.baselines.get(&(job.order.clone(), take_stage_name.clone())) {
-                            let diff = crate::snapshot::touched(existing, &outcome.manifest);
-                            let allowed: std::collections::BTreeSet<String> = touches.iter().cloned().collect();
-                            if let Err(over) = crate::orderdef::purify(&diff, &allowed) {
-                                let reason = format!("段 {take_stage_name} 淨化基線覆寫拒絕：未處理的越權變更 {}（基線不覆寫）", over.join("、"));
-                                let state = self.order_state(&job.order);
-                                state.dedup.insert(job.command_id.clone(), DedupEntry { outcome: Some(reason.clone()), stage: Some(job.command.stage().to_string()) });
-                                return Ok(Some(reason));
+                            if stage_state == Some(crate::transitions::TaskState::Taken) {
+                                // 基線屬進行中 taken：越權變更仍拒絕（fail-closed 不鬆動）。
+                                let diff = crate::snapshot::touched(existing, &outcome.manifest);
+                                let allowed: std::collections::BTreeSet<String> = touches.iter().cloned().collect();
+                                if let Err(over) = crate::orderdef::purify(&diff, &allowed) {
+                                    let reason = format!("段 {take_stage_name} 淨化基線覆寫拒絕：未處理的越權變更 {}（基線不覆寫）", over.join("、"));
+                                    let state = self.order_state(&job.order);
+                                    state.dedup.insert(job.command_id.clone(), DedupEntry { outcome: Some(reason.clone()), stage: Some(job.command.stage().to_string()) });
+                                    return Ok(Some(reason));
+                                }
+                            } else {
+                                // 基線屬已結束 attempt 的殘留（段不在 taken）：不拒絕，
+                                // 稍後以 baseline_replaced 事件顯式取代（防 wedge 兜底）。
+                                stale_baseline_seq = Some(self.baseline_seqs.get(&(job.order.clone(), take_stage_name.clone())).copied().unwrap_or(0));
                             }
                         }
                         take_baseline = Some(outcome.manifest);
@@ -132,6 +146,13 @@ impl Engine {
             state.dedup.insert(job.command_id.clone(), DedupEntry { outcome: Some(rendered.clone()), stage: Some(job.command.stage().to_string()) });
             return Ok(Some(rendered));
         }
+        if matches!(job.command, Command::Release(_)) {
+            // 基線隨憑證生滅：release 離開 taken（含 offered 取消）即作廢基線，
+            // 下一次 take 重新快照，不留舊 attempt 殘留（防 wedge）。
+            let release_stage = job.command.stage().to_string();
+            self.baselines.remove(&(job.order.clone(), release_stage.clone()));
+            self.baseline_seqs.remove(&(job.order.clone(), release_stage));
+        }
         if matches!(job.command, Command::Take(_) | Command::Refresh(_)) {
             let take_stage = job.command.stage().to_string();
             let (take_session, take_attempt, take_pubkey) = match &job.command {
@@ -140,6 +161,32 @@ impl Engine {
                 _ => unreachable!("mint block runs only for Take and Refresh"),
             };
             let take_fp = self.sessions.get(&take_session).cloned().unwrap_or(take_pubkey);
+            if let Some(old_baseline_seq) = stale_baseline_seq {
+                self.next_seq();
+                let mut replaced = JournalLine {
+                    v: 3,
+                    seq: self.seq,
+                    prev: self.last_hash.clone(),
+                    hash: String::new(),
+                    typ: "baseline_replaced".to_string(),
+                    order: job.order.clone(),
+                    kind: "stale_baseline".to_string(),
+                    command_id: job.command_id.clone(),
+                    at: at.clone(),
+                    input: None,
+                    outcome: Some(format!("舊基線 seq {old_baseline_seq} 由本段 take 取代：段不在 taken 狀態，舊基線屬已結束 attempt")),
+                    stage: take_stage.clone(),
+                    digest: old_baseline_seq.to_string(),
+                    payload: None,
+                    intent_event: None,
+                    quality: None,
+                    epoch: self.epoch,
+                };
+                replaced.hash = self.hash_for(&replaced);
+                self.last_hash = replaced.hash.clone();
+                self.pending.push(serde_json::to_string(&replaced).map_err(|e| KernelError::Io(IoFailure::message(e.to_string())))?);
+                self.since_checkpoint += 1;
+            }
             let mut minted = self.mint_capability(&job.order, &take_stage, &take_session, take_attempt, &at, &take_fp);
             if matches!(job.command, Command::Refresh(_)) {
                 minted.consumed.insert(format!("RefreshCredential:{}", job.command_id));
@@ -171,6 +218,7 @@ impl Engine {
             self.capabilities.insert(format!("{}:{}", job.order, take_stage.clone()), minted);
             if let Some(manifest) = take_baseline {
                 self.baselines.insert((job.order.clone(), take_stage.clone()), manifest);
+                self.baseline_seqs.insert((job.order.clone(), take_stage.clone()), self.seq);
             }
         }
         self.next_seq();
@@ -425,6 +473,15 @@ impl Engine {
     fn gate_capability(&mut self, job: &Job, at: &str) -> Result<Option<String>, KernelError> {
         let gated = matches!(job.command, Command::Commit(_) | Command::HandIn(_) | Command::Release(_) | Command::Refresh(_));
         if gated {
+            // offered 狀態的 release 是取消 offer：尚未 take、無段憑證，跳過憑證檢查，
+            // 由 model::release 以指派憑證（受派者 owner / 派單者 "plan" + attempt）把關。
+            if matches!(job.command, Command::Release(_)) {
+                let release_stage = job.command.stage().to_string();
+                let offered = matches!(self.board(&job.order).get(&release_stage).map(|t| t.state), Some(crate::transitions::TaskState::Offered));
+                if offered {
+                    return Ok(None);
+                }
+            }
             let checks: Vec<(&str, &str, u32, &str)> = match &job.command {
                 Command::Commit(c) => vec![(&c.stage, &c.session, c.attempt, &c.change)],
                 Command::HandIn(c) => c

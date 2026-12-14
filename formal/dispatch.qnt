@@ -39,7 +39,7 @@ module dispatch {
     { command: "RejectStage", event: "reject", from: ["handed_in"] },
     { command: "FailMerge", event: "merge-fail", from: ["merging"] },
     { command: "RepairStage", event: "repair", from: ["escalated"] },
-    { command: "ReleaseStage", event: "release", from: ["taken"] },
+    { command: "ReleaseStage", event: "release", from: ["taken", "offered"] },
     { command: "ExpireStage", event: "expire", from: ["offered", "taken"] },
     { command: "RetractStage", event: "retract", from: ["blocked", "ready"] },
   ]
