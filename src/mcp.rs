@@ -181,7 +181,8 @@ struct PlanParams {
 }
 
 pub struct WorkServer {
-    engine: EngineHandle,
+    engine: Option<EngineHandle>,
+    startup_error: Option<String>,
     keys: Mutex<HashMap<String, [u8; 32]>>,
 }
 
@@ -203,6 +204,32 @@ fn doctor_report(root: &str) -> String {
     if !base.join(".work-system-rust").is_dir() {
         missing.push(".work-system-rust".to_string());
     }
+    let journal_path = base.join(".work-system-rust").join("journal.log");
+    if journal_path.is_file() {
+        if let Ok(text) = std::fs::read_to_string(&journal_path) {
+            let mut last = "0".repeat(64);
+            for (i, line) in text.lines().filter(|l| !l.trim().is_empty()).enumerate() {
+                let ok = (|| {
+                    let v: serde_json::Value = serde_json::from_str(line).ok()?;
+                    let prev = v.get("prev")?.as_str()?;
+                    let hash = v.get("hash")?.as_str()?;
+                    if prev != last {
+                        return None;
+                    }
+                    if crate::engine::record_hash_raw(line).as_deref() != Some(hash) {
+                        return None;
+                    }
+                    last = hash.to_string();
+                    Some(())
+                })()
+                .is_some();
+                if !ok {
+                    missing.push(format!("journal 斷鏈於第 {} 行", i + 1));
+                    break;
+                }
+            }
+        }
+    }
     if missing.is_empty() {
         format!("doctor: clean ({root})")
     } else {
@@ -212,8 +239,15 @@ fn doctor_report(root: &str) -> String {
 
 #[tool_router(server_handler)]
 impl WorkServer {
+    fn eng(&self) -> Result<&EngineHandle, String> {
+        self.engine.as_ref().ok_or_else(|| self.startup_error.clone().unwrap_or_else(|| "板面未開啟".to_string()))
+    }
+
     fn send(&self, order: &str, command: Command) -> String {
-        let engine = &self.engine;
+        let engine = match self.eng() {
+            Ok(e) => e,
+            Err(m) => return m,
+        };
         let job = Job { command_id: new_command_id(), command, order: order.to_string() };
         match engine.send(job) {
             Ok(None) => "ok".to_string(),
@@ -226,7 +260,7 @@ impl WorkServer {
         if let Some(seed) = self.keys.lock().unwrap_or_else(|e| e.into_inner()).get(session).copied() {
             return Ok(seed);
         }
-        let seed = match self.engine.session_seed(session) {
+        let seed = match self.eng()?.session_seed(session) {
             Ok(Some(seed)) => seed,
             Ok(None) => {
                 let mut seed = [0u8; 32];
@@ -240,7 +274,7 @@ impl WorkServer {
     }
 
     fn register_signer(&self, session: &str, seed: [u8; 32]) -> Result<(), String> {
-        self.engine.register_session_signer(session, seed).map_err(|e| e.to_string())
+        self.eng()?.register_session_signer(session, seed).map_err(|e| e.to_string())
     }
 
     fn signed_send(&self, order: &str, mut command: Command, session: &str) -> String {
@@ -251,9 +285,13 @@ impl WorkServer {
         if let Err(e) = self.register_signer(session, seed) {
             return e;
         }
+        let engine = match self.eng() {
+            Ok(e) => e,
+            Err(m) => return m,
+        };
         let command_id = new_command_id();
         apply_command_signature(&seed, &command_id, order, &mut command);
-        match self.engine.send(Job { command_id, command, order: order.to_string() }) {
+        match engine.send(Job { command_id, command, order: order.to_string() }) {
             Ok(None) => "ok".to_string(),
             Ok(Some(reason)) => reason,
             Err(e) => e.to_string(),
@@ -261,7 +299,10 @@ impl WorkServer {
     }
 
     fn board_text(&self, order: &str) -> String {
-        let engine = &self.engine;
+        let engine = match self.eng() {
+            Ok(e) => e,
+            Err(m) => return m,
+        };
         let board = engine.board(order);
         if board.is_empty() {
             format!("（單 {order} 尚無任何段）")
@@ -288,7 +329,11 @@ impl WorkServer {
             said: p.said,
             verdict: p.verdict,
         };
-        match self.engine.apply_intent(event) {
+        let engine = match self.eng() {
+            Ok(e) => e,
+            Err(m) => return m,
+        };
+        match engine.apply_intent(event) {
             Ok(None) => "ok".to_string(),
             Ok(Some(reason)) => reason,
             Err(e) => e.to_string(),
@@ -297,7 +342,11 @@ impl WorkServer {
 
     #[tool(name = "work_intent_status", description = "看意圖帳：已分類幾則、開著幾個節點、還欠哪些分類與完成")]
     fn work_intent_status(&self, Parameters(p): Parameters<IntentStatusParams>) -> String {
-        let state = self.engine.intent_state();
+        let engine = match self.eng() {
+            Ok(e) => e,
+            Err(m) => return m,
+        };
+        let state = engine.intent_state();
         let missing = crate::intent::missing(&state, &p.spoken);
         let mut out = format!(
             "classified={} nodes={} open={}",
@@ -341,9 +390,13 @@ impl WorkServer {
 
     #[tool(name = "work_intent_import", description = "把一批意圖事件匯入（遷移歷史用，逐筆過同一道判定）")]
     fn work_intent_import(&self, Parameters(p): Parameters<IntentImportParams>) -> String {
+        let engine = match self.eng() {
+            Ok(e) => e,
+            Err(m) => return m,
+        };
         let total = p.events.len();
         for (i, event) in p.events.into_iter().enumerate() {
-            match self.engine.apply_intent(event) {
+            match engine.apply_intent(event) {
                 Ok(None) => {}
                 Ok(Some(reason)) => return format!("匯入停在第 {i} 筆：{reason}"),
                 Err(e) => return e.to_string(),
@@ -354,8 +407,12 @@ impl WorkServer {
 
     #[tool(name = "work_next", description = "列出現在能接的段")]
     fn work_next(&self, Parameters(p): Parameters<NextParams>) -> String {
+        let engine = match self.eng() {
+            Ok(e) => e,
+            Err(m) => return m,
+        };
         let line = p.line.clone().unwrap_or_default();
-        let lines = self.engine.ready_lines(&line);
+        let lines = engine.ready_lines(&line);
         if lines.is_empty() {
             "（目前沒有能接的段）".to_string()
         } else {
@@ -384,7 +441,10 @@ impl WorkServer {
     #[tool(name = "work_take", description = "接下一段並簽發段憑證")]
     fn work_take(&self, Parameters(p): Parameters<OrderStageSession>) -> String {
         let attempt = {
-            let engine = &self.engine;
+            let engine = match self.eng() {
+                Ok(e) => e,
+                Err(m) => return m,
+            };
             let board = engine.board(&p.order);
             match board.get(&p.stage) {
                 Some(t) => t.attempt,
@@ -411,7 +471,11 @@ impl WorkServer {
 
     #[tool(name = "work_done", description = "交件（照任務驗收，通過才收）")]
     fn work_done(&self, Parameters(p): Parameters<OrderStage>) -> String {
-        let owner = self.engine.board(&p.order).get(&p.stage).map(|t| t.owner.clone());
+        let engine = match self.eng() {
+            Ok(e) => e,
+            Err(m) => return m,
+        };
+        let owner = engine.board(&p.order).get(&p.stage).map(|t| t.owner.clone());
         if let Some(owner) = owner.filter(|o| !o.is_empty()) {
             let seed = match self.session_seed(&owner) {
                 Ok(seed) => seed,
@@ -421,7 +485,7 @@ impl WorkServer {
                 return e;
             }
         }
-        match self.engine.done_stage(&p.order, &p.stage) {
+        match engine.done_stage(&p.order, &p.stage) {
             Ok(None) => "ok".to_string(),
             Ok(Some(reason)) => reason,
             Err(e) => e.to_string(),
@@ -437,7 +501,11 @@ impl WorkServer {
         if let Err(e) = self.register_signer(&p.session, seed) {
             return e;
         }
-        match self.engine.release_stage(&p.order, &p.stage, &p.session, &p.reason) {
+        let engine = match self.eng() {
+            Ok(e) => e,
+            Err(m) => return m,
+        };
+        match engine.release_stage(&p.order, &p.stage, &p.session, &p.reason) {
             Ok(None) => "ok".to_string(),
             Ok(Some(reason)) => reason,
             Err(e) => e.to_string(),
@@ -483,7 +551,11 @@ impl WorkServer {
         if let Err(e) = self.register_signer(&p.session, seed) {
             return e;
         }
-        match self.engine.settle_as(&p.order, &p.stage, &p.session) {
+        let engine = match self.eng() {
+            Ok(e) => e,
+            Err(m) => return m,
+        };
+        match engine.settle_as(&p.order, &p.stage, &p.session) {
             Ok(None) => "ok".to_string(),
             Ok(Some(reason)) => reason,
             Err(e) => e.to_string(),
@@ -492,7 +564,11 @@ impl WorkServer {
 
     #[tool(name = "work_settle", description = "一次走完交件→驗收→歸檔（驗收者不能是實作者）")]
     fn work_settle(&self, Parameters(p): Parameters<OrderStageSession>) -> String {
-        let owner = self.engine.board(&p.order).get(&p.stage).map(|t| t.owner.clone());
+        let engine = match self.eng() {
+            Ok(e) => e,
+            Err(m) => return m,
+        };
+        let owner = engine.board(&p.order).get(&p.stage).map(|t| t.owner.clone());
         if let Some(owner) = owner.filter(|o| !o.is_empty()) {
             let seed = match self.session_seed(&owner) {
                 Ok(seed) => seed,
@@ -509,8 +585,8 @@ impl WorkServer {
         if let Err(e) = self.register_signer(&p.session, seed) {
             return e;
         }
-        match self.engine.done_stage(&p.order, &p.stage) {
-            Ok(None) => match self.engine.settle_as(&p.order, &p.stage, &p.session) {
+        match engine.done_stage(&p.order, &p.stage) {
+            Ok(None) => match engine.settle_as(&p.order, &p.stage, &p.session) {
                 Ok(None) => "ok".to_string(),
                 Ok(Some(reason)) => reason,
                 Err(e) => e.to_string(),
@@ -587,7 +663,11 @@ impl WorkServer {
 
     #[tool(name = "work_prove", description = "在背景執行該段的檢查，通過後自動交件（不等待）")]
     fn work_prove(&self, Parameters(p): Parameters<OrderStage>) -> String {
-        let owner = self.engine.board(&p.order).get(&p.stage).map(|t| t.owner.clone());
+        let engine = match self.eng() {
+            Ok(e) => e,
+            Err(m) => return m,
+        };
+        let owner = engine.board(&p.order).get(&p.stage).map(|t| t.owner.clone());
         if let Some(owner) = owner.filter(|o| !o.is_empty()) {
             let seed = match self.session_seed(&owner) {
                 Ok(seed) => seed,
@@ -597,7 +677,7 @@ impl WorkServer {
                 return e;
             }
         }
-        match self.engine.prove_step(&p.order, &p.stage) {
+        match engine.prove_step(&p.order, &p.stage) {
             Ok(None) => "ok".to_string(),
             Ok(Some(reason)) => reason,
             Err(e) => e.to_string(),
@@ -606,7 +686,11 @@ impl WorkServer {
 
     #[tool(name = "micro_done", description = "完成一顆微任務（跑指定檢查，通過才驗收入庫）")]
     fn micro_done(&self, Parameters(p): Parameters<MicroDoneParams>) -> String {
-        match self.engine.prove_and_done("micro", &p.slug) {
+        let engine = match self.eng() {
+            Ok(e) => e,
+            Err(m) => return m,
+        };
+        match engine.prove_and_done("micro", &p.slug) {
             Ok(None) => "ok".to_string(),
             Ok(Some(reason)) => reason,
             Err(e) => e.to_string(),
@@ -615,7 +699,10 @@ impl WorkServer {
 
     #[tool(name = "micro_list", description = "列出進行中的微任務")]
     fn micro_list(&self, _p: Parameters<EmptyParams>) -> String {
-        let engine = &self.engine;
+        let engine = match self.eng() {
+            Ok(e) => e,
+            Err(m) => return m,
+        };
         let board = engine.board("micro");
         let lines: Vec<String> = board
             .values()
@@ -631,7 +718,10 @@ impl WorkServer {
 
     #[tool(name = "observe", description = "查引擎現況（序號與板面計數）")]
     fn observe(&self, Parameters(p): Parameters<ObserveParams>) -> String {
-        let engine = &self.engine;
+        let engine = match self.eng() {
+            Ok(e) => e,
+            Err(m) => return m,
+        };
         let (seq, orders, stages, prove_error) = engine.stats();
         let mut text = format!("seq={seq} orders={orders} stages={stages}");
         if !prove_error.is_empty() {
@@ -655,8 +745,14 @@ impl WorkServer {
 pub async fn serve_stdio() -> Result<(), String> {
     use rmcp::ServiceExt;
     let dir = std::env::var("WS_ENGINE_DIR").unwrap_or_else(|_| ".work-system-rust".to_string());
-    let engine = EngineHandle::open(std::path::Path::new(&dir), 1000).map_err(|e| e.to_string())?;
-    let server = WorkServer { engine, keys: Mutex::new(HashMap::new()) };
+    let (engine, startup_error) = match EngineHandle::open(std::path::Path::new(&dir), 1000) {
+        Ok(e) => (Some(e), None),
+        Err(err) => {
+            eprintln!("work-system: 板面啟動失敗，degraded 模式繼續服務（work_init/work_doctor 可用）：{err}");
+            (None, Some(format!("板面啟動失敗：{err}。work_init/work_doctor 仍可用，其餘工具待板面修復後重啟")))
+        }
+    };
+    let server = WorkServer { engine, startup_error, keys: Mutex::new(HashMap::new()) };
     let service = server
         .serve(rmcp::transport::stdio())
         .await
