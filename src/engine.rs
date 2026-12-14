@@ -1043,7 +1043,27 @@ impl Engine {
         Self::open_inner(dir, checkpoint_every, Some(workspace_root))
     }
 
+    fn absolutize_engine_dir_with(dir: &Path, cwd: Option<&Path>, exe_dir: Option<&Path>) -> PathBuf {
+        if dir.is_absolute() {
+            return dir.to_path_buf();
+        }
+        if let Some(cwd) = cwd {
+            return cwd.join(dir);
+        }
+        if let Some(exe_dir) = exe_dir {
+            return exe_dir.join(dir);
+        }
+        dir.to_path_buf()
+    }
+
+    fn absolutized_engine_dir(dir: &Path) -> PathBuf {
+        let exe_dir = std::env::current_exe().ok().and_then(|p| p.parent().map(|x| x.to_path_buf()));
+        Self::absolutize_engine_dir_with(dir, std::env::current_dir().ok().as_deref(), exe_dir.as_deref())
+    }
+
     fn open_inner(dir: &Path, checkpoint_every: u64, workspace_root: Option<PathBuf>) -> Result<Engine, KernelError> {
+        let dir_buf = Self::absolutized_engine_dir(dir);
+        let dir: &Path = &dir_buf;
         std::fs::create_dir_all(dir)?;
         {
             use std::os::unix::fs::PermissionsExt;
@@ -1102,6 +1122,8 @@ impl Engine {
     }
 
     pub fn open_memory(dir: &Path, checkpoint_every: u64) -> Result<Engine, KernelError> {
+        let dir_buf = Self::absolutized_engine_dir(dir);
+        let dir: &Path = &dir_buf;
         std::fs::create_dir_all(dir)?;
         {
             use std::os::unix::fs::PermissionsExt;
@@ -2636,6 +2658,7 @@ impl Engine {
         unsafe {
             cmd.pre_exec(|| {
                 libc::setsid();
+                libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0);
                 let _ = Self::landlock_prove_sandbox();
                 Ok(())
             });
@@ -2748,6 +2771,7 @@ impl Engine {
             unsafe {
                 <std::process::Command as std::os::unix::process::CommandExt>::pre_exec(&mut command, move || {
                     libc::setsid();
+                libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0);
                     if degraded {
                         Ok(())
                     } else {
@@ -4455,6 +4479,7 @@ mod tests {
         unsafe {
             cmd.pre_exec(|| {
                 libc::setsid();
+                libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0);
                 Engine::landlock_prove_sandbox()
             });
         }
@@ -5079,5 +5104,33 @@ mod tests {
         let after = blob_count(&blobs);
         assert_eq!(after, 1, "checkpoint GC keeps only baseline-referenced blobs");
         let _ = std::fs::remove_dir_all(&ws);
+    }
+
+    #[test]
+    fn prove_child_no_new_privs() {
+        let conditions = vec![crate::orderdef::ConditionDef {
+            id: "nnp".into(),
+            kind: crate::orderdef::ConditionKind::Example { run: "grep '^NoNewPrivs:' /proc/self/status".into() },
+        }];
+        let quality = Engine::execute_conditions(&conditions, "").expect("prove spawn works");
+        assert_eq!(quality.evidence["nnp"].output_sha256, sha256_hex(b"NoNewPrivs:\t1\n"), "prove child must carry NO_NEW_PRIVS");
+    }
+
+    #[test]
+    fn engine_dir_absolutize_rules() {
+        let rel = Path::new(".work-system-rust");
+        assert_eq!(
+            Engine::absolutize_engine_dir_with(rel, Some(Path::new("/work/ws")), Some(Path::new("/opt/bin"))),
+            PathBuf::from("/work/ws/.work-system-rust")
+        );
+        assert_eq!(
+            Engine::absolutize_engine_dir_with(Path::new("/abs/engine"), Some(Path::new("/work/ws")), None),
+            PathBuf::from("/abs/engine")
+        );
+        assert_eq!(
+            Engine::absolutize_engine_dir_with(rel, None, Some(Path::new("/opt/bin"))),
+            PathBuf::from("/opt/bin/.work-system-rust")
+        );
+        assert_eq!(Engine::absolutize_engine_dir_with(rel, None, None), PathBuf::from(".work-system-rust"));
     }
 }
