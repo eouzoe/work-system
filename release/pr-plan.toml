@@ -1245,3 +1245,24 @@ slug = "gen17-plan-entries"
 title = "chore: add gen17 plan entry pr-158"
 mode = "cherry"
 source = "zrrlqlxmrqqwlknxnlkzxrnzzworskoq"
+
+[[pr]]
+n = 160
+slug = "skills-derived-task-authority"
+title = "docs(skills): standing derived-task authority and real-use verdict weight"
+mode = "cherry"
+source = "svqkmknzyytstqqozmtlnmnxqyxzylqq"
+
+[[pr]]
+n = 161
+slug = "mutants-nightly-lib-shape"
+title = "ci(workflows): nightly mutants shape — lib scope, 16 shards, multiplier 2"
+mode = "cherry"
+source = "otzxzuvmrvopwvmlzqslokspuyzxymkl"
+
+[[pr]]
+n = 162
+slug = "gen18-plan-entries"
+title = "chore: add gen18 plan entries pr-160/pr-161"
+mode = "cherry"
+source = "yrnrnyrkluuwrvzzzxzsxrwmkpwsnorl"
