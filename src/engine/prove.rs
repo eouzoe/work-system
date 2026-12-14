@@ -70,7 +70,7 @@ impl Engine {
                 };
                 return Ok(Some(refusal.render()));
             }
-            let sealed_quality = match Self::execute_conditions(std::slice::from_ref(&cond), "") {
+            let sealed_quality = match Self::execute_conditions(std::slice::from_ref(&cond), "", self.prove_timeout) {
                 Ok(q) => q,
                 Err(failure) => return Ok(Some(format!("{stage} 密封條件未過：{}（{}）", commit.id, failure.reason))),
             };
@@ -190,7 +190,7 @@ impl Engine {
         Ok(())
     }
 
-    fn prove_timeout() -> std::time::Duration {
+    pub(crate) fn prove_timeout_from_env() -> std::time::Duration {
         let secs = std::env::var("WS_PROVE_TIMEOUT_SECS")
             .ok()
             .and_then(|v| v.parse::<u64>().ok())
@@ -202,6 +202,7 @@ impl Engine {
     fn run_timed<M: FnMut() -> std::process::Command>(
         mut make: M,
         capture_stdout: bool,
+        timeout: std::time::Duration,
     ) -> Result<(std::process::ExitStatus, Vec<u8>), ProveFailure> {
         fn read_capture(path: &Option<PathBuf>) -> Vec<u8> {
             match path {
@@ -255,7 +256,7 @@ impl Engine {
                 }
             };
             let pgid = child.id() as i32;
-            let deadline = std::time::Instant::now() + Self::prove_timeout();
+            let deadline = std::time::Instant::now() + timeout;
             loop {
                 match child.try_wait() {
                     Ok(Some(status)) => {
@@ -270,7 +271,7 @@ impl Engine {
                             let _ = child.kill();
                             let _ = child.wait();
                             let _ = read_capture(&capture_path);
-                            return Err(ProveFailure { kind: FailKind::Timeout, reason: format!("檢查逾時（{} 秒），不交件", Self::prove_timeout().as_secs()) });
+                            return Err(ProveFailure { kind: FailKind::Timeout, reason: format!("檢查逾時（{} 秒），不交件", timeout.as_secs()) });
                         }
                         std::thread::sleep(std::time::Duration::from_millis(10));
                     }
@@ -288,6 +289,7 @@ impl Engine {
         cmd: &str,
         envs: &[(&str, String)],
         capture_stdout: bool,
+        timeout: std::time::Duration,
     ) -> Result<(std::process::ExitStatus, Vec<u8>), ProveFailure> {
         Self::run_timed(
             || {
@@ -296,12 +298,14 @@ impl Engine {
                 command
             },
             capture_stdout,
+            timeout,
         )
     }
 
     pub(crate) fn execute_conditions(
         conditions: &[crate::orderdef::ConditionDef],
         fallback_run: &str,
+        timeout: std::time::Duration,
     ) -> Result<crate::orderdef::Quality, ProveFailure> {
         use crate::orderdef::{ConditionKind, Direction, Quality};
 
@@ -321,7 +325,7 @@ impl Engine {
             if fallback_run.trim().is_empty() {
                 return Err(ProveFailure { kind: FailKind::Condition, reason: "未宣告條件且無 legacy run，不交件".into() });
             }
-            return match Self::spawn_timed(fallback_run, &[], true) {
+            return match Self::spawn_timed(fallback_run, &[], true, timeout) {
                 Ok((s, stdout)) if s.success() => {
                     quality.passed.insert("run".to_string());
                     quality.evidence.insert("run".to_string(), stamp_for(fallback_run, &s, &stdout));
@@ -336,7 +340,7 @@ impl Engine {
             let id = cond.id.as_str();
             let mut stamp: Option<crate::orderdef::EvidenceStamp> = None;
             let result: Result<(), ProveFailure> = match &cond.kind {
-                ConditionKind::Example { run } => match Self::spawn_timed(run, &[], true) {
+                ConditionKind::Example { run } => match Self::spawn_timed(run, &[], true, timeout) {
                     Ok((status, stdout)) => {
                         stamp = Some(stamp_for(run, &status, &stdout));
                         if status.success() {
@@ -351,7 +355,7 @@ impl Engine {
                     let mut ok = true;
                     for i in 0..*runs {
                         let envs = [("WS_SEED", (seed + u64::from(i)).to_string())];
-                        match Self::spawn_timed(test, &envs, true) {
+                        match Self::spawn_timed(test, &envs, true, timeout) {
                             Ok((st, stdout)) => {
                                 stamp = Some(stamp_for(test, &st, &stdout));
                                 if !st.success() {
@@ -364,7 +368,7 @@ impl Engine {
                     }
                     if ok { Ok(()) } else { Err(ProveFailure { kind: FailKind::Condition, reason: format!("條件 {id} 失敗") }) }
                 }
-                ConditionKind::Invariant { spec } => match Self::spawn_timed(spec, &[], true) {
+                ConditionKind::Invariant { spec } => match Self::spawn_timed(spec, &[], true, timeout) {
                     Ok((status, stdout)) => {
                         stamp = Some(stamp_for(spec, &status, &stdout));
                         if status.success() {
@@ -375,7 +379,7 @@ impl Engine {
                     }
                     Err(e) => Err(e),
                 },
-                ConditionKind::Trace { spec } => match Self::spawn_timed(spec, &[], true) {
+                ConditionKind::Trace { spec } => match Self::spawn_timed(spec, &[], true, timeout) {
                     Ok((status, stdout)) => {
                         stamp = Some(stamp_for(spec, &status, &stdout));
                         if status.success() {
@@ -387,7 +391,7 @@ impl Engine {
                     Err(e) => Err(e),
                 },
                 ConditionKind::Measure { metric, run, direction, bound } => {
-                    match Self::spawn_timed(run, &[], true) {
+                    match Self::spawn_timed(run, &[], true, timeout) {
                         Ok((status, stdout)) if status.success() => {
                             stamp = Some(stamp_for(run, &status, &stdout));
                             let text = String::from_utf8_lossy(&stdout);
@@ -424,6 +428,7 @@ impl Engine {
                             rg_cmd
                         },
                         false,
+                        timeout,
                     ) {
                         Ok((s, _)) => {
                             let absence_run = format!("rg -q -- {pattern} {}", paths.join(" "));
@@ -596,7 +601,7 @@ impl Engine {
             self.prove_error = Some(format!("prove failed: {order}:{stage}: kind=condition reason={reason}"));
             return Ok(Some(reason));
         }
-        let quality = match Self::execute_conditions(&conditions, &run) {
+        let quality = match Self::execute_conditions(&conditions, &run, self.prove_timeout) {
             Ok(q) => q,
             Err(failure) => {
                 self.prove_error = Some(format!("prove failed: {order}:{stage}: kind={} reason={}", failure.kind.as_str(), failure.reason));
@@ -700,10 +705,11 @@ impl Engine {
         self.proving.insert(key.clone());
         let order_owned = order.to_string();
         let stage_owned = stage.to_string();
+        let prove_timeout = self.prove_timeout;
         let spawned = std::thread::Builder::new()
             .name("work-system-proof".to_string())
             .spawn(move || {
-                let (passed, quality, failure, failure_reason) = match Self::execute_conditions(&conditions, &run) {
+                let (passed, quality, failure, failure_reason) = match Self::execute_conditions(&conditions, &run, prove_timeout) {
                     Ok(q) => (true, Some(q), None, String::new()),
                     Err(f) => (false, None, Some(f.kind), f.reason),
                 };

@@ -116,6 +116,7 @@ pub struct Engine {
     prove_error: Option<String>,
     workspace: PathBuf,
     proving: HashSet<(String, String, String, u32)>,
+    prove_timeout: std::time::Duration,
 }
 
 
@@ -215,6 +216,7 @@ impl Engine {
             prove_error: None,
             workspace: dir.to_path_buf(),
             proving: HashSet::new(),
+            prove_timeout: Self::prove_timeout_from_env(),
         };
         engine.recover()?;
         Ok(engine)
@@ -1137,7 +1139,7 @@ mod tests {
                 bound: 0,
             },
         }];
-        let quality = Engine::execute_conditions(&conditions, "").expect("measure executes");
+        let quality = Engine::execute_conditions(&conditions, "", std::time::Duration::from_secs(120)).expect("measure executes");
         assert_eq!(quality.metrics["m"], 42);
         let stamp = &quality.evidence["c-m"];
         assert_eq!(stamp.output_sha256, sha256_hex(b"42\n"));
@@ -1513,13 +1515,11 @@ mod tests {
 
     #[test]
     fn executor_big_output_completes_with_correct_stamp() {
-        unsafe { std::env::set_var("WS_PROVE_TIMEOUT_SECS", "3") };
         let conditions = vec![crate::orderdef::ConditionDef {
             id: "big".into(),
             kind: crate::orderdef::ConditionKind::Example { run: "head -c 200000 /dev/zero | tr '\\0' 'x'".into() },
         }];
-        let result = Engine::execute_conditions(&conditions, "");
-        unsafe { std::env::remove_var("WS_PROVE_TIMEOUT_SECS") };
+        let result = Engine::execute_conditions(&conditions, "", std::time::Duration::from_secs(3));
         let quality = result.expect("200KB output must complete, not deadlock into timeout");
         let stamp = &quality.evidence["big"];
         assert_eq!(stamp.output_sha256, sha256_hex(&vec![b'x'; 200_000]));
@@ -1535,9 +1535,7 @@ mod tests {
             id: "spawn-sleep".into(),
             kind: crate::orderdef::ConditionKind::Example { run },
         }];
-        unsafe { std::env::set_var("WS_PROVE_TIMEOUT_SECS", "1") };
-        let result = Engine::execute_conditions(&conditions, "");
-        unsafe { std::env::remove_var("WS_PROVE_TIMEOUT_SECS") };
+        let result = Engine::execute_conditions(&conditions, "", std::time::Duration::from_secs(1));
         let failure = result.expect_err("hanging check must time out");
         assert_eq!(failure.kind, FailKind::Timeout);
         let pid: i32 = std::fs::read_to_string(&pidfile).unwrap().trim().parse().unwrap();
@@ -1564,9 +1562,7 @@ mod tests {
             id: "no-events".into(),
             kind: crate::orderdef::ConditionKind::Absence { pattern: "x".into(), paths: vec![fifo.display().to_string()] },
         }];
-        unsafe { std::env::set_var("WS_PROVE_TIMEOUT_SECS", "2") };
-        let result = Engine::execute_conditions(&conditions, "");
-        unsafe { std::env::remove_var("WS_PROVE_TIMEOUT_SECS") };
+        let result = Engine::execute_conditions(&conditions, "", std::time::Duration::from_secs(2));
         let failure = result.expect_err("absence scan on a fifo must time out instead of hanging");
         assert_eq!(failure.kind, FailKind::Timeout);
         let _ = std::fs::remove_dir_all(&dir);
@@ -1578,14 +1574,14 @@ mod tests {
             id: "c-manual".into(),
             kind: crate::orderdef::ConditionKind::Manual { why: "需要人看".into() },
         }];
-        let failure = Engine::execute_conditions(&conditions, "").expect_err("manual-only proof must refuse with zero executed evidence");
+        let failure = Engine::execute_conditions(&conditions, "", std::time::Duration::from_secs(120)).expect_err("manual-only proof must refuse with zero executed evidence");
         assert_eq!(failure.kind, FailKind::Condition);
         assert!(failure.reason.contains("沒有執行型證據"), "reason named: {}", failure.reason);
     }
 
     #[test]
     fn decideprove_empty_conditions_without_run_refuses() {
-        let failure = Engine::execute_conditions(&[], "").expect_err("undeclared conditions without a legacy run must refuse");
+        let failure = Engine::execute_conditions(&[], "", std::time::Duration::from_secs(120)).expect_err("undeclared conditions without a legacy run must refuse");
         assert_eq!(failure.kind, FailKind::Condition);
         assert!(failure.reason.contains("未宣告條件"), "reason named: {}", failure.reason);
     }
@@ -1678,7 +1674,7 @@ mod tests {
             id: "nnp".into(),
             kind: crate::orderdef::ConditionKind::Example { run: "grep '^NoNewPrivs:' /proc/self/status".into() },
         }];
-        let quality = Engine::execute_conditions(&conditions, "").expect("prove spawn works");
+        let quality = Engine::execute_conditions(&conditions, "", std::time::Duration::from_secs(120)).expect("prove spawn works");
         assert_eq!(quality.evidence["nnp"].output_sha256, sha256_hex(b"NoNewPrivs:\t1\n"), "prove child must carry NO_NEW_PRIVS");
     }
 

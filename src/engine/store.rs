@@ -239,6 +239,7 @@ impl Engine {
                 }
             }),
             proving: HashSet::new(),
+            prove_timeout: Self::prove_timeout_from_env(),
         };
         engine.recover()?;
         Ok(engine)
@@ -558,6 +559,7 @@ impl Engine {
             prove_error: None,
             workspace: dir.to_path_buf(),
             proving: HashSet::new(),
+            prove_timeout: Self::prove_timeout_from_env(),
         }
     }
 

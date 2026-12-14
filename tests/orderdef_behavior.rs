@@ -357,7 +357,9 @@ fn purify_baseline_survives_reopen_and_blocks_overreach() {
 #[test]
 fn prove_timeout_kills_hanging_check() {
     let dir = tempdir("timeout");
+    unsafe { std::env::set_var("WS_PROVE_TIMEOUT_SECS", "1") };
     let mut engine = Engine::open_no_sync(&dir, 1_000_000_000).expect("open engine");
+    unsafe { std::env::remove_var("WS_PROVE_TIMEOUT_SECS") };
     let plan = PlanCmd {
         stage: "s1".into(),
         line: "feature".into(),
@@ -369,11 +371,9 @@ fn prove_timeout_kills_hanging_check() {
     };
     assert!(engine.send(job("900", "p1", Command::Plan(plan))).expect("plan").is_none());
     offer_take(&mut engine, "900", "s1", "sess-1", 1, "1");
-    unsafe { std::env::set_var("WS_PROVE_TIMEOUT_SECS", "1") };
     let started = std::time::Instant::now();
     let refusal = engine.prove_and_done("900", "s1").expect("prove returns").expect("timed out prove refused");
     let elapsed = started.elapsed();
-    unsafe { std::env::remove_var("WS_PROVE_TIMEOUT_SECS") };
     assert!(refusal.contains("逾時"), "timeout named: {refusal}");
     assert!(elapsed < std::time::Duration::from_secs(4), "killed near deadline, took {elapsed:?}");
     assert_eq!(engine.board("900")["s1"].state.as_str(), "taken");
