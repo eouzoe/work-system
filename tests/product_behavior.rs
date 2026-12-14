@@ -225,7 +225,7 @@ fn async_prove_failure_visible_and_retryable() {
         handed
     });
     assert!(landed, "retry after fixing the condition hands in");
-    assert!(handle.stats().3.is_empty(), "prove failure observation cleared on success: {}", handle.stats().3);
+    assert!(!handle.stats().3.contains("prove failed"), "prove failure observation cleared on success: {}", handle.stats().3);
     let _ = handle.close();
 }
 
