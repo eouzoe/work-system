@@ -247,6 +247,7 @@ class TestRealVerifyYmlMaterialization(unittest.TestCase):
             "miri": ("90", M.NIGHTLYPLUS), "formal-stepflow": ("120", M.NIGHTLYPLUS),
             "formal-eventchain": ("30", M.NIGHTLYPLUS), "formal-intentgate": ("30", M.NIGHTLYPLUS),
             "formal-capability": ("30", M.NIGHTLYPLUS), "formal-increq": ("30", M.NIGHTLYPLUS),
+            "mutants": ("90", M.NIGHTLYPLUS),
         }
         for job, (tmo, ifexpr) in checks.items():
             block = job_block(out, job)

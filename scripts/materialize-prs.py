@@ -22,11 +22,11 @@ JOB_IFS = {
     "formal-condstrength": NIGHTLYPLUS, "formal-shipdiff": NIGHTLYPLUS,
     "formal-capability": NIGHTLYPLUS, "formal-increq": NIGHTLYPLUS,
     "miri": NIGHTLYPLUS, "kani": NIGHTLYPLUS,
-    "verus": NIGHTLYPLUS,
+    "verus": NIGHTLYPLUS, "mutants": NIGHTLYPLUS,
 }
 JOB_TIMEOUTS = {
     "formal-check": 15, "rust": 60, "audit": 30, "copy-build": 30,
-    "verus": 90, "kani": 90, "miri": 90, "formal-tlc": 90,
+    "verus": 90, "kani": 90, "miri": 90, "mutants": 90, "formal-tlc": 90,
     "formal-eventchain": 30, "formal-stepflow": 120,
     "formal-mmaplog2": 30, "formal-intent": 30, "formal-intentgate": 30,
     "formal-condstrength": 30, "formal-shipdiff": 30,
