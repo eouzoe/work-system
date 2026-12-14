@@ -409,7 +409,7 @@ impl Engine {
                 exit_code: i64::from(status.code().unwrap_or(-1)),
                 origin: "visible".to_string(),
                 capture: true,
-                env_fingerprint: String::new(),
+                env_fingerprint: Engine::env_fingerprint(),
             }
         }
         let mut quality = Quality::default();
@@ -523,7 +523,7 @@ impl Engine {
                                 exit_code: 1,
                                 origin: "visible".to_string(),
                                 capture: false,
-                                env_fingerprint: String::new(),
+                                env_fingerprint: Engine::env_fingerprint(),
                             });
                             Ok(())
                         }
@@ -562,6 +562,12 @@ impl Engine {
         }
     }
 
+    pub(crate) fn env_fingerprint() -> String {
+        let cwd = std::env::current_dir().map(|p| p.display().to_string()).unwrap_or_default();
+        let exe = std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_default();
+        sha256_hex(format!("{cwd}|{exe}|{}", env!("CARGO_PKG_VERSION")).as_bytes())[..16].to_string()
+    }
+
     pub(crate) fn ratchet_dirs(
         conditions: &[crate::orderdef::ConditionDef],
         registry: &BTreeMap<String, crate::orderdef::Direction>,
@@ -585,13 +591,18 @@ impl Engine {
         stage: &str,
         quality: crate::orderdef::Quality,
     ) -> Result<Option<String>, KernelError> {
-        let (current, prev, best, conditions, registry) = {
+        let (current, prev, best, conditions, registry, stage_kind, min_execution) = {
             let board = self.board(order);
             match board.get(stage) {
-                Some(t) => (t.quality.clone(), t.prev_quality.clone(), t.best_quality.clone(), t.conditions.clone(), t.metric_dirs.clone()),
+                Some(t) => (t.quality.clone(), t.prev_quality.clone(), t.best_quality.clone(), t.conditions.clone(), t.metric_dirs.clone(), t.stage_kind.clone(), t.min_execution),
                 None => return Ok(Some(Refusal::StageMissing { stage: stage.to_string() }.render())),
             }
         };
+        let kind_probe = crate::orderdef::StageFormat { stage_kind: stage_kind.clone(), ..Default::default() };
+        let floor = min_execution.unwrap_or_else(|| crate::orderdef::default_min_execution(crate::orderdef::effective_stage_kind(stage, &kind_probe).as_deref()));
+        if let Some(refusal) = crate::orderdef::evidence_floor(stage, &conditions, &quality, floor) {
+            return Ok(Some(refusal.render()));
+        }
         let dirs = Self::ratchet_dirs(&conditions, &registry, Some(&quality.metric_dirs));
         let mut baseline = crate::orderdef::Quality::default();
         for base in [&best, &prev, &current].into_iter().flatten() {

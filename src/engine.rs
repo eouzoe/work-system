@@ -1239,6 +1239,53 @@ mod tests {
         quality
     }
 
+    #[test]
+    fn evidence_floor_gate_and_env_fingerprint_at_record() {
+        let dir = tmpdir("evidence-floor");
+        let mut engine = Engine::open_memory(&dir, 1_000_000_000).unwrap();
+        let job = Job {
+            command_id: "plan-s1".into(),
+            order: "900".into(),
+            command: Command::Plan(PlanCmd {
+                stage: "s1".into(),
+                line: "feature".into(),
+                run: "true".into(),
+                outcome: "done".into(),
+                conditions: vec![crate::orderdef::ConditionDef {
+                    id: "c1".into(),
+                    kind: crate::orderdef::ConditionKind::Example { run: "true".into() },
+                }],
+                deliverables: vec![crate::orderdef::Deliverable { path: "src/lib.rs".into(), conditions: vec!["c1".into()] }],
+                stage_kind: Some("impl".into()),
+                min_execution: Some(1.0),
+                touches: vec!["src/".into()],
+                matrix: vec![crate::orderdef::MatrixCell { id: "m1".into(), env: "local".into(), scenario: "happy".into(), expect: "pass".into(), condition: Some("c1".into()) }],
+                ..Default::default()
+            }),
+        };
+        assert!(engine.send(job).unwrap().is_none(), "plan with matrix and touches admitted");
+        let sealed_only = crate::orderdef::Quality {
+            passed: ["c1".into()].into_iter().collect(),
+            evidence: [("c1".into(), crate::orderdef::EvidenceStamp { origin: "sealed".into(), capture: false, ..Default::default() })].into_iter().collect(),
+            ..Default::default()
+        };
+        let refused = engine.record_quality("900", "s1", sealed_only).unwrap();
+        let reason = refused.expect("sealed-only evidence below floor 1.0 must refuse");
+        assert!(reason.contains("未達下限"), "floor refusal named: {reason}");
+        assert!(engine.board("900")["s1"].quality.is_none(), "refused quality not recorded");
+        let visible = crate::orderdef::Quality {
+            passed: ["c1".into()].into_iter().collect(),
+            evidence: [("c1".into(), crate::orderdef::EvidenceStamp { origin: "visible".into(), capture: true, env_fingerprint: Engine::env_fingerprint(), ..Default::default() })].into_iter().collect(),
+            ..Default::default()
+        };
+        assert!(engine.record_quality("900", "s1", visible).unwrap().is_none(), "visible captured evidence meets floor");
+        let conditions = vec![crate::orderdef::ConditionDef { id: "c1".into(), kind: crate::orderdef::ConditionKind::Example { run: "true".into() } }];
+        let quality = Engine::execute_conditions(&conditions, "", std::time::Duration::from_secs(10)).expect("example executes");
+        let stamp = &quality.evidence["c1"];
+        assert_eq!(stamp.env_fingerprint.len(), 16, "env fingerprint recorded on stamp");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     fn ratchet_engine_memory(tag: &str) -> Engine {
         let dir = tmpdir(tag);
         let mut engine = Engine::open_memory(&dir, 1_000_000_000).unwrap();
