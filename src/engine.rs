@@ -462,6 +462,7 @@ pub(crate) enum Envelope {
         session: String,
         reply: std::sync::mpsc::Sender<Option<[u8; 32]>>,
     },
+    SetProveTimeout(std::time::Duration),
 }
 
 

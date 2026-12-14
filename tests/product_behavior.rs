@@ -258,7 +258,7 @@ fn async_prove_timeout_visible_and_stays_taken() {
     send("o1", Command::Offer(OfferCmd { stage: "s1".into(), session: "sess-1".into(), intent: None , pubkey: String::new(), sig: String::new()}));
     send("t1", Command::Take(TakeCmd { stage: "s1".into(), session: "sess-1".into(), attempt: 1 , pubkey: String::new(), sig: String::new()}));
 
-    unsafe { std::env::set_var("WS_PROVE_TIMEOUT_SECS", "1") };
+    handle.set_prove_timeout(std::time::Duration::from_secs(1)).expect("set prove timeout");
     let ack = handle.prove_step("900", "s1").expect("prove_step accepted");
     assert!(ack.is_some(), "prove_step acks immediately");
     let visible = (0..80).any(|_| {
@@ -269,7 +269,6 @@ fn async_prove_timeout_visible_and_stays_taken() {
             false
         }
     });
-    unsafe { std::env::remove_var("WS_PROVE_TIMEOUT_SECS") };
     assert!(visible, "async timeout is visible in stats with its kind: {}", handle.stats().3);
     assert_eq!(handle.board("900")["s1"].state.as_str(), "taken", "timed-out async prove stays taken");
     assert!(handle.board("900")["s1"].quality.is_none(), "no quality recorded on async timeout");

@@ -114,6 +114,9 @@ impl EngineHandle {
                         Envelope::SessionSeed { session, reply } => {
                             let _ = reply.send(core.session_seed(&session));
                         }
+                        Envelope::SetProveTimeout(timeout) => {
+                            core.set_prove_timeout(timeout);
+                        }
                     }
                 }
             })
@@ -265,6 +268,14 @@ impl EngineHandle {
             reply: tx,
         })
         .expect("engine actor stopped")
+    }
+
+    pub fn set_prove_timeout(&self, timeout: std::time::Duration) -> Result<(), KernelError> {
+        match classify_send(self.sender.try_send(Envelope::SetProveTimeout(timeout))) {
+            SendOutcome::Sent => Ok(()),
+            SendOutcome::Full(_) => Err(KernelError::QueueFull(IoFailure::message("engine mailbox is full".to_string()))),
+            SendOutcome::Disconnected => Err(KernelError::Broken(IoFailure::message("engine actor stopped".to_string()))),
+        }
     }
 
     pub fn prove_step(&self, order: &str, stage: &str) -> Result<Option<String>, KernelError> {
