@@ -893,3 +893,25 @@ slug = "final-tree-clippy-clean"
 title = "fix: clear final-tree clippy warnings"
 mode = "cherry"
 source = "mzplwxxzwktnnvqmosyrqyzpyuxrqrwk"
+
+[[pr]]
+n = 115
+slug = "mcp-work-checkpoint"
+title = "feat(mcp): work_checkpoint tool to refresh gate classification snapshot"
+mode = "cherry"
+source = "mltlqluymskluqymyuusrkvpovtluzpv"
+
+[[pr]]
+n = 116
+slug = "absence-inproc-scan"
+title = "fix: scan Absence conditions in-process, drop host rg dependency"
+mode = "cherry"
+source = "qtmxquskmzyutromltltxroqzulkmmru"
+exception = "Exception: in-process Absence scan (regex bytes walk, FIFO/deadline semantics) plus regression tests lands as one unit (over the 200-line guide)."
+
+[[pr]]
+n = 117
+slug = "gen14-plan-entries"
+title = "chore: add gen14 plan entries pr-115/pr-116"
+mode = "cherry"
+source = "oqxtxlsvnkxvqwpuoktkvtymlurvlkrm"
