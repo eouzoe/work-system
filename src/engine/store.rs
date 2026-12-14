@@ -370,6 +370,13 @@ impl Engine {
                     {
                         t.ready_since_seq = seq;
                     }
+                    if matches!(command, Command::PriorityBoost(_)) {
+                        let boost_stage = command.stage().to_string();
+                        self.apply_p0_quota(&order.clone(), &boost_stage);
+                    }
+                    if matches!(kind.as_str(), "ArchiveStage" | "ReleaseStage" | "ExpireStage") {
+                        self.promote_pending_p0();
+                    }
                     if matches!(kind.as_str(), "CommitChange" | "HandIn" | "ReleaseStage") {
                         let key = format!("{}:{}", order, input.stage);
                         if let Some(cap) = self.capabilities.get_mut(&key) {
@@ -490,6 +497,14 @@ impl Engine {
                     && t.state == crate::transitions::TaskState::Ready
                 {
                     t.ready_since_seq = record.seq;
+                }
+                if matches!(command, Command::PriorityBoost(_)) {
+                    let boost_stage = command.stage().to_string();
+                    let boost_order = record.order.clone();
+                    self.apply_p0_quota(&boost_order, &boost_stage);
+                }
+                if matches!(record.kind.as_str(), "ArchiveStage" | "ReleaseStage" | "ExpireStage") {
+                    self.promote_pending_p0();
                 }
                 if matches!(record.kind.as_str(), "CommitChange" | "HandIn" | "ReleaseStage") {
                     let key = format!("{}:{}", record.order, input.stage);

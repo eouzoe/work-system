@@ -66,6 +66,8 @@ pub struct Task {
     pub priority: crate::orderdef::PriorityClass,
     #[serde(default)]
     pub ready_since_seq: u64,
+    #[serde(default)]
+    pub p0_pending: bool,
 }
 
 impl Task {
@@ -102,6 +104,7 @@ impl Task {
             touches_undeclared: false,
             priority: crate::orderdef::PriorityClass::P1,
             ready_since_seq: 0,
+            p0_pending: false,
         }
     }
     pub fn tries(&self) -> u32 {

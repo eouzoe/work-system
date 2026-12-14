@@ -291,6 +291,14 @@ impl Engine {
                 }
             }
         }
+        if matches!(job.command, Command::PriorityBoost(_)) {
+            let boost_stage = job.command.stage().to_string();
+            let boost_order = job.order.clone();
+            self.apply_p0_quota(&boost_order, &boost_stage);
+        }
+        if matches!(job.command, Command::Archive(_) | Command::Release(_) | Command::Expire(_)) {
+            self.promote_pending_p0();
+        }
         if matches!(job.command, Command::Archive(_)) {
             let archived_stage = job.command.stage().to_string();
             let outcome_text = self.board(&job.order).get(&archived_stage).map(|t| t.outcome.clone()).unwrap_or_default();
@@ -404,6 +412,62 @@ impl Engine {
                     node.disposition = Some(crate::intent::Disposition::Ordered);
                     node.disposition_reason = None;
                 }
+            }
+        }
+    }
+
+    fn active_p0_count(&self) -> usize {
+        self.orders
+            .values()
+            .flat_map(|s| s.stages.values())
+            .filter(|t| t.priority == crate::orderdef::PriorityClass::P0 && !t.p0_pending && !t.state.is_settled())
+            .count()
+    }
+
+    pub(crate) fn apply_p0_quota(&mut self, order: &str, stage: &str) {
+        let is_p0 = self
+            .orders
+            .get(order)
+            .and_then(|s| s.stages.get(stage))
+            .map(|t| t.priority == crate::orderdef::PriorityClass::P0 && !t.p0_pending)
+            .unwrap_or(false);
+        if !is_p0 || self.active_p0_count() <= crate::orderdef::P0_ACTIVE_QUOTA {
+            return;
+        }
+        if let Some(state) = self.orders.get_mut(order) {
+            if let Some(task) = state.stages.get_mut(stage) {
+                task.priority = crate::orderdef::PriorityClass::P1;
+                task.p0_pending = true;
+            }
+            state.version += 1;
+        }
+    }
+
+    pub(crate) fn promote_pending_p0(&mut self) {
+        loop {
+            if self.active_p0_count() >= crate::orderdef::P0_ACTIVE_QUOTA {
+                break;
+            }
+            let candidate = self
+                .orders
+                .iter()
+                .flat_map(|(oid, s)| {
+                    s.stages.values()
+                        .filter(|t| t.p0_pending && !t.state.is_settled())
+                        .map(move |t| (t.ready_since_seq, oid.clone(), t.id.clone()))
+                })
+                .min();
+            let Some((_, oid, sid)) = candidate else {
+                break;
+            };
+            if let Some(state) = self.orders.get_mut(&oid)
+                && let Some(task) = state.stages.get_mut(&sid)
+            {
+                task.priority = crate::orderdef::PriorityClass::P0;
+                task.p0_pending = false;
+                state.version += 1;
+            } else {
+                break;
             }
         }
     }

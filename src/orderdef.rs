@@ -325,6 +325,9 @@ pub fn effective_stage_kind(stage: &str, format: &StageFormat) -> Option<String>
 
 pub const AGE_WINDOW_SEQ: u64 = 500;
 
+/// 任一時刻有效 P0 段數上限（訂單層計數以段為單位，見 170 §3）。
+pub const P0_ACTIVE_QUOTA: usize = 2;
+
 /// 老化：等待窗數把有效類往 P1 拉（上限 P1，永不產生新 P0）。
 pub fn effective_priority(declared: PriorityClass, ready_since_seq: u64, current_seq: u64) -> PriorityClass {
     if ready_since_seq == 0 || current_seq <= ready_since_seq {
@@ -511,7 +514,7 @@ pub const GATE_MATRIX: &[GateRow] = &[
     GateRow { tool: "work_offer", gates: &["intent"] },
     GateRow { tool: "work_take", gates: &["signature", "capability"] },
     GateRow { tool: "work_prove", gates: &["capability", "evidence-floor", "verdict-residual", "gate-debt"] },
-    GateRow { tool: "work_priority_boost", gates: &["said", "reason"] },
+    GateRow { tool: "work_priority_boost", gates: &["said", "reason", "quota"] },
     GateRow { tool: "work_done", gates: &["capability", "said"] },
     GateRow { tool: "work_accept", gates: &["signature", "self-accept"] },
     GateRow { tool: "work_archive", gates: &["replay"] },

@@ -1615,6 +1615,71 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[test]
+    fn p0_quota_pending_and_promotion_on_archive() {
+        let dir = tmpdir("p0-quota");
+        let mut engine = Engine::open_memory(&dir, 1_000_000_000).unwrap();
+        engine.intent.nodes.insert("n1".into(), crate::intent::Node {
+            id: "n1".into(),
+            kind: crate::intent::Kind::Requirement,
+            state: "open".into(),
+            needs: Vec::new(),
+            said: vec!["aaaa0001".into()],
+            changed: String::new(),
+            history: Vec::new(),
+            disposition: None,
+            disposition_reason: None,
+        });
+        engine.intent.classified.insert("aaaa0001".into(), vec!["n1".into()]);
+        for (cid, stage) in [("p1", "s1"), ("p2", "s2"), ("p3", "s3")] {
+            let plan = Job {
+                command_id: cid.into(),
+                order: "900".into(),
+                command: Command::Plan(PlanCmd {
+                    stage: stage.into(),
+                    line: "feature".into(),
+                    run: "true".into(),
+                    outcome: "done".into(),
+                    conditions: vec![crate::orderdef::ConditionDef { id: "c1".into(), kind: crate::orderdef::ConditionKind::Example { run: "true".into() } }],
+                    deliverables: vec![crate::orderdef::Deliverable { path: "src/lib.rs".into(), conditions: vec!["c1".into()] }],
+                    priority: Some(crate::orderdef::PriorityClass::P1),
+                    ..Default::default()
+                }),
+            };
+            assert!(engine.send(plan).unwrap().is_none());
+        }
+        for (cid, stage) in [("b1", "s1"), ("b2", "s2"), ("b3", "s3")] {
+            let boost = Job {
+                command_id: cid.into(),
+                order: "900".into(),
+                command: Command::PriorityBoost(PriorityBoostCmd { stage: stage.into(), to_class: crate::orderdef::PriorityClass::P0, said: vec!["aaaa0001".into()], reason: "加急".into() }),
+            };
+            assert!(engine.send(boost).unwrap().is_none(), "boost {stage} accepted (pending allowed)");
+        }
+        assert_eq!(engine.board("900")["s1"].priority, crate::orderdef::PriorityClass::P0);
+        assert_eq!(engine.board("900")["s2"].priority, crate::orderdef::PriorityClass::P0);
+        assert_eq!(engine.board("900")["s3"].priority, crate::orderdef::PriorityClass::P1, "third P0 held at P1");
+        assert!(engine.board("900")["s3"].p0_pending, "third P0 queued pending");
+        let ready = engine.ready_lines("");
+        assert_eq!(ready.iter().filter(|l| l.starts_with("900:")).count(), 3);
+        assert!(ready[2].starts_with("900:s3"), "pending P0 sorts after active P0s: {ready:?}");
+        // archive s1 -> quota frees -> s3 promoted.
+        for (cid, cmd) in [
+            ("o1".to_string(), Command::Offer(OfferCmd { stage: "s1".into(), session: "sess-1".into(), pubkey: String::new(), sig: String::new(), intent: None })),
+            ("t1".to_string(), Command::Take(TakeCmd { stage: "s1".into(), session: "sess-1".into(), attempt: 1, pubkey: String::new(), sig: String::new() })),
+            ("cm1".to_string(), Command::Commit(CommitCmd { stage: "s1".into(), session: "sess-1".into(), attempt: 1, change: "chg-1".into(), pubkey: String::new(), sig: String::new() })),
+        ] {
+            let reply = engine.send(Job { command_id: cid.clone(), order: "900".into(), command: cmd }).unwrap();
+            assert!(reply.is_none(), "step {cid}: {reply:?}");
+        }
+        assert!(engine.done_stage("900", "s1").unwrap().is_none(), "handin s1");
+        assert!(engine.settle_as("900", "s1", "judge-1").unwrap().is_none(), "settle s1 to archived");
+        assert_eq!(engine.board("900")["s1"].state.as_str(), "archived");
+        assert_eq!(engine.board("900")["s3"].priority, crate::orderdef::PriorityClass::P0, "pending promoted after archive frees quota");
+        assert!(!engine.board("900")["s3"].p0_pending);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     fn ratchet_engine_memory(tag: &str) -> Engine {
         let dir = tmpdir(tag);
         let mut engine = Engine::open_memory(&dir, 1_000_000_000).unwrap();
