@@ -1,13 +1,18 @@
 name: verify
 
-# Heavy verification lives here, not on the developer machine.
-# Push a verify/* branch to run the full gate set; the formal release
-# history is rebuilt later in its own project (see order 137).
 
 on:
   push:
     branches:
       - "verify/**"
+      - "dev"
+      - "nightly"
+      - "main"
+  pull_request:
+    branches:
+      - "dev"
+      - "nightly"
+      - "main"
   workflow_dispatch:
 
 permissions:
@@ -16,6 +21,8 @@ permissions:
 jobs:
   audit:
     runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request' || github.ref_name == 'dev' || github.ref_name == 'nightly' || github.ref_name == 'main'
+    timeout-minutes: 30
     permissions:
       contents: read
       checks: write
@@ -27,6 +34,7 @@ jobs:
 
   rust:
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -36,8 +44,10 @@ jobs:
       - run: cargo test
       - run: cargo clippy --all-targets -- -D warnings
 
-  formal:
+  formal-check:
     runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request' || github.ref_name == 'dev' || github.ref_name == 'nightly' || github.ref_name == 'main'
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -61,7 +71,7 @@ jobs:
             echo "toy-modulus hash found in formal specs" >&2
             exit 1
           fi
-          for f in formal/eventchain.qnt formal/stepflow.qnt; do
+          for f in formal/eventchain.qnt formal/stepflow.qnt formal/condstrength.qnt formal/shipdiff.qnt formal/capability.qnt formal/increq.qnt; do
             grep -q "ASSUMPTIONS" "$f"
           done
       - name: Typecheck every spec
@@ -71,19 +81,232 @@ jobs:
             echo "== $f"
             quint typecheck "$f"
           done
-      - name: Dispatch spec test
-        run: quint test formal/dispatch.qnt
-
-      - name: TLC bounded protocol specs
+      - name: Spec witness tests
         run: |
           set -eu
-          quint verify --backend=tlc formal/eventchain.qnt
-          quint verify --backend=tlc formal/stepflow.qnt
-          quint verify --backend=tlc formal/mmaplog2.qnt
-          quint verify --backend=tlc formal/intent.qnt
+          quint test formal/dispatch.qnt
+          quint test formal/condstrength.qnt
+          quint test formal/shipdiff.qnt
+          quint test formal/capability.qnt
+          quint test formal/increq.qnt
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Regenerate dispatch artifacts and diff
+        run: |
+          set -eu
+          node scripts/gen_transitions_from_quint.mjs
+          node scripts/gen_transitions.mjs
+          python3 scripts/gen_fold_proof.py
+          if ! git diff --exit-code -- formal/transitions.json src/transitions.rs verus/fold_proof.rs; then
+            echo "::error::dispatch artifacts drifted from formal/dispatch.qnt; edit the qnt and regenerate all three artifacts, do not hand-edit outputs" >&2
+            exit 1
+          fi
+      - name: Discipline checks
+        run: python3 scripts/check-discipline.py
+  formal-eventchain:
+    runs-on: ubuntu-latest
+    if: github.ref_name == 'nightly' || github.ref_name == 'main' || (github.event_name == 'pull_request' && (github.base_ref == 'nightly' || github.base_ref == 'main'))
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Install quint from the official GitHub release binary
+        run: |
+          set -eu
+          mkdir -p "$RUNNER_TEMP/bin"
+          curl -fsSL -o "$RUNNER_TEMP/bin/quint" \
+            "https://github.com/quint-co/quint/releases/download/v0.35.0/quint-linux-amd64"
+          chmod +x "$RUNNER_TEMP/bin/quint"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          export PATH="$RUNNER_TEMP/bin:$PATH"
+          quint --version
+      - name: TLC eventchain
+        run: quint verify --backend=tlc formal/eventchain.qnt
+  formal-stepflow:
+    runs-on: ubuntu-latest
+    if: github.ref_name == 'nightly' || github.ref_name == 'main' || (github.event_name == 'pull_request' && (github.base_ref == 'nightly' || github.base_ref == 'main'))
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Install quint from the official GitHub release binary
+        run: |
+          set -eu
+          mkdir -p "$RUNNER_TEMP/bin"
+          curl -fsSL -o "$RUNNER_TEMP/bin/quint" \
+            "https://github.com/quint-co/quint/releases/download/v0.35.0/quint-linux-amd64"
+          chmod +x "$RUNNER_TEMP/bin/quint"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          export PATH="$RUNNER_TEMP/bin:$PATH"
+          quint --version
+      - name: TLC stepflow
+        run: quint verify --backend=tlc formal/stepflow.qnt
+  formal-mmaplog2:
+    runs-on: ubuntu-latest
+    if: github.ref_name == 'nightly' || github.ref_name == 'main' || (github.event_name == 'pull_request' && (github.base_ref == 'nightly' || github.base_ref == 'main'))
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Install quint from the official GitHub release binary
+        run: |
+          set -eu
+          mkdir -p "$RUNNER_TEMP/bin"
+          curl -fsSL -o "$RUNNER_TEMP/bin/quint" \
+            "https://github.com/quint-co/quint/releases/download/v0.35.0/quint-linux-amd64"
+          chmod +x "$RUNNER_TEMP/bin/quint"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          export PATH="$RUNNER_TEMP/bin:$PATH"
+          quint --version
+      - name: TLC mmaplog2
+        run: quint verify --backend=tlc formal/mmaplog2.qnt
+  formal-intent:
+    runs-on: ubuntu-latest
+    if: github.ref_name == 'nightly' || github.ref_name == 'main' || (github.event_name == 'pull_request' && (github.base_ref == 'nightly' || github.base_ref == 'main'))
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Install quint from the official GitHub release binary
+        run: |
+          set -eu
+          mkdir -p "$RUNNER_TEMP/bin"
+          curl -fsSL -o "$RUNNER_TEMP/bin/quint" \
+            "https://github.com/quint-co/quint/releases/download/v0.35.0/quint-linux-amd64"
+          chmod +x "$RUNNER_TEMP/bin/quint"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          export PATH="$RUNNER_TEMP/bin:$PATH"
+          quint --version
+      - name: TLC intent
+        run: quint verify --backend=tlc formal/intent.qnt
+  formal-intentgate:
+    runs-on: ubuntu-latest
+    if: github.ref_name == 'nightly' || github.ref_name == 'main' || (github.event_name == 'pull_request' && (github.base_ref == 'nightly' || github.base_ref == 'main'))
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Install quint from the official GitHub release binary
+        run: |
+          set -eu
+          mkdir -p "$RUNNER_TEMP/bin"
+          curl -fsSL -o "$RUNNER_TEMP/bin/quint" \
+            "https://github.com/quint-co/quint/releases/download/v0.35.0/quint-linux-amd64"
+          chmod +x "$RUNNER_TEMP/bin/quint"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          export PATH="$RUNNER_TEMP/bin:$PATH"
+          quint --version
+      - name: TLC intentgate
+        run: quint verify --backend=tlc formal/intentgate.qnt
+  formal-condstrength:
+    runs-on: ubuntu-latest
+    if: github.ref_name == 'nightly' || github.ref_name == 'main' || (github.event_name == 'pull_request' && (github.base_ref == 'nightly' || github.base_ref == 'main'))
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Install quint from the official GitHub release binary
+        run: |
+          set -eu
+          mkdir -p "$RUNNER_TEMP/bin"
+          curl -fsSL -o "$RUNNER_TEMP/bin/quint" \
+            "https://github.com/quint-co/quint/releases/download/v0.35.0/quint-linux-amd64"
+          chmod +x "$RUNNER_TEMP/bin/quint"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          export PATH="$RUNNER_TEMP/bin:$PATH"
+          quint --version
+      - name: TLC condstrength
+        run: quint verify --backend=tlc formal/condstrength.qnt
+  formal-shipdiff:
+    runs-on: ubuntu-latest
+    if: github.ref_name == 'nightly' || github.ref_name == 'main' || (github.event_name == 'pull_request' && (github.base_ref == 'nightly' || github.base_ref == 'main'))
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Install quint from the official GitHub release binary
+        run: |
+          set -eu
+          mkdir -p "$RUNNER_TEMP/bin"
+          curl -fsSL -o "$RUNNER_TEMP/bin/quint" \
+            "https://github.com/quint-co/quint/releases/download/v0.35.0/quint-linux-amd64"
+          chmod +x "$RUNNER_TEMP/bin/quint"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          export PATH="$RUNNER_TEMP/bin:$PATH"
+          quint --version
+      - name: TLC shipdiff
+        run: quint verify --backend=tlc formal/shipdiff.qnt
+  formal-capability:
+    runs-on: ubuntu-latest
+    if: github.ref_name == 'nightly' || github.ref_name == 'main' || (github.event_name == 'pull_request' && (github.base_ref == 'nightly' || github.base_ref == 'main'))
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Install quint from the official GitHub release binary
+        run: |
+          set -eu
+          mkdir -p "$RUNNER_TEMP/bin"
+          curl -fsSL -o "$RUNNER_TEMP/bin/quint" \
+            "https://github.com/quint-co/quint/releases/download/v0.35.0/quint-linux-amd64"
+          chmod +x "$RUNNER_TEMP/bin/quint"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          export PATH="$RUNNER_TEMP/bin:$PATH"
+          quint --version
+      - name: TLC capability
+        run: quint verify --backend=tlc formal/capability.qnt
+  formal-increq:
+    runs-on: ubuntu-latest
+    if: github.ref_name == 'nightly' || github.ref_name == 'main' || (github.event_name == 'pull_request' && (github.base_ref == 'nightly' || github.base_ref == 'main'))
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Install quint from the official GitHub release binary
+        run: |
+          set -eu
+          mkdir -p "$RUNNER_TEMP/bin"
+          curl -fsSL -o "$RUNNER_TEMP/bin/quint" \
+            "https://github.com/quint-co/quint/releases/download/v0.35.0/quint-linux-amd64"
+          chmod +x "$RUNNER_TEMP/bin/quint"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          export PATH="$RUNNER_TEMP/bin:$PATH"
+          quint --version
+      - name: TLC increq
+        run: quint verify --backend=tlc formal/increq.qnt
 
   verus:
     runs-on: ubuntu-latest
+    if: github.ref_name == 'nightly' || github.ref_name == 'main' || (github.event_name == 'pull_request' && (github.base_ref == 'nightly' || github.base_ref == 'main'))
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
       - name: Download pinned Verus
@@ -94,27 +317,35 @@ jobs:
           VERUS_BIN="$(find verus-dist -name verus -type f | head -n 1)"
           test -n "$VERUS_BIN"
           echo "VERUS_BIN=$VERUS_BIN" >> "$GITHUB_ENV"
+      - name: Install the toolchain Verus requires
+        run: rustup toolchain install 1.100.1-x86_64-unknown-linux-gnu
       - name: Run Verus trial proofs
         run: |
           set -eu
           "$VERUS_BIN" verus/router_proof.rs
           "$VERUS_BIN" verus/ratchet_proof.rs
           "$VERUS_BIN" verus/decide_proof.rs
+          "$VERUS_BIN" verus/fold_proof.rs
+          "$VERUS_BIN" verus/dedup_proof.rs
+          "$VERUS_BIN" verus/fence_proof.rs
 
   kani:
     runs-on: ubuntu-latest
+    if: github.ref_name == 'nightly' || github.ref_name == 'main' || (github.event_name == 'pull_request' && (github.base_ref == 'nightly' || github.base_ref == 'main'))
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - name: Install Kani
-        run: cargo install --locked kani
+        run: cargo install --locked kani-verifier --version 0.68.0
       - name: Kani setup
         run: cargo kani setup
       - name: Run Kani proofs
         run: cargo kani
-
   miri:
     runs-on: ubuntu-latest
+    if: github.ref_name == 'nightly' || github.ref_name == 'main' || (github.event_name == 'pull_request' && (github.base_ref == 'nightly' || github.base_ref == 'main'))
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -128,6 +359,8 @@ jobs:
 
   copy-build:
     runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request' || github.ref_name == 'dev' || github.ref_name == 'nightly' || github.ref_name == 'main'
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable

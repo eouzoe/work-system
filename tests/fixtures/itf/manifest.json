@@ -1,0 +1,55 @@
+{
+  "generator": "scripts/gen_itf_traces.mjs",
+  "command": "QUINT_BIN=quint node scripts/gen_itf_traces.mjs",
+  "quint_version": "0.35.0",
+  "traces": [
+    {
+      "file": "eventchain-seed1.itf.json",
+      "spec": "formal/eventchain.qnt",
+      "seed": 1,
+      "steps": 24
+    },
+    {
+      "file": "eventchain-seed2.itf.json",
+      "spec": "formal/eventchain.qnt",
+      "seed": 2,
+      "steps": 24
+    },
+    {
+      "file": "eventchain-seed6.itf.json",
+      "spec": "formal/eventchain.qnt",
+      "seed": 6,
+      "steps": 24
+    },
+    {
+      "file": "eventchain-seed7.itf.json",
+      "spec": "formal/eventchain.qnt",
+      "seed": 7,
+      "steps": 24
+    },
+    {
+      "file": "stepflow-seed1.itf.json",
+      "spec": "formal/stepflow.qnt",
+      "seed": 1,
+      "steps": 6
+    },
+    {
+      "file": "stepflow-seed2.itf.json",
+      "spec": "formal/stepflow.qnt",
+      "seed": 2,
+      "steps": 6
+    },
+    {
+      "file": "stepflow-seed3.itf.json",
+      "spec": "formal/stepflow.qnt",
+      "seed": 3,
+      "steps": 16
+    },
+    {
+      "file": "stepflow-seed4.itf.json",
+      "spec": "formal/stepflow.qnt",
+      "seed": 4,
+      "steps": 16
+    }
+  ]
+}

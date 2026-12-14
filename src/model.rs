@@ -1,6 +1,6 @@
 use crate::transitions::{legal_from, TaskState};
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 pub const MAX_ATTEMPTS: u32 = 3;
 
@@ -27,6 +27,8 @@ pub struct Task {
     pub order_title: Option<String>,
     pub outcome: String,
     pub owner: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub owner_pubkey_fp: String,
     pub round: u32,
     pub run: String,
     pub state: TaskState,
@@ -44,6 +46,10 @@ pub struct Task {
     pub quality: Option<crate::orderdef::Quality>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prev_quality: Option<crate::orderdef::Quality>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub best_quality: Option<crate::orderdef::Quality>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub metric_dirs: BTreeMap<String, crate::orderdef::Direction>,
 }
 
 impl Task {
@@ -59,6 +65,7 @@ impl Task {
             order_title: None,
             outcome: String::new(),
             owner: String::new(),
+            owner_pubkey_fp: String::new(),
             round: 0,
             run: String::new(),
             state: TaskState::Blocked,
@@ -69,6 +76,8 @@ impl Task {
             touches: Vec::new(),
             quality: None,
             prev_quality: None,
+            best_quality: None,
+            metric_dirs: BTreeMap::new(),
         }
     }
     pub fn tries(&self) -> u32 {
@@ -109,6 +118,9 @@ pub enum Refusal {
     SaidUnclassified { stage: String, said: String },
     RatchetRefused { stage: String, reasons: String },
     SelfAccept { stage: String, session: String },
+    SignatureFailed { stage: String },
+    MissingSignature { stage: String },
+    EvidenceSignature { stage: String },
 }
 
 impl Refusal {
@@ -145,6 +157,15 @@ impl Refusal {
             Refusal::RatchetRefused { stage, reasons } => format!("{stage} 品質棘輪不通過：{reasons}"),
             Refusal::SelfAccept { stage, session } => {
                 format!("{stage} 是 {session} 自己做的，不能自己驗收，請換一個會話來驗")
+            }
+            Refusal::SignatureFailed { stage } => {
+                format!("{stage} 簽名驗證失敗：送出者沒有持有註冊會話的私鑰，命令已拒絕")
+            }
+            Refusal::MissingSignature { stage } => {
+                format!("{stage} 缺少簽名：必須由持有私鑰的會話簽署，命令已拒絕")
+            }
+            Refusal::EvidenceSignature { stage } => {
+                format!("{stage} 品質證據簽名不符，拒絕驗收")
             }
             Refusal::UnprovenChange { id, change } => format!("{id} 變更 {change} 未經證明就不能交"),
             Refusal::IntentRejected { stage } => format!("{stage} 的派工意圖被拒（合法性或憑證不符）"),
@@ -196,6 +217,7 @@ pub fn refresh(task: &mut Task, done: &HashSet<String>) {
         task.state = TaskState::Ready;
     } else if matches!(task.state, TaskState::Ready | TaskState::Offered | TaskState::Taken) && !free {
         task.owner = String::new();
+        task.owner_pubkey_fp = String::new();
         task.state = TaskState::Blocked;
     }
 }
@@ -204,6 +226,7 @@ pub fn offer(task: &mut Task, session: &str, at: &str) -> Outcome {
     legal(task, "OfferStage", "不能派")?;
     task.attempt += 1;
     task.owner = session.to_string();
+    task.owner_pubkey_fp = String::new();
     task.state = TaskState::Offered;
     task.logged(at, "plan", "offer", session);
     Ok(())
@@ -250,6 +273,7 @@ pub fn hand_in(task: &mut Task, session: &str, attempt: u32, at: &str, changes: 
 pub fn accept(task: &mut Task, at: &str) -> Outcome {
     legal(task, "AcceptStage", "不能驗收")?;
     task.owner = String::new();
+    task.owner_pubkey_fp = String::new();
     task.state = TaskState::Merging;
     task.logged(at, "plan", "accept", "");
     Ok(())
@@ -274,6 +298,7 @@ fn give_back(task: &mut Task, at: &str, by: &str, kind: &str, reason: &str, drop
         task.changes.pop();
     }
     task.owner = String::new();
+    task.owner_pubkey_fp = String::new();
     if task.tries() >= MAX_ATTEMPTS {
         task.state = TaskState::Escalated;
         let note = format!("{}；這一輪試了 {} 次，通知統籌規劃查原因、修好再放回", reason, task.tries());
@@ -376,8 +401,6 @@ mod tests {
 
     #[test]
     fn refusal_sentences_match_predecessor_golden() {
-        // Expected strings are verbatim from the predecessor
-        // TypeScript renderRefusal (tools/kernel/errors.ts).
         let cases: Vec<(Refusal, &str)> = vec![
             (Refusal::RunMissing { id: "s1".into() }, "s1 沒寫 run，交不了"),
             (Refusal::NoChanges { id: "s1".into() }, "s1 還沒有任何通過驗證的變更，交不了"),

@@ -74,21 +74,46 @@ pub fn route_anomaly(input: &AnomalyInput) -> Route {
 }
 
 #[cfg(kani)]
+impl kani::Arbitrary for Clarity {
+    fn any() -> Self {
+        match kani::any::<u8>() % 3 {
+            0 => Clarity::Autonomous,
+            1 => Clarity::Clear,
+            _ => Clarity::ExplicitOpen,
+        }
+    }
+}
+
+#[cfg(kani)]
+impl kani::Arbitrary for EffectClass {
+    fn any() -> Self {
+        match kani::any::<u8>() % 3 {
+            0 => EffectClass::A,
+            1 => EffectClass::B,
+            _ => EffectClass::C,
+        }
+    }
+}
+
+#[cfg(kani)]
 mod proofs {
     use super::*;
 
-    #[kani::proof]
-    fn route_is_total() {
-        let clarity = kani::any::<Clarity>();
-        let input = AnomalyInput {
-            clarity,
+    fn any_input() -> AnomalyInput {
+        AnomalyInput {
+            clarity: kani::any(),
             compensation_known: kani::any(),
             credential_ok: kani::any(),
             effect_class: kani::any(),
             legal: kani::any(),
             occurred: kani::any(),
             reversible: kani::any(),
-        };
+        }
+    }
+
+    #[kani::proof]
+    fn route_is_total() {
+        let input = any_input();
         let route = route_anomaly(&input);
         assert!(matches!(
             route,
@@ -99,6 +124,77 @@ mod proofs {
         }
     }
 
+    #[kani::proof]
+    fn route_holdask_strict_branch() {
+        let input = any_input();
+        if input.legal
+            && input.credential_ok
+            && (input.effect_class == EffectClass::C || !input.reversible || input.clarity == Clarity::ExplicitOpen)
+        {
+            assert_eq!(route_anomaly(&input), Route::HoldAsk);
+        }
+    }
+
+    #[kani::proof]
+    fn route_holdask_compensation_branch() {
+        let input = any_input();
+        if input.legal
+            && input.credential_ok
+            && input.effect_class != EffectClass::C
+            && input.reversible
+            && input.clarity != Clarity::ExplicitOpen
+            && !input.compensation_known
+        {
+            assert_eq!(route_anomaly(&input), Route::HoldAsk);
+        }
+    }
+
+    #[kani::proof]
+    fn route_undo_branch() {
+        let input = any_input();
+        if input.legal
+            && input.credential_ok
+            && input.effect_class != EffectClass::C
+            && input.reversible
+            && input.clarity != Clarity::ExplicitOpen
+            && input.compensation_known
+            && input.occurred
+        {
+            assert_eq!(route_anomaly(&input), Route::Undo);
+        }
+    }
+
+    #[kani::proof]
+    fn route_proceed_assumed_branch() {
+        let input = any_input();
+        if input.legal
+            && input.credential_ok
+            && input.effect_class != EffectClass::C
+            && input.reversible
+            && input.clarity != Clarity::ExplicitOpen
+            && input.compensation_known
+            && !input.occurred
+            && input.clarity == Clarity::Autonomous
+        {
+            assert_eq!(route_anomaly(&input), Route::ProceedAssumed);
+        }
+    }
+
+    #[kani::proof]
+    fn route_proceed_branch() {
+        let input = any_input();
+        if input.legal
+            && input.credential_ok
+            && input.effect_class != EffectClass::C
+            && input.reversible
+            && input.clarity != Clarity::ExplicitOpen
+            && input.compensation_known
+            && !input.occurred
+            && input.clarity == Clarity::Clear
+        {
+            assert_eq!(route_anomaly(&input), Route::Proceed);
+        }
+    }
 }
 
 #[cfg(test)]

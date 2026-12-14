@@ -1,4 +1,7 @@
-use crate::engine::{AcceptCmd, Command, EngineHandle, Job, OfferCmd, PlanCmd, TakeCmd};
+use crate::engine::{apply_command_signature, AcceptCmd, Command, EngineHandle, Job, OfferCmd, PlanCmd, SealCommitCmd, TakeCmd};
+use crate::orderdef::{Direction, SealedReveal};
+use std::collections::HashMap;
+use std::sync::Mutex;
 use crate::model::Refusal;
 use crate::router::{AnomalyInput, Clarity, EffectClass};
 use rmcp::handler::server::wrapper::Parameters;
@@ -17,9 +20,6 @@ struct OrderStageSession {
     stage: String,
     session: String,
 }
-/// Offer params with an optional anomaly intent. The seven intent
-/// fields must arrive together or not at all; a partial intent is
-/// refused at the edge instead of being silently dropped.
 #[derive(Deserialize, JsonSchema)]
 struct OfferParams {
     order: String,
@@ -76,6 +76,34 @@ struct ReleaseParams {
     session: String,
     reason: String,
 }
+#[derive(Deserialize, JsonSchema)]
+struct AcceptParams {
+    order: String,
+    stage: String,
+    session: String,
+    #[serde(default)]
+    sealed_id: Option<String>,
+    #[serde(default)]
+    sealed_run: Option<String>,
+    #[serde(default)]
+    sealed_metric: Option<String>,
+    #[serde(default)]
+    sealed_bound: Option<i64>,
+    #[serde(default)]
+    sealed_direction: Option<String>,
+    #[serde(default)]
+    sealed_salt: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct SealParams {
+    order: String,
+    stage: String,
+    session: String,
+    id: String,
+    commitment: String,
+}
+
 #[derive(Deserialize, JsonSchema)]
 struct StatusParams {
     order: String,
@@ -154,6 +182,7 @@ struct PlanParams {
 
 pub struct WorkServer {
     engine: EngineHandle,
+    keys: Mutex<HashMap<String, [u8; 32]>>,
 }
 
 fn new_command_id() -> String {
@@ -187,6 +216,44 @@ impl WorkServer {
         let engine = &self.engine;
         let job = Job { command_id: new_command_id(), command, order: order.to_string() };
         match engine.send(job) {
+            Ok(None) => "ok".to_string(),
+            Ok(Some(reason)) => reason,
+            Err(e) => e.to_string(),
+        }
+    }
+
+    fn session_seed(&self, session: &str) -> Result<[u8; 32], String> {
+        if let Some(seed) = self.keys.lock().unwrap_or_else(|e| e.into_inner()).get(session).copied() {
+            return Ok(seed);
+        }
+        let seed = match self.engine.session_seed(session) {
+            Ok(Some(seed)) => seed,
+            Ok(None) => {
+                let mut seed = [0u8; 32];
+                getrandom::fill(&mut seed).map_err(|e| e.to_string())?;
+                seed
+            }
+            Err(e) => return Err(e.to_string()),
+        };
+        self.keys.lock().unwrap_or_else(|e| e.into_inner()).insert(session.to_string(), seed);
+        Ok(seed)
+    }
+
+    fn register_signer(&self, session: &str, seed: [u8; 32]) -> Result<(), String> {
+        self.engine.register_session_signer(session, seed).map_err(|e| e.to_string())
+    }
+
+    fn signed_send(&self, order: &str, mut command: Command, session: &str) -> String {
+        let seed = match self.session_seed(session) {
+            Ok(seed) => seed,
+            Err(e) => return e,
+        };
+        if let Err(e) = self.register_signer(session, seed) {
+            return e;
+        }
+        let command_id = new_command_id();
+        apply_command_signature(&seed, &command_id, order, &mut command);
+        match self.engine.send(Job { command_id, command, order: order.to_string() }) {
             Ok(None) => "ok".to_string(),
             Ok(Some(reason)) => reason,
             Err(e) => e.to_string(),
@@ -249,10 +316,13 @@ impl WorkServer {
 
     #[tool(name = "work_plan", description = "開一個新階段（格式與原話引用先過進門檢查）")]
     fn work_plan(&self, Parameters(p): Parameters<PlanParams>) -> String {
-        self.send(
+        self.signed_send(
             &p.order,
             Command::Plan(PlanCmd {
                 stage: p.stage,
+                session: "mcp-plan".to_string(),
+                pubkey: String::new(),
+                sig: String::new(),
                 line: p.line,
                 run: p.run,
                 outcome: p.outcome,
@@ -265,6 +335,7 @@ impl WorkServer {
                 said: p.said,
                 touches: p.touches,
             }),
+            "mcp-plan",
         )
     }
 
@@ -304,6 +375,8 @@ impl WorkServer {
                 stage: p.stage.clone(),
                 session: p.session.clone(),
                 intent,
+                pubkey: String::new(),
+                sig: String::new(),
             }),
         )
     }
@@ -318,13 +391,16 @@ impl WorkServer {
                 None => return Refusal::StageMissing { stage: p.stage.clone() }.render(),
             }
         };
-        let r = self.send(
+        let r = self.signed_send(
             &p.order,
             Command::Take(TakeCmd {
                 stage: p.stage.clone(),
                 session: p.session.clone(),
                 attempt,
+                pubkey: String::new(),
+                sig: String::new(),
             }),
+            &p.session,
         );
         if r == "ok" {
             format!("taken attempt={attempt}")
@@ -335,6 +411,16 @@ impl WorkServer {
 
     #[tool(name = "work_done", description = "交件（照任務驗收，通過才收）")]
     fn work_done(&self, Parameters(p): Parameters<OrderStage>) -> String {
+        let owner = self.engine.board(&p.order).get(&p.stage).map(|t| t.owner.clone());
+        if let Some(owner) = owner.filter(|o| !o.is_empty()) {
+            let seed = match self.session_seed(&owner) {
+                Ok(seed) => seed,
+                Err(e) => return e,
+            };
+            if let Err(e) = self.register_signer(&owner, seed) {
+                return e;
+            }
+        }
         match self.engine.done_stage(&p.order, &p.stage) {
             Ok(None) => "ok".to_string(),
             Ok(Some(reason)) => reason,
@@ -344,6 +430,13 @@ impl WorkServer {
 
     #[tool(name = "work_release", description = "把手上的段退回待做（要理由）")]
     fn work_release(&self, Parameters(p): Parameters<ReleaseParams>) -> String {
+        let seed = match self.session_seed(&p.session) {
+            Ok(seed) => seed,
+            Err(e) => return e,
+        };
+        if let Err(e) = self.register_signer(&p.session, seed) {
+            return e;
+        }
         match self.engine.release_stage(&p.order, &p.stage, &p.session, &p.reason) {
             Ok(None) => "ok".to_string(),
             Ok(Some(reason)) => reason,
@@ -351,13 +444,45 @@ impl WorkServer {
         }
     }
 
-    #[tool(name = "work_accept", description = "驗收已交件的段（不能是做這段的會話）")]
-    fn work_accept(&self, Parameters(p): Parameters<OrderStageSession>) -> String {
-        self.send(&p.order, Command::Accept(AcceptCmd { stage: p.stage.clone(), session: p.session.clone() }))
+    #[tool(name = "work_accept", description = "驗收已交件的段（不能是做這段的會話；密封段可附 sealed 揭露六欄位）")]
+    fn work_accept(&self, Parameters(p): Parameters<AcceptParams>) -> String {
+        let sealed = match (&p.sealed_id, &p.sealed_run, &p.sealed_metric, p.sealed_bound, &p.sealed_direction, &p.sealed_salt) {
+            (Some(id), Some(run), Some(metric), Some(bound), Some(direction), Some(salt)) => {
+                let direction = match direction.as_str() {
+                    "lower_better" => Direction::LowerBetter,
+                    "higher_better" => Direction::HigherBetter,
+                    _ => return "密封揭露方向不符：lower_better 或 higher_better".to_string(),
+                };
+                vec![SealedReveal { id: id.clone(), run: run.clone(), metric: metric.clone(), bound, direction, salt: salt.clone() }]
+            }
+            (None, None, None, None, None, None) => Vec::new(),
+            _ => return "密封揭露欄位不完整：六個欄位要嘛全給，要嘛都不給".to_string(),
+        };
+        self.signed_send(
+            &p.order,
+            Command::Accept(AcceptCmd { stage: p.stage.clone(), session: p.session.clone(), pubkey: String::new(), sig: String::new(), sealed }),
+            &p.session,
+        )
+    }
+
+    #[tool(name = "work_seal", description = "登記密封條件承諾（只送雜湊，不送明文）")]
+    fn work_seal(&self, Parameters(p): Parameters<SealParams>) -> String {
+        self.signed_send(
+            &p.order,
+            Command::SealCommit(SealCommitCmd { stage: p.stage.clone(), id: p.id.clone(), commitment: p.commitment.clone(), session: p.session.clone(), pubkey: String::new(), sig: String::new() }),
+            &p.session,
+        )
     }
 
     #[tool(name = "work_archive", description = "歸檔已合併的段（驗收者身分會被檢查不是實作者）")]
     fn work_archive(&self, Parameters(p): Parameters<OrderStageSession>) -> String {
+        let seed = match self.session_seed(&p.session) {
+            Ok(seed) => seed,
+            Err(e) => return e,
+        };
+        if let Err(e) = self.register_signer(&p.session, seed) {
+            return e;
+        }
         match self.engine.settle_as(&p.order, &p.stage, &p.session) {
             Ok(None) => "ok".to_string(),
             Ok(Some(reason)) => reason,
@@ -367,6 +492,23 @@ impl WorkServer {
 
     #[tool(name = "work_settle", description = "一次走完交件→驗收→歸檔（驗收者不能是實作者）")]
     fn work_settle(&self, Parameters(p): Parameters<OrderStageSession>) -> String {
+        let owner = self.engine.board(&p.order).get(&p.stage).map(|t| t.owner.clone());
+        if let Some(owner) = owner.filter(|o| !o.is_empty()) {
+            let seed = match self.session_seed(&owner) {
+                Ok(seed) => seed,
+                Err(e) => return e,
+            };
+            if let Err(e) = self.register_signer(&owner, seed) {
+                return e;
+            }
+        }
+        let seed = match self.session_seed(&p.session) {
+            Ok(seed) => seed,
+            Err(e) => return e,
+        };
+        if let Err(e) = self.register_signer(&p.session, seed) {
+            return e;
+        }
         match self.engine.done_stage(&p.order, &p.stage) {
             Ok(None) => match self.engine.settle_as(&p.order, &p.stage, &p.session) {
                 Ok(None) => "ok".to_string(),
@@ -409,22 +551,24 @@ impl WorkServer {
         } else {
             format!("{} touches={}", p.title, p.touches.join(","))
         };
-        let planned = self.send(
+        let planned = self.signed_send(
             "micro",
             Command::Plan(PlanCmd {
                 stage: p.slug.clone(),
+                session: session.clone(),
                 line: "micro".into(),
                 run: p.check.clone(),
                 outcome,
                 ..Default::default()
             }),
+            &session,
         );
         if planned != "ok" {
             return planned;
         }
         let offered = self.send(
             "micro",
-            Command::Offer(OfferCmd { stage: p.slug.clone(), session: session.clone(), intent: None }),
+            Command::Offer(OfferCmd { stage: p.slug.clone(), session: session.clone(), intent: None , pubkey: String::new(), sig: String::new()}),
         );
         if offered != "ok" {
             return offered;
@@ -443,6 +587,16 @@ impl WorkServer {
 
     #[tool(name = "work_prove", description = "在背景執行該段的檢查，通過後自動交件（不等待）")]
     fn work_prove(&self, Parameters(p): Parameters<OrderStage>) -> String {
+        let owner = self.engine.board(&p.order).get(&p.stage).map(|t| t.owner.clone());
+        if let Some(owner) = owner.filter(|o| !o.is_empty()) {
+            let seed = match self.session_seed(&owner) {
+                Ok(seed) => seed,
+                Err(e) => return e,
+            };
+            if let Err(e) = self.register_signer(&owner, seed) {
+                return e;
+            }
+        }
         match self.engine.prove_step(&p.order, &p.stage) {
             Ok(None) => "ok".to_string(),
             Ok(Some(reason)) => reason,
@@ -478,8 +632,11 @@ impl WorkServer {
     #[tool(name = "observe", description = "查引擎現況（序號與板面計數）")]
     fn observe(&self, Parameters(p): Parameters<ObserveParams>) -> String {
         let engine = &self.engine;
-        let (seq, orders, stages) = engine.stats();
+        let (seq, orders, stages, prove_error) = engine.stats();
         let mut text = format!("seq={seq} orders={orders} stages={stages}");
+        if !prove_error.is_empty() {
+            text.push_str(&format!("\nprove_error={prove_error}"));
+        }
         if let Some(order) = &p.order {
             let board = engine.board(order);
             let all: Vec<String> = board
@@ -499,7 +656,7 @@ pub async fn serve_stdio() -> Result<(), String> {
     use rmcp::ServiceExt;
     let dir = std::env::var("WS_ENGINE_DIR").unwrap_or_else(|_| ".work-system-rust".to_string());
     let engine = EngineHandle::open(std::path::Path::new(&dir), 1000).map_err(|e| e.to_string())?;
-    let server = WorkServer { engine };
+    let server = WorkServer { engine, keys: Mutex::new(HashMap::new()) };
     let service = server
         .serve(rmcp::transport::stdio())
         .await

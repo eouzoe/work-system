@@ -1,21 +1,14 @@
-//! Product-native behavior tests, written from scratch inside this
-//! repository. They exercise the public library API and the compiled
-//! binary only: no external harness, no sibling repositories.
-//!
-//! Historical note: acceptance evidence used to live as Bun tests in a
-//! sibling development harness. That arrangement let the product look
-//! verified while it could not verify itself standalone. This suite is
-//! the replacement gate: `cargo test` in a fresh clone of this repo.
+mod common;
+use common::{job, tempdir};
+
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command as ProcessCommand;
-use std::sync::atomic::{AtomicU64, Ordering};
 
-use work_system_rust::engine::{Command, CommitCmd, Engine, HandInCmd, Job, OfferCmd, PlanCmd, TakeCmd};
+use work_system_rust::engine::{Command, CommitCmd, Engine, HandInCmd, OfferCmd, PlanCmd, TakeCmd};
 use work_system_rust::transitions::TRANSITIONS;
 
-static COUNTER: AtomicU64 = AtomicU64::new(0);
 
 fn binary_path() -> PathBuf {
     if let Ok(p) = std::env::var("WS_PRODUCT_BINARY") {
@@ -38,20 +31,7 @@ fn binary_path() -> PathBuf {
     panic!("product binary not found; tried: {tried:?}");
 }
 
-fn tempdir(tag: &str) -> PathBuf {
-    let n = COUNTER.fetch_add(1, Ordering::SeqCst);
-    let dir = std::env::temp_dir().join(format!("ws-product-test-{}-{}-{}", std::process::id(), tag, n));
-    std::fs::create_dir_all(&dir).expect("create temp dir");
-    dir
-}
 
-fn job(order: &str, command_id: &str, command: Command) -> Job {
-    Job {
-        command_id: command_id.to_string(),
-        command,
-        order: order.to_string(),
-    }
-}
 
 fn planned_engine(dir: &Path) -> Engine {
     let mut engine = Engine::open_no_sync(dir, 1_000_000_000).expect("open engine");
@@ -66,24 +46,24 @@ fn planned_engine(dir: &Path) -> Engine {
         stage: "s1".into(),
         session: "sess-1".into(),
         intent: None,
-    };
+    pubkey: String::new(), sig: String::new()};
     let take = TakeCmd {
         stage: "s1".into(),
         session: "sess-1".into(),
         attempt: 1,
-    };
+    pubkey: String::new(), sig: String::new()};
     let commit = CommitCmd {
         stage: "s1".into(),
         session: "sess-1".into(),
         attempt: 1,
         change: "c1".into(),
-    };
+    pubkey: String::new(), sig: String::new()};
     let handin = HandInCmd {
         stage: commit.stage.clone(),
         session: commit.session.clone(),
         attempt: commit.attempt,
         changes: vec![engine.mint_proven(commit.change.clone())],
-    };
+    pubkey: String::new(), sig: String::new()};
     for (id, cmd) in [
         ("cmd-plan", Command::Plan(plan)),
         ("cmd-offer", Command::Offer(offer)),
@@ -148,10 +128,10 @@ fn async_prove_hands_in_committed_changes() {
             ..Default::default()
         }),
     );
-    send("o1", Command::Offer(OfferCmd { stage: "s1".into(), session: "sess-1".into(), intent: None }));
+    send("o1", Command::Offer(OfferCmd { stage: "s1".into(), session: "sess-1".into(), intent: None , pubkey: String::new(), sig: String::new()}));
     send(
         "t1",
-        Command::Take(TakeCmd { stage: "s1".into(), session: "sess-1".into(), attempt: 1 }),
+        Command::Take(TakeCmd { stage: "s1".into(), session: "sess-1".into(), attempt: 1 , pubkey: String::new(), sig: String::new()}),
     );
     send(
         "c1",
@@ -160,7 +140,7 @@ fn async_prove_hands_in_committed_changes() {
             session: "sess-1".into(),
             attempt: 1,
             change: "change-1".into(),
-        }),
+        pubkey: String::new(), sig: String::new()}),
     );
 
     assert_eq!(handle.next_step("900", "s1"), Some(Step::Prove));
@@ -177,6 +157,123 @@ fn async_prove_hands_in_committed_changes() {
     });
     assert!(landed, "background proof hands the stage in within five seconds");
     assert_eq!(handle.next_step("900", "s1"), Some(Step::Settle));
+    let _ = handle.close();
+}
+
+#[test]
+fn async_prove_failure_visible_and_retryable() {
+    use work_system_rust::engine::{EngineHandle, Step};
+    use work_system_rust::orderdef::{ConditionDef, ConditionKind, Deliverable};
+
+    let dir = tempdir("async-prove-fail");
+    let gate_file = dir.join("gate-open");
+    let mut handle = EngineHandle::open_no_sync(&dir, 1_000_000_000).expect("open handle");
+    let send = |id: &str, cmd: Command| {
+        let reply = handle.send(job("900", id, cmd)).expect("send accepted");
+        assert!(reply.is_none(), "plain lifecycle steps return no reply payload");
+    };
+    send(
+        "p1",
+        Command::Plan(PlanCmd {
+            stage: "s1".into(),
+            line: "feature".into(),
+            run: "true".into(),
+            outcome: "deliver".into(),
+            conditions: vec![ConditionDef {
+                id: "c-gate".into(),
+                kind: ConditionKind::Example { run: format!("test -f {}", gate_file.display()) },
+            }],
+            deliverables: vec![Deliverable { path: "src/lib.rs".into(), conditions: vec!["c-gate".into()] }],
+            ..Default::default()
+        }),
+    );
+    send("o1", Command::Offer(OfferCmd { stage: "s1".into(), session: "sess-1".into(), intent: None , pubkey: String::new(), sig: String::new()}));
+    send("t1", Command::Take(TakeCmd { stage: "s1".into(), session: "sess-1".into(), attempt: 1 , pubkey: String::new(), sig: String::new()}));
+    send(
+        "c1",
+        Command::Commit(CommitCmd {
+            stage: "s1".into(),
+            session: "sess-1".into(),
+            attempt: 1,
+            change: "change-1".into(),
+        pubkey: String::new(), sig: String::new()}),
+    );
+
+    let ack = handle.prove_step("900", "s1").expect("prove_step accepted");
+    assert!(ack.is_some(), "prove_step acks immediately");
+    let visible = (0..50).any(|_| {
+        if handle.stats().3.contains("kind=condition") {
+            true
+        } else {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            false
+        }
+    });
+    assert!(visible, "async failure is visible in stats, not dropped: {}", handle.stats().3);
+    assert_eq!(handle.board("900")["s1"].state.as_str(), "taken", "failed async prove stays taken");
+    assert!(handle.board("900")["s1"].quality.is_none(), "no quality recorded on async failure");
+    assert_eq!(handle.next_step("900", "s1"), Some(Step::Prove), "taken stage is offered Prove again");
+
+    std::fs::write(&gate_file, "open").unwrap();
+    let ack = handle.prove_step("900", "s1").expect("retry prove_step accepted");
+    assert!(ack.is_some(), "retry acks immediately");
+    let landed = (0..50).any(|_| {
+        let handed = handle.board("900")["s1"].state.as_str() == "handed_in";
+        if !handed {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        handed
+    });
+    assert!(landed, "retry after fixing the condition hands in");
+    assert!(handle.stats().3.is_empty(), "prove failure observation cleared on success: {}", handle.stats().3);
+    let _ = handle.close();
+}
+
+#[test]
+fn async_prove_timeout_visible_and_stays_taken() {
+    use work_system_rust::engine::{EngineHandle, Step};
+    use work_system_rust::orderdef::{ConditionDef, ConditionKind, Deliverable};
+
+    let dir = tempdir("async-prove-timeout");
+    let mut handle = EngineHandle::open_no_sync(&dir, 1_000_000_000).expect("open handle");
+    let send = |id: &str, cmd: Command| {
+        let reply = handle.send(job("900", id, cmd)).expect("send accepted");
+        assert!(reply.is_none(), "plain lifecycle steps return no reply payload");
+    };
+    send(
+        "p1",
+        Command::Plan(PlanCmd {
+            stage: "s1".into(),
+            line: "feature".into(),
+            run: "true".into(),
+            outcome: "deliver".into(),
+            conditions: vec![ConditionDef {
+                id: "c-slow".into(),
+                kind: ConditionKind::Example { run: "sleep 5".into() },
+            }],
+            deliverables: vec![Deliverable { path: "src/lib.rs".into(), conditions: vec!["c-slow".into()] }],
+            ..Default::default()
+        }),
+    );
+    send("o1", Command::Offer(OfferCmd { stage: "s1".into(), session: "sess-1".into(), intent: None , pubkey: String::new(), sig: String::new()}));
+    send("t1", Command::Take(TakeCmd { stage: "s1".into(), session: "sess-1".into(), attempt: 1 , pubkey: String::new(), sig: String::new()}));
+
+    unsafe { std::env::set_var("WS_PROVE_TIMEOUT_SECS", "1") };
+    let ack = handle.prove_step("900", "s1").expect("prove_step accepted");
+    assert!(ack.is_some(), "prove_step acks immediately");
+    let visible = (0..80).any(|_| {
+        if handle.stats().3.contains("kind=timeout") {
+            true
+        } else {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            false
+        }
+    });
+    unsafe { std::env::remove_var("WS_PROVE_TIMEOUT_SECS") };
+    assert!(visible, "async timeout is visible in stats with its kind: {}", handle.stats().3);
+    assert_eq!(handle.board("900")["s1"].state.as_str(), "taken", "timed-out async prove stays taken");
+    assert!(handle.board("900")["s1"].quality.is_none(), "no quality recorded on async timeout");
+    assert_eq!(handle.next_step("900", "s1"), Some(Step::Prove), "timed-out stage is offered Prove again");
     let _ = handle.close();
 }
 
@@ -218,7 +315,7 @@ fn offer_intent_gate_routes_before_offer() {
                 stage: "s1".into(),
                 session: "sess-1".into(),
                 intent: Some(rejected),
-            }),
+            pubkey: String::new(), sig: String::new()}),
         ))
         .expect("send accepted");
     let reason = refused.expect("rejected intent refuses the offer");
@@ -233,7 +330,7 @@ fn offer_intent_gate_routes_before_offer() {
                 stage: "s1".into(),
                 session: "sess-1".into(),
                 intent: Some(AnomalyInput { legal: true, ..rejected }),
-            }),
+            pubkey: String::new(), sig: String::new()}),
         ))
         .expect("send accepted");
     assert!(proceeded.is_none(), "proceed intent offers the stage");
@@ -249,7 +346,8 @@ fn archive_is_gated_by_replay_verification() {
     let before = engine.verify_replay("900").expect("replay verifies");
     assert!(before.is_none(), "live board replays cleanly before archive: {before:?}");
 
-    let settled = engine.settle("900", "s1").expect("settle accepted");
+    engine.register_session_signer("judge-1", [42u8; 32]);
+    let settled = engine.settle_as("900", "s1", "judge-1").expect("settle accepted");
     assert!(settled.is_none(), "settle archives when replay agrees: {settled:?}");
     assert_eq!(board_state(&mut engine, "900", "s1"), "archived");
 
@@ -309,9 +407,6 @@ fn tampered_journal_is_not_silently_accepted() {
     let mut engine = planned_engine(&dir);
     engine.close().expect("close");
 
-    // Fresh dirs use FileJournal now; the checkpoint is the
-    // sealed state, so tampering with it must be caught by its
-    // digest instead of silently loading altered stages.
     let cp_path = dir.join("checkpoint.json");
     let mut text = std::fs::read_to_string(&cp_path).expect("checkpoint exists");
     let at = text.find("handed_in").expect("checkpoint contains the handed_in state");
@@ -401,7 +496,6 @@ fn binary_ship_materializes_a_commit() {
 fn checkpoint_failure_surfaces_as_error() {
     let dir = tempdir("checkpoint-error");
     let mut engine = Engine::open_no_sync(&dir, 1).expect("open engine");
-    // Make the checkpoint target unwritable after open.
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -421,4 +515,24 @@ fn checkpoint_failure_surfaces_as_error() {
         let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755));
     }
     assert!(result.is_err(), "a send whose checkpoint cannot be written must surface Err, got {result:?}");
+}
+
+#[test]
+fn migrate_restamps_chain_and_detects_tamper() {
+    let dir = tempdir("migrate");
+    let engine = planned_engine(&dir);
+    drop(engine);
+    let migrated = Engine::migrate_journal(&dir).expect("migrate to v3");
+    assert!(migrated > 0, "records restamped: {migrated}");
+    let mut reopened = Engine::open_no_sync(&dir, 1_000_000_000).expect("reopen migrated");
+    assert_eq!(board_state(&mut reopened, "900", "s1"), "handed_in");
+    reopened.close().expect("close migrated");
+    let mut text = std::fs::read_to_string(dir.join("checkpoint.json")).expect("checkpoint present");
+    let pos = text.find("900").expect("order key in checkpoint");
+    text.replace_range(pos..pos + 1, "8");
+    std::fs::write(dir.join("checkpoint.json"), text).unwrap();
+    assert!(
+        Engine::open_no_sync(&dir, 1_000_000_000).is_err(),
+        "tampered checkpoint refused after migration"
+    );
 }

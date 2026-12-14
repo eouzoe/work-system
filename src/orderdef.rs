@@ -1,17 +1,3 @@
-//! Order-definition format: typed conditions, admission decide,
-//! quality ratchet, and purification. This module is the format
-//! layer of the six-layer loop: intent (said refs and goals) enters
-//! as typed data, the pure `decide` here is the rule layer's gate
-//! for a single stage definition, evidence (passed condition ids,
-//! proof ids, metric values) is compared by the ratchet at gates,
-//! and purification checks a sandbox diff against its fence.
-//!
-//! Compatibility rule: a stage that declares no conditions,
-//! deliverables, or change definitions is the legacy run-string
-//! form and passes decide unchanged. The strength gate applies
-//! the moment a stage declares deliverables or change
-//! definitions: each must be covered by at least one execution
-//! condition. Declared conditions are always validated.
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -29,18 +15,15 @@ pub enum ConditionKind {
     Manual { why: String },
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Direction {
+    #[default]
     LowerBetter,
     HigherBetter,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-// No deny_unknown_fields here: serde does not support it together
-// with flatten, and the flattened tagged enum would then reject
-// its own tag field on deserialize (found by journal replay in
-// tests/orderdef_behavior.rs).
 pub struct ConditionDef {
     pub id: String,
     #[serde(flatten)]
@@ -63,7 +46,6 @@ pub struct ChangeDef {
     pub conditions: Vec<String>,
 }
 
-/// One stage's declared format, as carried by a Plan command.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct StageFormat {
@@ -129,8 +111,6 @@ fn check_field(condition: &str, value: &str, out: &mut Vec<Violation>) {
     }
 }
 
-/// Execution kinds run the system under test (or a proof); absence
-/// and manual checks never count as execution evidence.
 fn is_execution(kind: &ConditionKind) -> bool {
     match kind {
         ConditionKind::Example { .. }
@@ -142,9 +122,6 @@ fn is_execution(kind: &ConditionKind) -> bool {
     }
 }
 
-/// Pure admission decide for one stage definition. Returns every
-/// violation found, not just the first: the list is the minimal
-/// conflict core handed back to intent dialogue.
 pub fn decide_stage(stage: &str, format: &StageFormat) -> Vec<Violation> {
     let mut out = Vec::new();
     let mut by_id: BTreeMap<&str, &ConditionKind> = BTreeMap::new();
@@ -184,7 +161,6 @@ pub fn decide_stage(stage: &str, format: &StageFormat) -> Vec<Violation> {
                 }
             }
         }
-        let _ = stage;
     }
     let covers_execution = |owner: &str, ids: &[String], out: &mut Vec<Violation>| {
         let mut execution = false;
@@ -207,20 +183,67 @@ pub fn decide_stage(stage: &str, format: &StageFormat) -> Vec<Violation> {
     for c in &format.change_defs {
         covers_execution(&format!("變更「{}」", c.title), &c.conditions, &mut out);
     }
+    if !format.conditions.is_empty()
+        && !format.conditions.iter().any(|c| is_execution(&c.kind) || matches!(c.kind, ConditionKind::Absence { .. }))
+    {
+        out.push(Violation::NoExecutionCondition { owner: stage.to_string() });
+    }
     out
 }
 
-/// Quality snapshot compared at gates. Passed condition ids and
-/// proof ids may only grow; registered metrics may only move in
-/// their better direction. Heuristic scores are deliberately not
-/// part of this struct: they may trigger questions, never pass a
-/// gate, so they cannot be farmed for a ratchet proof.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EvidenceStamp {
+    #[serde(default)]
+    pub output_sha256: String,
+    #[serde(default)]
+    pub run_sha256: String,
+    #[serde(default)]
+    pub exit_code: i64,
+    #[serde(default)]
+    pub origin: String,
+    #[serde(default)]
+    pub capture: bool,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Quality {
     pub passed: BTreeSet<String>,
     pub proofs: BTreeSet<String>,
     pub metrics: BTreeMap<String, i64>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub evidence: BTreeMap<String, EvidenceStamp>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub sig: String,
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub seq: u64,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub metric_dirs: BTreeMap<String, Direction>,
 }
+
+fn is_zero_u64(v: &u64) -> bool {
+    *v == 0
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SealedCommit {
+    pub id: String,
+    pub commitment: String,
+    pub judge_fp: String,
+    #[serde(default)]
+    pub executed: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SealedReveal {
+    pub id: String,
+    pub run: String,
+    pub metric: String,
+    pub bound: i64,
+    pub direction: Direction,
+    pub salt: String,
+}
+
+
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RatchetViolation {
@@ -290,11 +313,40 @@ pub fn ratchet_check(
     out
 }
 
-/// Purification gate: the sandbox diff (touched paths) must stay
-/// inside the fence the task was granted. An allowed entry ending
-/// in '/' fences the whole directory prefix; anything else is an
-/// exact path. Returns the sorted touched set on success, every
-/// overreach path on failure.
+pub fn ratchet_join(
+    old: &Quality,
+    new: &Quality,
+    directions: &BTreeMap<String, Direction>,
+) -> Quality {
+    let mut out = Quality {
+        passed: old.passed.union(&new.passed).cloned().collect(),
+        proofs: old.proofs.union(&new.proofs).cloned().collect(),
+        metrics: old.metrics.clone(),
+        evidence: old.evidence.clone(),
+        sig: String::new(),
+        seq: old.seq.max(new.seq),
+        metric_dirs: old.metric_dirs.clone(),
+    };
+    out.evidence.extend(new.evidence.iter().map(|(k, v)| (k.clone(), v.clone())));
+    out.metric_dirs.extend(new.metric_dirs.iter().map(|(k, v)| (k.clone(), *v)));
+    for (metric, new_value) in &new.metrics {
+        match out.metrics.get(metric) {
+            None => {
+                out.metrics.insert(metric.clone(), *new_value);
+            }
+            Some(old_value) => {
+                let best = match directions.get(metric) {
+                    Some(Direction::LowerBetter) => (*old_value).min(*new_value),
+                    Some(Direction::HigherBetter) => (*old_value).max(*new_value),
+                    None => *old_value,
+                };
+                out.metrics.insert(metric.clone(), best);
+            }
+        }
+    }
+    out
+}
+
 pub fn purify(touched: &BTreeSet<String>, allowed: &BTreeSet<String>) -> Result<Vec<String>, Vec<String>> {
     let inside = |path: &str| {
         allowed.iter().any(|a| a == path || (a.ends_with('/') && path.starts_with(a.as_str())))
@@ -331,6 +383,35 @@ mod tests {
     }
 
     #[test]
+    fn manual_only_stage_is_refused_for_missing_execution() {
+        let format = StageFormat {
+            conditions: vec![ConditionDef { id: "c-manual".into(), kind: ConditionKind::Manual { why: "需要人看".into() } }],
+            ..Default::default()
+        };
+        let violations = decide_stage("s1", &format);
+        assert!(
+            violations.contains(&Violation::NoExecutionCondition { owner: "s1".into() }),
+            "manual-only stage must name missing execution: {violations:?}"
+        );
+    }
+
+    #[test]
+    fn absence_counts_as_execution_evidence_at_decide() {
+        let format = StageFormat {
+            conditions: vec![
+                ConditionDef { id: "c-manual".into(), kind: ConditionKind::Manual { why: "需要人看".into() } },
+                ConditionDef { id: "c-absent".into(), kind: ConditionKind::Absence { pattern: "TODO".into(), paths: vec!["src".into()] } },
+            ],
+            ..Default::default()
+        };
+        let violations = decide_stage("s1", &format);
+        assert!(
+            !violations.iter().any(|v| matches!(v, Violation::NoExecutionCondition { .. })),
+            "absence is executed evidence (rg runs): {violations:?}"
+        );
+    }
+
+    #[test]
     fn weak_stage_reports_every_violation() {
         let format = StageFormat {
             conditions: vec![
@@ -348,7 +429,8 @@ mod tests {
         assert!(rendered.iter().any(|r| r.contains("禁止作證據")), "{rendered:?}");
         assert!(rendered.iter().any(|r| r.contains("不存在的條件 c-missing")), "{rendered:?}");
         assert!(rendered.iter().any(|r| r.contains("人工條件 c-manual 沒寫為什麼")), "{rendered:?}");
-        assert_eq!(violations.iter().filter(|v| matches!(v, Violation::NoExecutionCondition { .. })).count(), 2);
+        assert_eq!(violations.iter().filter(|v| matches!(v, Violation::NoExecutionCondition { .. })).count(), 3);
+        assert!(violations.contains(&Violation::NoExecutionCondition { owner: "s1".into() }), "stage-level rule names the stage: {violations:?}");
     }
 
     #[test]
@@ -374,17 +456,55 @@ mod tests {
             passed: ["a".into(), "b".into()].into_iter().collect(),
             proofs: ["p1".into()].into_iter().collect(),
             metrics: [("ir".into(), 100), ("mutants-killed".into(), 40)].into_iter().collect(),
+            ..Default::default()
         };
         let new = Quality {
             passed: ["a".into(), "c".into()].into_iter().collect(),
             proofs: ["p1".into(), "p2".into()].into_iter().collect(),
             metrics: [("ir".into(), 120)].into_iter().collect(),
+            ..Default::default()
         };
         let violations = ratchet_check(&old, &new, &dirs);
         assert!(violations.contains(&RatchetViolation::LostPass { id: "b".into() }));
         assert!(violations.contains(&RatchetViolation::RegressedMetric { metric: "ir".into(), old: 100, new: 120 }));
         assert!(violations.contains(&RatchetViolation::MissingMetric { metric: "mutants-killed".into() }));
         assert!(ratchet_check(&old, &old, &dirs).is_empty());
+    }
+
+    #[test]
+    fn ratchet_join_takes_union_and_best_per_direction() {
+        let mut dirs = BTreeMap::new();
+        dirs.insert("ir".to_string(), Direction::LowerBetter);
+        dirs.insert("mutants-killed".to_string(), Direction::HigherBetter);
+        let first = Quality {
+            passed: ["a".into()].into_iter().collect(),
+            proofs: ["p1".into()].into_iter().collect(),
+            metrics: [("ir".into(), 10), ("mutants-killed".into(), 40), ("mystery".into(), 3)].into_iter().collect(),
+            ..Default::default()
+        };
+        let second = Quality {
+            passed: ["a".into(), "b".into()].into_iter().collect(),
+            proofs: ["p2".into()].into_iter().collect(),
+            metrics: [("ir".into(), 5), ("mutants-killed".into(), 35), ("mystery".into(), 9), ("extra".into(), 1)].into_iter().collect(),
+            ..Default::default()
+        };
+        let joined = ratchet_join(&first, &second, &dirs);
+        assert_eq!(joined.passed, ["a".to_string(), "b".to_string()].into_iter().collect());
+        assert_eq!(joined.proofs, ["p1".to_string(), "p2".to_string()].into_iter().collect());
+        assert_eq!(joined.metrics.get("ir"), Some(&5));
+        assert_eq!(joined.metrics.get("mutants-killed"), Some(&40));
+        assert_eq!(joined.metrics.get("mystery"), Some(&3), "unregistered direction keeps the established value");
+        assert_eq!(joined.metrics.get("extra"), Some(&1));
+        assert!(joined.sig.is_empty());
+        let third = Quality {
+            passed: ["a".into(), "c".into()].into_iter().collect(),
+            metrics: [("ir".into(), 7), ("mutants-killed".into(), 50), ("mystery".into(), 3), ("extra".into(), 1)].into_iter().collect(),
+            ..Default::default()
+        };
+        let violations = ratchet_check(&joined, &third, &dirs);
+        assert!(violations.contains(&RatchetViolation::LostPass { id: "b".into() }));
+        assert!(violations.contains(&RatchetViolation::LostProof { id: "p1".into() }));
+        assert!(violations.contains(&RatchetViolation::RegressedMetric { metric: "ir".into(), old: 5, new: 7 }));
     }
 
     #[test]

@@ -1,9 +1,6 @@
 use crate::model::Refusal;
 use std::fmt;
 
-/// An I/O failure captured as typed data (kind + diagnostic message),
-/// so the error channel stays closed and Clone-able without losing
-/// the std kind that callers may branch on.
 #[derive(Clone, Debug)]
 pub struct IoFailure {
     pub kind: std::io::ErrorKind,
@@ -50,16 +47,13 @@ impl IoFailure {
     }
 }
 
-/// The kernel's single closed error channel. Every failure domain of
-/// the engine maps into exactly one variant; there is deliberately no
-/// catch-all string variant. (Refusals that are part of the normal
-/// protocol.reply vocabulary stay values, not errors - see Refusal.)
 #[derive(Clone, Debug)]
 pub enum KernelError {
     Refusal(Refusal),
     Io(IoFailure),
     JournalCorrupt { line: usize, detail: String },
     HashChainBroken { seq: u64 },
+    UnverifiableEpoch { epoch: u32 },
     UnsupportedVersion { version: u64 },
     SecretCorrupt,
     Checkpoint(IoFailure),
@@ -89,6 +83,7 @@ impl fmt::Display for KernelError {
             KernelError::Io(e) => write!(f, "io: {e}"),
             KernelError::JournalCorrupt { line, detail } => write!(f, "journal corrupt at line {line}: {detail}"),
             KernelError::HashChainBroken { seq } => write!(f, "journal hash chain broken at seq {seq}"),
+            KernelError::UnverifiableEpoch { epoch } => write!(f, "journal epoch {epoch} outside the accepted key ring"),
             KernelError::UnsupportedVersion { version } => write!(f, "journal version {version} unsupported"),
             KernelError::SecretCorrupt => write!(f, "secret corrupt: expected 32 bytes"),
             KernelError::Checkpoint(e) => write!(f, "checkpoint failed: {e}"),

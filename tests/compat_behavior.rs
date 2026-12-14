@@ -1,24 +1,12 @@
-//! Compatibility and scale behavior: v1 checkpoint readable,
-//! legacy journal.log replayable, board snapshot identity, and a
-//! 200-stage dependency chain walked to archive.
+mod common;
+use common::{job, tempdir};
 
-use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
 
-use work_system_rust::engine::{AcceptCmd, ArchiveCmd, Command, Engine, Job, MergeCmd, OfferCmd, PlanCmd, TakeCmd};
 
-static COUNTER: AtomicU64 = AtomicU64::new(0);
+use work_system_rust::engine::{apply_command_signature, AcceptCmd, ArchiveCmd, Command, Engine, Job, MergeCmd, OfferCmd, PlanCmd, TakeCmd};
 
-fn tempdir(tag: &str) -> PathBuf {
-    let n = COUNTER.fetch_add(1, Ordering::SeqCst);
-    let dir = std::env::temp_dir().join(format!("ws-compat-test-{}-{}-{}", std::process::id(), tag, n));
-    std::fs::create_dir_all(&dir).expect("create temp dir");
-    dir
-}
 
-fn job(order: &str, command_id: &str, command: Command) -> Job {
-    Job { command_id: command_id.to_string(), command, order: order.to_string() }
-}
+
 
 fn plan(stage: &str, needs: &[&str]) -> PlanCmd {
     PlanCmd {
@@ -65,8 +53,6 @@ fn v1_checkpoint_without_v_or_intent_still_loads() {
 #[test]
 fn segment_rotation_across_checkpoints_preserves_board() {
     let dir = tempdir("rotate");
-    // Pre-create a segment so this dir opens on the mmap backend
-    // (fresh dirs now default to FileJournal).
     drop(work_system_rust::mmaplog::MmapLog::open(&dir).unwrap());
     {
         let mut engine = Engine::open_no_sync(&dir, 1).expect("open engine");
@@ -92,7 +78,7 @@ fn segment_rotation_across_checkpoints_preserves_board() {
         .filter_map(|n| n.strip_prefix("seg-").and_then(|s| s.strip_suffix(".bin")).and_then(|s| s.parse().ok()))
         .max()
         .unwrap_or(0);
-    assert!(max_idx >= 3, "segment index advanced through rotations (old segments recycled): {segs:?}");
+    assert_eq!(max_idx, 0, "checkpoint no longer rotates the active segment; sealed-segment recycling is covered by mmaplog gc tests: {segs:?}");
     let mut reopened = reopen(&dir);
     assert_eq!(reopened.board("900").len(), 3, "board intact across rotated segments");
     let _ = reopened.close();
@@ -165,15 +151,17 @@ fn long_dependency_chain_walks_to_archive() {
     for i in 0..200usize {
         let stage = format!("s{i}");
         for (id, cmd) in [
-            (format!("o{i}"), Command::Offer(OfferCmd { stage: stage.clone(), session: "w".into(), intent: None })),
-            (format!("t{i}"), Command::Take(TakeCmd { stage: stage.clone(), session: "w".into(), attempt: 1 })),
+            (format!("o{i}"), Command::Offer(OfferCmd { stage: stage.clone(), session: "w".into(), intent: None , pubkey: String::new(), sig: String::new()})),
+            (format!("t{i}"), Command::Take(TakeCmd { stage: stage.clone(), session: "w".into(), attempt: 1 , pubkey: String::new(), sig: String::new()})),
         ] {
             let reply = engine.send(job("900", &id, cmd)).expect("step accepted");
             assert!(reply.is_none(), "step {id} accepted");
         }
         assert!(engine.prove_and_done("900", &stage).expect("prove").is_none(), "prove s{i}");
+        let mut accept_cmd = Command::Accept(AcceptCmd { stage: stage.clone(), session: "judge-1".into(), pubkey: String::new(), sig: String::new() , sealed: Vec::new()});
+        apply_command_signature(&[9u8; 32], &format!("a{i}"), "900", &mut accept_cmd);
         for (id, cmd) in [
-            (format!("a{i}"), Command::Accept(AcceptCmd { stage: stage.clone(), session: String::new() })),
+            (format!("a{i}"), accept_cmd),
             (format!("m{i}"), Command::Merge(MergeCmd { stage: stage.clone(), commit: format!("merge-{i}") })),
             (format!("arc{i}"), Command::Archive(ArchiveCmd { stage: stage.clone() })),
         ] {

@@ -1,15 +1,11 @@
-//! MCP surface behavior through the real binary over stdio:
-//! handshake, tool listing with the new intent/plan tools,
-//! boundary errors that must not kill the server, and a full
-//! self-hosted lifecycle (classify -> plan -> offer -> take ->
-//! prove -> accept -> archive) driven only by tool calls.
+mod common;
+use common::{tempdir};
+
 
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command as ProcessCommand};
-use std::sync::atomic::{AtomicU64, Ordering};
 
-static COUNTER: AtomicU64 = AtomicU64::new(0);
 
 fn binary_path() -> PathBuf {
     if let Some(p) = option_env!("CARGO_BIN_EXE_work-system-rust") {
@@ -30,12 +26,6 @@ fn binary_path() -> PathBuf {
     manifest_cand
 }
 
-fn tempdir(tag: &str) -> PathBuf {
-    let n = COUNTER.fetch_add(1, Ordering::SeqCst);
-    let dir = std::env::temp_dir().join(format!("ws-mcp-test-{}-{}-{}", std::process::id(), tag, n));
-    std::fs::create_dir_all(&dir).expect("create temp dir");
-    dir
-}
 
 struct Mcp {
     child: Child,
@@ -131,7 +121,6 @@ fn mcp_stdio_full_self_hosted_lifecycle() {
         assert!(tools.contains(&expected), "tool {expected} listed in {tools:?}");
     }
 
-    // Boundary: unknown tool and missing fields are answered, server stays alive.
     let unknown = mcp.call("work_no_such_tool", serde_json::json!({}));
     assert!(
         unknown.get("error").is_some() || unknown["result"]["isError"] == serde_json::Value::Bool(true),
@@ -143,7 +132,6 @@ fn mcp_stdio_full_self_hosted_lifecycle() {
         "missing fields are an error, not a crash: {missing}"
     );
 
-    // Boundary: a 1MB outcome field must get an answer, not a dead server.
     let huge = "x".repeat(1_000_000);
     let huge_response = mcp.call(
         "work_plan",
@@ -160,7 +148,6 @@ fn mcp_stdio_full_self_hosted_lifecycle() {
     let still_alive = mcp.rpc("tools/list", serde_json::json!({}));
     assert!(still_alive.get("result").is_some(), "server alive after oversized call");
 
-    // Intent side first: classify the said this order answers.
     let classified = mcp.call_text(
         "work_intent_classify",
         serde_json::json!({
@@ -215,7 +202,6 @@ fn mcp_stdio_full_self_hosted_lifecycle() {
     assert!(intent.contains("classified=1"), "intent side visible through MCP: {intent}");
     assert!(intent.contains("nodes=1"), "intent nodes visible: {intent}");
 
-    // Restart the binary on the same engine dir: self-bootstrap recovery.
     mcp.shutdown();
     let mut mcp2 = Mcp::spawn(&engine_dir, &work_cwd);
     let status = mcp2.call_text("work_status", serde_json::json!({"order": "boot-1"}));
@@ -223,4 +209,114 @@ fn mcp_stdio_full_self_hosted_lifecycle() {
     let intent = mcp2.call_text("work_intent_status", serde_json::json!({"spoken": []}));
     assert!(intent.contains("classified=1"), "intent recovered by fresh process: {intent}");
     mcp2.shutdown();
+}
+
+
+#[test]
+fn prove_runs_in_server_cwd_and_board_reads_from_any_cwd() {
+    let base = tempdir("cwd");
+    let engine_dir = base.join("engine");
+    let cwd_a = base.join("a");
+    let cwd_b = base.join("b");
+    std::fs::create_dir_all(&cwd_a).unwrap();
+    std::fs::create_dir_all(&cwd_b).unwrap();
+    std::fs::write(cwd_a.join("marker.txt"), "x").unwrap();
+
+    let mut mcp = Mcp::spawn(&engine_dir, &cwd_a);
+    assert_eq!(
+        mcp.call_text("work_intent_classify", serde_json::json!({
+            "said": "cccc0003",
+            "reading": "cwd 回歸單",
+            "verdict": {"_tag": "links", "items": [{"_tag": "opens", "kind": "requirement", "node": "cwd-req"}]}
+        })),
+        "ok"
+    );
+    assert_eq!(
+        mcp.call_text("work_plan", serde_json::json!({
+            "order": "boot-2", "stage": "impl", "line": "feature",
+            "run": "test -f marker.txt",
+            "outcome": "deliver", "needs": [], "said": ["cccc0003"],
+            "conditions": [{"id": "c-cwd", "kind": "example", "run": "test -f marker.txt"}],
+            "deliverables": [{"path": "src/lib.rs", "conditions": ["c-cwd"]}],
+            "changeDefs": [{"title": "落碼", "conditions": ["c-cwd"]}]
+        })),
+        "ok"
+    );
+    assert_eq!(mcp.call_text("work_offer", serde_json::json!({"order": "boot-2", "stage": "impl", "session": "worker-9"})), "ok");
+    assert!(mcp.call_text("work_take", serde_json::json!({"order": "boot-2", "stage": "impl", "session": "worker-9"})).starts_with("taken"));
+    let proving = mcp.call_text("work_prove", serde_json::json!({"order": "boot-2", "stage": "impl"}));
+    assert!(proving.contains("背景"), "prove starts: {proving}");
+
+    let mut status = String::new();
+    for _ in 0..100 {
+        status = mcp.call_text("work_status", serde_json::json!({"order": "boot-2"}));
+        if status.contains("handed_in") {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    assert!(status.contains("handed_in"), "relative-path prove ran in server cwd: {status}");
+    mcp.shutdown();
+
+    let mut mcp2 = Mcp::spawn(&engine_dir, &cwd_b);
+    let status = mcp2.call_text("work_status", serde_json::json!({"order": "boot-2"}));
+    assert!(status.contains("handed_in"), "board readable from another cwd via absolute engine dir: {status}");
+    mcp2.shutdown();
+}
+
+#[test]
+fn async_prove_failure_visible_in_status() {
+    let base = tempdir("async-fail");
+    let engine_dir = base.join("engine");
+    let work_cwd = base.join("elsewhere");
+    std::fs::create_dir_all(&work_cwd).unwrap();
+    let mut mcp = Mcp::spawn(&engine_dir, &work_cwd);
+
+    let classified = mcp.call_text(
+        "work_intent_classify",
+        serde_json::json!({
+            "said": "cccc0007",
+            "reading": "背景 prove 失敗要看得見",
+            "verdict": {"_tag": "links", "items": [{"_tag": "opens", "kind": "requirement", "node": "fail-req"}]}
+        }),
+    );
+    assert_eq!(classified, "ok");
+
+    let planned = mcp.call_text(
+        "work_plan",
+        serde_json::json!({
+            "order": "boot-2",
+            "stage": "impl",
+            "line": "feature",
+            "run": "true",
+            "outcome": "deliver",
+            "needs": [],
+            "said": ["cccc0007"],
+            "conditions": [{"id": "c-test", "kind": "example", "run": "false"}],
+            "deliverables": [{"path": "src/lib.rs", "conditions": ["c-test"]}],
+            "changeDefs": [{"title": "落碼", "conditions": ["c-test"]}]
+        }),
+    );
+    assert_eq!(planned, "ok", "plan through MCP gate: {planned}");
+
+    assert_eq!(mcp.call_text("work_offer", serde_json::json!({"order": "boot-2", "stage": "impl", "session": "worker-9"})), "ok");
+    let taken = mcp.call_text("work_take", serde_json::json!({"order": "boot-2", "stage": "impl", "session": "worker-9"}));
+    assert!(taken.starts_with("taken"), "take mints capability: {taken}");
+    let proving = mcp.call_text("work_prove", serde_json::json!({"order": "boot-2", "stage": "impl"}));
+    assert!(proving.contains("背景"), "prove starts in background: {proving}");
+
+    let mut observed = String::new();
+    for _ in 0..50 {
+        observed = mcp.call_text("observe", serde_json::json!({"order": "boot-2"}));
+        if observed.contains("kind=condition") {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    assert!(observed.contains("kind=condition"), "async failure visible through observe, not dropped: {observed}");
+
+    let status = mcp.call_text("work_status", serde_json::json!({"order": "boot-2"}));
+    assert!(status.contains("taken"), "failed async prove leaves the stage taken: {status}");
+    assert!(!status.contains("handed_in"), "failed async prove does not hand in: {status}");
+    mcp.shutdown();
 }

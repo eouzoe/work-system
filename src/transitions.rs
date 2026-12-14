@@ -1,4 +1,3 @@
-// 由 scripts/gen_transitions.mjs 自 formal/transitions.json 生成；改表請改 JSON 並重跑生成，勿手改本檔。
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]

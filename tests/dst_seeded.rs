@@ -1,20 +1,12 @@
-//! Seeded crash-enumeration (DST-lite): deterministic pseudo-random
-//! command interleavings run against a crashable on-disk engine and
-//! a never-crashing in-memory oracle. The crash engine is dropped
-//! without close at seeded points and reopened; after every reopen
-//! its board must equal the oracle's board exactly.
+mod common;
+use common::{job, tempdir};
+
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
 
-use work_system_rust::engine::{
-    AcceptCmd, ArchiveCmd, Command, CommitCmd, Engine, HandInCmd, Job, MergeCmd, OfferCmd, PlanCmd,
-    TakeCmd,
-};
+use work_system_rust::engine::{AcceptCmd, ArchiveCmd, Command, CommitCmd, Engine, HandInCmd, MergeCmd, OfferCmd, PlanCmd, apply_command_signature, TakeCmd};
 use work_system_rust::model::Task;
 
-static COUNTER: AtomicU64 = AtomicU64::new(0);
 
 struct Rng(u64);
 
@@ -33,20 +25,7 @@ impl Rng {
     }
 }
 
-fn tempdir(tag: &str) -> PathBuf {
-    let n = COUNTER.fetch_add(1, Ordering::SeqCst);
-    let dir = std::env::temp_dir().join(format!("ws-dst-test-{}-{}-{}", std::process::id(), tag, n));
-    std::fs::create_dir_all(&dir).expect("create temp dir");
-    dir
-}
 
-fn job(order: &str, command_id: &str, command: Command) -> Job {
-    Job {
-        command_id: command_id.to_string(),
-        command,
-        order: order.to_string(),
-    }
-}
 
 fn board_keys(board: &BTreeMap<String, Task>) -> Vec<(String, String, Vec<String>, String, u32)> {
     board
@@ -73,7 +52,6 @@ fn reopen_crash(dir: &std::path::Path) -> Engine {
         .expect("reopen after crash releases the segment lock")
 }
 
-/// phase: 0 plan, 1 offer, 2 take, 3 commit, 4 handin, 5 accept, 6 merge, 7 archive, 8 done
 fn run_seed(seed: u64) {
     let tag = format!("seed{seed}");
     let crash_dir = tempdir(&format!("{tag}-crash"));
@@ -90,7 +68,6 @@ fn run_seed(seed: u64) {
         if phase.iter().all(|p| *p >= 8) {
             break;
         }
-        // Crash without close at seeded points, then reopen and compare.
         if rng.below(13) == 0 {
             drop(crash);
             crash = reopen_crash(&crash_dir);
@@ -111,7 +88,7 @@ fn run_seed(seed: u64) {
         let cid = format!("seed{seed}-cmd{command_seq}");
 
         let issue = |engine: &mut Engine, phase: u8, cid: &str| {
-            let command = match phase {
+            let mut command = match phase {
                 0 => Command::Plan(PlanCmd {
                     stage: stage.clone(),
                     line: "feature".into(),
@@ -119,24 +96,27 @@ fn run_seed(seed: u64) {
                     outcome: "deliver".into(),
                     ..Default::default()
                 }),
-                1 => Command::Offer(OfferCmd { stage: stage.clone(), session: session.into(), intent: None }),
-                2 => Command::Take(TakeCmd { stage: stage.clone(), session: session.into(), attempt: 1 }),
+                1 => Command::Offer(OfferCmd { stage: stage.clone(), session: session.into(), intent: None , pubkey: String::new(), sig: String::new()}),
+                2 => Command::Take(TakeCmd { stage: stage.clone(), session: session.into(), attempt: 1 , pubkey: String::new(), sig: String::new()}),
                 3 => Command::Commit(CommitCmd {
                     stage: stage.clone(),
                     session: session.into(),
                     attempt: 1,
                     change: change.clone(),
-                }),
+                pubkey: String::new(), sig: String::new()}),
                 4 => Command::HandIn(HandInCmd {
                     stage: stage.clone(),
                     session: session.into(),
                     attempt: 1,
                     changes: vec![engine.mint_proven(change.clone())],
-                }),
-                5 => Command::Accept(AcceptCmd { stage: stage.clone(), session: String::new() }),
+                pubkey: String::new(), sig: String::new()}),
+                5 => Command::Accept(AcceptCmd { stage: stage.clone(), session: "judge-1".into(), pubkey: String::new(), sig: String::new() , sealed: Vec::new()}),
                 6 => Command::Merge(MergeCmd { stage: stage.clone(), commit: format!("merge-{stage}") }),
                 _ => Command::Archive(ArchiveCmd { stage: stage.clone() }),
             };
+            if phase == 5 {
+                apply_command_signature(&[5u8; 32], cid, "900", &mut command);
+            }
             engine.send(job("900", cid, command)).expect("send accepted")
         };
 
@@ -157,7 +137,12 @@ fn run_seed(seed: u64) {
 
 #[test]
 fn seeded_crash_enumeration_matches_oracle() {
-    for seed in [1u64, 42, 0x5eed] {
+    let extra: usize = std::env::var("WS_DST_SEEDS").ok().and_then(|v| v.parse().ok()).unwrap_or(3);
+    let mut seeds = vec![1u64, 42, 0x5eed];
+    for i in 3..extra {
+        seeds.push(0xd57_0000 + i as u64 * 7919);
+    }
+    for seed in seeds {
         run_seed(seed);
     }
 }

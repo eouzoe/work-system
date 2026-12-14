@@ -7,6 +7,7 @@ description = "Work system kernel test version: single binary, kernel-first"
 
 [dependencies]
 clap = { version = "4", features = ["derive"] }
+ed25519-dalek = "3.0.0"
 getrandom = "0.3"
 hmac = "0.13"
 ignore = "0.4"

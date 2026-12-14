@@ -1,31 +1,15 @@
-//! Historical replay: the full predecessor intent event log,
-//! exported verbatim from the cp-lab said.db snapshot of
-//! 2026-12-13 (384 events, seq order), must fold through the
-//! Rust intent module with zero refusals and land on the same
-//! counts the TypeScript fold computes.
+mod common;
+use common::{job, tempdir};
+
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
 
-use work_system_rust::engine::{
-    AcceptCmd, ArchiveCmd, Command, Engine, EngineHandle, Job, MergeCmd, OfferCmd, PlanCmd, TakeCmd,
-};
+use work_system_rust::engine::{AcceptCmd, ArchiveCmd, Command, Engine, EngineHandle, MergeCmd, OfferCmd, PlanCmd, TakeCmd, apply_command_signature};
 use work_system_rust::intent::{fold, missing, Event, Kind, Link, Step, Verdict};
 use work_system_rust::orderdef::{ChangeDef, ConditionDef, ConditionKind, Deliverable};
 
-static COUNTER: AtomicU64 = AtomicU64::new(0);
 
-fn tempdir(tag: &str) -> PathBuf {
-    let n = COUNTER.fetch_add(1, Ordering::SeqCst);
-    let dir = std::env::temp_dir().join(format!("ws-intent-gate-{}-{}-{}", std::process::id(), tag, n));
-    std::fs::create_dir_all(&dir).expect("create temp dir");
-    dir
-}
 
-fn job(order: &str, command_id: &str, command: Command) -> Job {
-    Job { command_id: command_id.to_string(), command, order: order.to_string() }
-}
 
 fn classify(said: &str, node: &str, kind: Kind) -> Event {
     Event::Classified {
@@ -84,9 +68,6 @@ fn historical_log_folds_with_zero_refusals() {
 fn historical_unfinished_count_matches_predecessor() {
     let events = load_fixture();
     let state = fold(&events).expect("fold succeeds");
-    // Every node's first said is classified by construction, so
-    // the classified key set is exactly the heard set for
-    // first-said purposes.
     let spoken: Vec<String> = state.classified.keys().cloned().collect();
     let m = missing(&state, &spoken);
     assert!(m.said.is_empty(), "all first-spoken saids are classified: {:?}", m.said);
@@ -108,7 +89,6 @@ fn historical_import_into_fresh_engine_then_gate_opens() {
     let state = engine.intent_state();
     assert_eq!(state.classified.len(), 252);
     assert_eq!(state.nodes.len(), 113);
-    // A said classified in November now passes the Plan gate.
     let planned = engine
         .send(job("boot-1", "p-imported", Command::Plan(stage_plan("impl", "407e1f24"))))
         .expect("send accepted");
@@ -191,11 +171,13 @@ fn self_hosting_full_loop_through_handle() {
     assert!(advance("boot-req", Step::Ordered { order: "139:impl".into(), go: None, prototype: None }).is_none());
 
     assert!(send("p1", Command::Plan(stage_plan("impl", "bbbb0002"))).is_none());
-    assert!(send("o1", Command::Offer(OfferCmd { stage: "impl".into(), session: "worker-1".into(), intent: None })).is_none());
-    assert!(send("t1", Command::Take(TakeCmd { stage: "impl".into(), session: "worker-1".into(), attempt: 1 })).is_none());
+    assert!(send("o1", Command::Offer(OfferCmd { stage: "impl".into(), session: "worker-1".into(), intent: None , pubkey: String::new(), sig: String::new()})).is_none());
+    assert!(send("t1", Command::Take(TakeCmd { stage: "impl".into(), session: "worker-1".into(), attempt: 1 , pubkey: String::new(), sig: String::new()})).is_none());
     assert!(handle.prove_and_done("boot-1", "impl").expect("prove").is_none(), "prove runs the check and hands in");
     assert_eq!(handle.board("boot-1")["impl"].state.as_str(), "handed_in");
-    assert!(send("a1", Command::Accept(AcceptCmd { stage: "impl".into(), session: String::new() })).is_none());
+    let mut accept_cmd = Command::Accept(AcceptCmd { stage: "impl".into(), session: "judge-1".into(), pubkey: String::new(), sig: String::new() , sealed: Vec::new()});
+    apply_command_signature(&[6u8; 32], "a1", "boot-1", &mut accept_cmd);
+    assert!(send("a1", accept_cmd).is_none());
     assert!(send("m1", Command::Merge(MergeCmd { stage: "impl".into(), commit: "merge-boot".into() })).is_none());
     assert!(send("arc1", Command::Archive(ArchiveCmd { stage: "impl".into() })).is_none());
     assert_eq!(handle.board("boot-1")["impl"].state.as_str(), "archived");
@@ -209,8 +191,6 @@ fn self_hosting_full_loop_through_handle() {
     handle.close().expect("close stops the actor and checkpoints");
     drop(handle);
 
-    // Self-bootstrap: a fresh engine on the same directory
-    // recovers both projections from its own journal/checkpoint.
     let reopened_handle = (0..50)
         .find_map(|_| match EngineHandle::open_no_sync(&dir, 1_000_000_000) {
             Ok(h) => Some(h),

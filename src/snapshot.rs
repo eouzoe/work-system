@@ -28,22 +28,42 @@ fn sha256_hex(data: &[u8]) -> String {
     h.finalize().iter().map(|b| format!("{b:02x}")).collect()
 }
 
-fn walk(root: &Path, out: &mut Vec<PathBuf>) -> Result<(), KernelError> {
+fn walk(root: &Path, out: &mut Vec<PathBuf>, fenced: bool) -> Result<(), KernelError> {
     let mut builder = ignore::WalkBuilder::new(root);
-    builder.standard_filters(true).hidden(false).follow_links(false).parents(false).hidden(false).require_git(false);
+    if fenced {
+        builder
+            .standard_filters(false)
+            .hidden(false)
+            .git_ignore(false)
+            .git_global(false)
+            .git_exclude(false)
+            .parents(false)
+            .require_git(false)
+            .follow_links(false);
+    } else {
+        builder.standard_filters(true).hidden(false).follow_links(false).parents(false).hidden(false).require_git(false);
+    }
     for entry in builder.build() {
         let entry = entry.map_err(|e| KernelError::Snapshot(IoFailure::message(e.to_string())))?;
         let path = entry.path().to_path_buf();
         if path == root {
             continue;
         }
-        let rel = path.strip_prefix(root).unwrap_or(&path).to_string_lossy().to_string();
-        if rel == ".wsrust"
-            || rel.starts_with(".wsrust/")
-            || rel == ".work-system-rust"
-            || rel.starts_with(".work-system-rust/")
-            || rel.split('/').any(|c| c == ".git")
-        {
+        let rel = path
+            .strip_prefix(root)
+            .map_err(|e| KernelError::Snapshot(IoFailure::message(format!("strip prefix {}: {e}", path.display()))))?
+            .to_string_lossy()
+            .to_string();
+        let excluded = if fenced {
+            rel.split('/').any(|c| matches!(c, ".git" | ".work-system-rust" | ".wsrust" | "target"))
+        } else {
+            rel == ".wsrust"
+                || rel.starts_with(".wsrust/")
+                || rel == ".work-system-rust"
+                || rel.starts_with(".work-system-rust/")
+                || rel.split('/').any(|c| c == ".git")
+        };
+        if excluded {
             continue;
         }
         let is_symlink = entry.file_type().map(|t| t.is_symlink()).unwrap_or(false);
@@ -56,8 +76,16 @@ fn walk(root: &Path, out: &mut Vec<PathBuf>) -> Result<(), KernelError> {
 }
 
 pub fn scan(root: &Path, baseline: &BTreeMap<String, ManifestEntry>, blob_dir: &Path) -> Result<ScanOutcome, KernelError> {
+    scan_with(root, baseline, blob_dir, false)
+}
+
+pub fn scan_fenced(root: &Path, baseline: &BTreeMap<String, ManifestEntry>, blob_dir: &Path) -> Result<ScanOutcome, KernelError> {
+    scan_with(root, baseline, blob_dir, true)
+}
+
+fn scan_with(root: &Path, baseline: &BTreeMap<String, ManifestEntry>, blob_dir: &Path, fenced: bool) -> Result<ScanOutcome, KernelError> {
     let mut files = Vec::new();
-    walk(root, &mut files)?;
+    walk(root, &mut files, fenced)?;
     let mut outcome = ScanOutcome::default();
     for path in files {
         let rel = path
@@ -126,6 +154,29 @@ pub fn touched(baseline: &BTreeMap<String, ManifestEntry>, current: &BTreeMap<St
     out
 }
 
+pub fn collect_garbage(blob_dir: &Path, keep: &std::collections::BTreeSet<String>) -> Result<usize, KernelError> {
+    let mut removed = 0usize;
+    if !blob_dir.exists() {
+        return Ok(0);
+    }
+    for prefix in std::fs::read_dir(blob_dir).map_err(|e| KernelError::Snapshot(IoFailure::from(e)))? {
+        let prefix = prefix.map_err(|e| KernelError::Snapshot(IoFailure::from(e)))?;
+        if !prefix.file_type().map(|t| t.is_dir()).unwrap_or(false) {
+            continue;
+        }
+        for entry in std::fs::read_dir(prefix.path()).map_err(|e| KernelError::Snapshot(IoFailure::from(e)))? {
+            let entry = entry.map_err(|e| KernelError::Snapshot(IoFailure::from(e)))?;
+            let hash = entry.file_name().to_string_lossy().to_string();
+            if !keep.contains(&hash) {
+                std::fs::remove_file(entry.path()).map_err(|e| KernelError::Snapshot(IoFailure::from(e)))?;
+                removed += 1;
+            }
+        }
+        let _ = std::fs::remove_dir(prefix.path());
+    }
+    Ok(removed)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -180,6 +231,51 @@ mod tests {
         assert!(!outcome.manifest.contains_key("build/out.bin"));
         assert!(outcome.manifest.contains_key("loop"));
         assert!(outcome.manifest.contains_key("link.txt"));
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&blobs);
+    }
+
+    #[test]
+    fn fenced_scan_includes_ignored_paths_but_excludes_noise_dirs() {
+        let root = tmpdir("fenced-root");
+        let blobs = tmpdir("fenced-blobs");
+        std::fs::write(root.join(".gitignore"), "ignored.txt\nbuild/\n").unwrap();
+        std::fs::write(root.join("ignored.txt"), "secret").unwrap();
+        std::fs::create_dir_all(root.join("build")).unwrap();
+        std::fs::write(root.join("build/out.bin"), "x").unwrap();
+        std::fs::create_dir_all(root.join("target/debug")).unwrap();
+        std::fs::write(root.join("target/debug/app"), "bin").unwrap();
+        std::fs::create_dir_all(root.join(".git")).unwrap();
+        std::fs::write(root.join(".git/config"), "cfg").unwrap();
+        std::fs::create_dir_all(root.join(".work-system-rust")).unwrap();
+        std::fs::write(root.join(".work-system-rust/seg-000.bin"), "seg").unwrap();
+        let outcome = scan_fenced(&root, &BTreeMap::new(), &blobs).unwrap();
+        assert!(outcome.manifest.contains_key("ignored.txt"), "manifest: {:?}", outcome.manifest.keys().collect::<Vec<_>>());
+        assert!(outcome.manifest.contains_key("build/out.bin"));
+        assert!(!outcome.manifest.contains_key("target/debug/app"));
+        assert!(!outcome.manifest.contains_key(".git/config"));
+        assert!(!outcome.manifest.contains_key(".work-system-rust/seg-000.bin"));
+        let changed = scan_fenced(&root, &outcome.manifest, &blobs).unwrap();
+        std::fs::write(root.join("ignored.txt"), "changed").unwrap();
+        let after = scan_fenced(&root, &changed.manifest, &blobs).unwrap();
+        assert_eq!(touched(&changed.manifest, &after.manifest), BTreeSet::from(["ignored.txt".to_string()]));
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&blobs);
+    }
+    #[test]
+    fn collect_garbage_keeps_referenced_blobs() {
+        let root = tmpdir("gc-root");
+        let blobs = tmpdir("gc-blobs");
+        std::fs::write(root.join("a.txt"), "alpha").unwrap();
+        std::fs::write(root.join("b.txt"), "beta").unwrap();
+        let outcome = scan(&root, &BTreeMap::new(), &blobs).unwrap();
+        let hashes: Vec<String> = outcome.manifest.values().filter_map(|e| e.hash.clone()).collect();
+        assert_eq!(hashes.len(), 2);
+        let keep: std::collections::BTreeSet<String> = hashes.iter().take(1).cloned().collect();
+        let removed = collect_garbage(&blobs, &keep).unwrap();
+        assert_eq!(removed, 1);
+        let kept_path = blobs.join(&keep.iter().next().unwrap()[..2]).join(keep.iter().next().unwrap());
+        assert!(kept_path.exists());
         let _ = std::fs::remove_dir_all(&root);
         let _ = std::fs::remove_dir_all(&blobs);
     }

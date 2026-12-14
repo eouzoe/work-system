@@ -1,9 +1,3 @@
-//! Intent fold: the intent layer of the six-layer loop, mirroring
-//! formal/intent.qnt and the predecessor TypeScript core model.
-//! Events are classified / advanced / needs; the fold derives
-//! nodes and classified saids. Dispatch stages are the same node
-//! algebra under the ordered link: a requirement node reaching
-//! `ordered` names the order stage it feeds.
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -158,7 +152,6 @@ pub struct State {
     pub nodes: BTreeMap<String, Node>,
 }
 
-// (kind, from, step, to) — verbatim from formal/intent.qnt EDGES.
 pub const EDGES: [(&str, &str, &str, &str); 15] = [
     ("idea", "open", "researched", "researched"),
     ("idea", "researched", "refined", "refined"),
@@ -351,7 +344,6 @@ pub fn evolve(state: &mut State, event: &Event) {
     }
 }
 
-/// decide + evolve. A refused event changes nothing.
 pub fn apply(state: &mut State, event: &Event) -> Result<(), Refusal> {
     decide(state, event)?;
     evolve(state, event);
@@ -393,10 +385,6 @@ fn artifact_done(kind: Kind, state: &str) -> Option<bool> {
     }
 }
 
-/// Turn-end accounting: saids never classified, and nodes whose
-/// artifact step is still outstanding. Mirrors the predecessor
-/// `missing` exactly, including that only a node's first said,
-/// when actually spoken, makes its artifact owed.
 pub fn missing(state: &State, spoken: &[String]) -> Missing {
     let said: Vec<String> = spoken.iter().filter(|s| !state.classified.contains_key(s.as_str())).cloned().collect();
     let heard: HashSet<&str> = spoken.iter().map(|s| s.as_str()).collect();
@@ -416,11 +404,6 @@ pub fn open_nodes(state: &State) -> Vec<&Node> {
     state.nodes.values().filter(|n| !is_terminal(&n.state)).collect()
 }
 
-/// IntentSpec gate (port of the predecessor tools/work/intent.ts,
-/// spec-first from formal/intentgate.qnt): guarantees must cite
-/// saids and name a checker, ambiguities split into autonomous
-/// (record an assumption and proceed) and explicit (unresolved
-/// blocks as defer), vague wording is refused outright.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum Zone {
@@ -667,9 +650,6 @@ pub fn same_pin(a: &IntentSpec, b: &IntentSpec) -> (bool, Vec<String>) {
     (ok, reasons)
 }
 
-/// Boundary decode checks mirroring the predecessor schema:
-/// said list non-empty and well-formed, guarantee sources are
-/// said ids, slug id, version at least 1.
 pub fn validate(spec: &IntentSpec) -> Result<(), String> {
     if spec.said.is_empty() {
         return Err("said must not be empty".to_string());

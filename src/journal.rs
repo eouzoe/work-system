@@ -1,10 +1,3 @@
-//! Journal storage behind a trait (order 133 storageroot, first slice).
-//!
-//! The engine appends whole batches as text payloads and reads the
-//! full journal back for replay. Three implementations: FileJournal
-//! (journal.log; the production default for fresh and legacy dirs),
-//! MmapJournal (segment records; kept for dirs that already have
-//! segments), and MemoryJournal (volatile, for tests and embedding).
 
 use crate::errors::{IoFailure, KernelError};
 use std::fs::{File, OpenOptions};
@@ -13,11 +6,16 @@ use std::path::{Path, PathBuf};
 
 pub trait Journal: Send {
     fn append(&mut self, payload: &str) -> Result<(), KernelError>;
-    /// fdatasync-grade durability point for key-node batches.
     fn sync(&mut self) -> Result<(), KernelError>;
     fn read_all(&self) -> String;
-    /// Drop all journaled content (called after checkpoint seals it).
     fn reset(&mut self) -> Result<(), KernelError>;
+    fn gc_segments(&mut self, checkpoint_seq: u64) -> Result<(), KernelError> {
+        let _ = checkpoint_seq;
+        self.reset()
+    }
+    fn is_file_journal(&self) -> bool {
+        false
+    }
 }
 
 pub struct FileJournal {
@@ -90,10 +88,6 @@ impl Journal for MemoryJournal {
     }
 }
 
-/// MmapLog behind the trait: each payload line becomes one segment
-/// record (rotation per record, as the engine flush always did).
-/// read_all is the volatile page-cache scan, so acks survive process
-/// death; power-loss durability holds past the sync_key watermark.
 pub struct MmapJournal {
     log: crate::mmaplog::MmapLog,
 }
@@ -136,6 +130,13 @@ impl Journal for MmapJournal {
     fn reset(&mut self) -> Result<(), KernelError> {
         self.log
             .rotate()
+            .map_err(|e| KernelError::Checkpoint(IoFailure::message(e.to_string())))?;
+        Ok(())
+    }
+
+    fn gc_segments(&mut self, checkpoint_seq: u64) -> Result<(), KernelError> {
+        self.log
+            .gc_sealed_through(checkpoint_seq)
             .map_err(|e| KernelError::Checkpoint(IoFailure::message(e.to_string())))?;
         Ok(())
     }

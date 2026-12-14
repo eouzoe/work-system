@@ -185,10 +185,10 @@ fn bench1000(base: &str) {
         let session = "bench".to_string();
         let jobs = [
             Job { command_id: format!("p{i}"), command: Command::Plan(PlanCmd { stage: stage.clone(), line: "feature".into(), run: "cargo test".into(), outcome: "bench".into(), ..Default::default() }), order: "900".into() },
-            Job { command_id: format!("o{i}"), command: Command::Offer(OfferCmd { stage: stage.clone(), session: session.clone(), intent: None }), order: "900".into() },
-            Job { command_id: format!("t{i}"), command: Command::Take(TakeCmd { stage: stage.clone(), session: session.clone(), attempt: 1 }), order: "900".into() },
-            Job { command_id: format!("c{i}"), command: Command::Commit(CommitCmd { stage: stage.clone(), session: session.clone(), attempt: 1, change: "change-1".into() }), order: "900".into() },
-            Job { command_id: format!("h{i}"), command: Command::HandIn(HandInCmd { stage: stage.clone(), session: session.clone(), attempt: 1, changes: vec![engine.mint_proven("change-1".into())] }), order: "900".into() },
+            Job { command_id: format!("o{i}"), command: Command::Offer(OfferCmd { stage: stage.clone(), session: session.clone(), intent: None , pubkey: String::new(), sig: String::new()}), order: "900".into() },
+            Job { command_id: format!("t{i}"), command: Command::Take(TakeCmd { stage: stage.clone(), session: session.clone(), attempt: 1 , pubkey: String::new(), sig: String::new()}), order: "900".into() },
+            Job { command_id: format!("c{i}"), command: Command::Commit(CommitCmd { stage: stage.clone(), session: session.clone(), attempt: 1, change: "change-1".into() , pubkey: String::new(), sig: String::new()}), order: "900".into() },
+            Job { command_id: format!("h{i}"), command: Command::HandIn(HandInCmd { stage: stage.clone(), session: session.clone(), attempt: 1, changes: vec![engine.mint_proven("change-1".into())] , pubkey: String::new(), sig: String::new()}), order: "900".into() },
         ];
         for job in jobs {
             let t0 = Instant::now();
@@ -328,6 +328,7 @@ enum Sub {
     ShipMaterialize { repo: String, msg: Option<String> },
     DumpTransitions,
     ReplayJournal { dir: String, order: String },
+    JournalMigrate { dir: String },
     RouteBatch { file: String },
     Bench1000 { dir: Option<String> },
     FoldFuzz { seed: Option<u64>, runs: Option<u64> },
@@ -353,14 +354,14 @@ fn perflong(dir: &str) {
     engine
         .send(Job {
             command_id: "o".into(),
-            command: Command::Offer(OfferCmd { stage: "long".into(), session: "bench".into(), intent: None }),
+            command: Command::Offer(OfferCmd { stage: "long".into(), session: "bench".into(), intent: None , pubkey: String::new(), sig: String::new()}),
             order: "perf".into(),
         })
         .unwrap();
     engine
         .send(Job {
             command_id: "t".into(),
-            command: Command::Take(TakeCmd { stage: "long".into(), session: "bench".into(), attempt: 1 }),
+            command: Command::Take(TakeCmd { stage: "long".into(), session: "bench".into(), attempt: 1 , pubkey: String::new(), sig: String::new()}),
             order: "perf".into(),
         })
         .unwrap();
@@ -372,7 +373,7 @@ fn perflong(dir: &str) {
                 session: "bench".into(),
                 attempt: 1,
                 change: format!("change-{i}"),
-            }),
+            pubkey: String::new(), sig: String::new()}),
             order: "perf".into(),
         })
         .collect();
@@ -384,7 +385,7 @@ fn perflong(dir: &str) {
     engine
         .send(Job {
             command_id: "h".into(),
-            command: Command::HandIn(HandInCmd { stage: "long".into(), session: "bench".into(), attempt: 1, changes: vec![engine.mint_proven("change-999".into())] }),
+            command: Command::HandIn(HandInCmd { stage: "long".into(), session: "bench".into(), attempt: 1, changes: vec![engine.mint_proven("change-999".into())] , pubkey: String::new(), sig: String::new()}),
             order: "perf".into(),
         })
         .unwrap();
@@ -443,6 +444,18 @@ fn main() {
         Some(Sub::ReplayJournal { dir, order }) => {
             replay_journal(&dir, &order);
             0
+        }
+        Some(Sub::JournalMigrate { dir }) => {
+            match work_system_rust::engine::Engine::migrate_journal(std::path::Path::new(&dir)) {
+                Ok(n) => {
+                    println!("migrated {n} records to journal v3");
+                    0
+                }
+                Err(e) => {
+                    eprintln!("journal-migrate: {e}");
+                    1
+                }
+            }
         }
         Some(Sub::RouteBatch { file }) => {
             route_batch(&file);

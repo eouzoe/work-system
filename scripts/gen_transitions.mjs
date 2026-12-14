@@ -11,7 +11,6 @@ if (!rows?.length || !states?.length) throw new Error('no transitions in formal/
 
 const variant = (s) => s.split('_').map((p) => p[0].toUpperCase() + p.slice(1)).join('');
 const out = [
-  '// 由 scripts/gen_transitions.mjs 自 formal/transitions.json 生成；改表請改 JSON 並重跑生成，勿手改本檔。',
   'use serde::{Deserialize, Serialize};',
   '',
   '#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]',
