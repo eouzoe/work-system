@@ -225,17 +225,16 @@ n = 27
 slug = "feat-orderdef-module"
 title = "feat: order definition and quality module"
 mode = "paths"
-source = "5e52e771aaf6907b5ef74585c19dbf412bd73677"
-paths = ["src/orderdef.rs", "tests/orderdef_behavior.rs"]
+source = "c3b28ef0c2e446825df6f3cd3015a8c82e322d5f"
+paths = ["src/orderdef.rs", "tests/orderdef_behavior.rs", "src/lib.rs", "src/engine.rs", "src/model.rs"]
 exception = "Exception: two new files (module plus its tests) reviewed as one unit. Anchor moved to txrxxzpv tree so the module lands with the ConditionDef serde shape and purify directory-prefix logic already fixed; the roundtrip and purify-fence tests therefore arrive with the module instead of at pr-41."
 
 [[pr]]
 n = 28
 slug = "feat-quality-fields"
 title = "feat: quality fields on the engine board"
-mode = "paths"
+mode = "cherry"
 source = "c3b28ef0c2e446825df6f3cd3015a8c82e322d5f"
-paths = ["src/engine.rs", "src/model.rs", "src/lib.rs"]
 
 [[pr]]
 n = 29
@@ -762,3 +761,11 @@ title = "fix: persist dedup refusals in checkpoint and condition landlock degrad
 mode = "cherry"
 source = "71e4511e00e3721ef7b6e549489db3e7e2024e66"
 exception = "Exception: dedup refusal persistence with archive cleanup and landlock degradation conditioning lands as one unit (over the 200-line guide)."
+
+[[pr]]
+n = 98
+slug = "fix-gen12-ci-residual-shapes"
+title = "fix: repair residual CI shapes across early and mid generations"
+mode = "cherry"
+source = "tmmvxpnmtnzxyrrqxzvvnllomvquuruk"
+exception = "Exception: gen12 residual CI shape repair lands as one materializer unit (over the 200-line guide)."

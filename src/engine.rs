@@ -125,6 +125,7 @@ struct CheckpointFile {
     intent: crate::intent::State,
     #[serde(default)]
     digest: String,
+    #[serde(default)]
     sessions: BTreeMap<String, String>,
     #[serde(default)]
     credential_epoch: u64,
@@ -957,6 +958,34 @@ fn journal_line_sparse(v: u32, seq: u64, prev: &str, typ: &str, order: &str, kin
     serde_json::from_value(value).map_err(|e| KernelError::Io(IoFailure::message(e.to_string())))
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
+struct LegacyCheckpointProbe<'a> {
+    capabilities: &'a serde_json::value::RawValue,
+    hash: &'a str,
+    orders: &'a serde_json::value::RawValue,
+    seq: u64,
+    v: u32,
+    intent: &'a serde_json::value::RawValue,
+    digest: &'a str,
+}
+
+fn legacy_checkpoint_digest_ok(raw: &str, stored_digest: &str) -> bool {
+    let Ok(parsed) = serde_json::from_str::<LegacyCheckpointProbe>(raw) else {
+        return false;
+    };
+    let probe = LegacyCheckpointProbe {
+        capabilities: parsed.capabilities,
+        hash: parsed.hash,
+        orders: parsed.orders,
+        seq: parsed.seq,
+        v: parsed.v,
+        intent: parsed.intent,
+        digest: "",
+    };
+    let body = serde_json::to_string(&probe).unwrap_or_default();
+    sha256_hex(body.as_bytes()) == stored_digest
+}
+
 fn record_hash(line: &JournalLine) -> String {
     let mut probe = line.clone();
     probe.hash = String::new();
@@ -1328,10 +1357,10 @@ impl Engine {
                 );
                 if expect != cp.digest {
                     let legacy_ok = cp.baselines.is_empty()
-                        && serde_json::to_value(&probe).ok().and_then(|mut v| {
-                            v.as_object_mut()?.remove("baselines");
-                            serde_json::to_string(&v).ok()
-                        }).is_some_and(|body| sha256_hex(body.as_bytes()) == cp.digest);
+                        && cp.sessions.is_empty()
+                        && cp.credential_epoch == 0
+                        && cp.sealed.is_empty()
+                        && legacy_checkpoint_digest_ok(&text, &cp.digest);
                     if !legacy_ok {
                         return Err(KernelError::Checkpoint(IoFailure::message("checkpoint digest mismatch".to_string())));
                     }
@@ -2685,36 +2714,11 @@ impl Engine {
     }
 
 
-    fn run_timed(
-        mut command: std::process::Command,
+    fn run_timed<M: FnMut() -> std::process::Command>(
+        mut make: M,
         capture_stdout: bool,
     ) -> Result<(std::process::ExitStatus, Vec<u8>), ProveFailure> {
-        let mut capture_path: Option<PathBuf> = None;
-        if capture_stdout {
-            static CAPTURE_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-            let seq = CAPTURE_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
-            let path = std::env::temp_dir().join(format!("ws-prove-{}-{seq}-{nanos}.out", std::process::id()));
-            let file = std::fs::OpenOptions::new().write(true).create_new(true).open(&path)
-                .map_err(|e| ProveFailure { kind: FailKind::Spawn, reason: format!("檢查無法執行：{e}") })?;
-            command.stdout(std::process::Stdio::from(file));
-            capture_path = Some(path);
-        } else {
-            command.stdout(std::process::Stdio::null());
-        }
-        command.stderr(std::process::Stdio::null());
-        let degraded = Self::landlock_degraded_mode();
-        unsafe {
-            <std::process::Command as std::os::unix::process::CommandExt>::pre_exec(&mut command, move || {
-                libc::setsid();
-                if degraded {
-                    Ok(())
-                } else {
-                    Self::landlock_prove_sandbox()
-                }
-            });
-        }
-        let read_capture = |path: &Option<PathBuf>| -> Vec<u8> {
+        fn read_capture(path: &Option<PathBuf>) -> Vec<u8> {
             match path {
                 Some(p) => {
                     let bytes = std::fs::read(p).unwrap_or_default();
@@ -2723,40 +2727,75 @@ impl Engine {
                 }
                 None => Vec::new(),
             }
-        };
-        let mut child = match command.spawn() {
-            Ok(c) => c,
-            Err(e) => {
-                let _ = read_capture(&capture_path);
-                return Err(ProveFailure { kind: FailKind::Spawn, reason: format!("檢查無法執行：{e}") });
+        }
+        let mut degraded = Self::landlock_degraded_mode();
+        for _attempt in 0..2 {
+            let mut command = make();
+            let mut capture_path: Option<PathBuf> = None;
+            if capture_stdout {
+                static CAPTURE_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+                let seq = CAPTURE_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+                let path = std::env::temp_dir().join(format!("ws-prove-{}-{seq}-{nanos}.out", std::process::id()));
+                let file = std::fs::OpenOptions::new().write(true).create_new(true).open(&path)
+                    .map_err(|e| ProveFailure { kind: FailKind::Spawn, reason: format!("檢查無法執行：{e}") })?;
+                command.stdout(std::process::Stdio::from(file));
+                capture_path = Some(path);
+            } else {
+                command.stdout(std::process::Stdio::null());
             }
-        };
-        let pgid = child.id() as i32;
-        let deadline = std::time::Instant::now() + Self::prove_timeout();
-        loop {
-            match child.try_wait() {
-                Ok(Some(status)) => {
-                    let out = read_capture(&capture_path);
-                    return Ok((status, out));
-                }
-                Ok(None) => {
-                    if std::time::Instant::now() >= deadline {
-                        unsafe {
-                            libc::kill(-pgid, libc::SIGKILL);
-                        }
-                        let _ = child.kill();
-                        let _ = child.wait();
-                        let _ = read_capture(&capture_path);
-                        return Err(ProveFailure { kind: FailKind::Timeout, reason: format!("檢查逾時（{} 秒），不交件", Self::prove_timeout().as_secs()) });
+            command.stderr(std::process::Stdio::null());
+            unsafe {
+                <std::process::Command as std::os::unix::process::CommandExt>::pre_exec(&mut command, move || {
+                    libc::setsid();
+                    if degraded {
+                        Ok(())
+                    } else {
+                        Self::landlock_prove_sandbox()
                     }
-                    std::thread::sleep(std::time::Duration::from_millis(10));
-                }
+                });
+            }
+            let mut child = match command.spawn() {
+                Ok(c) => c,
                 Err(e) => {
                     let _ = read_capture(&capture_path);
+                    let unsupported = matches!(e.raw_os_error(), Some(libc::ENOSYS) | Some(libc::EOPNOTSUPP) | Some(libc::EINVAL));
+                    if !degraded && unsupported {
+                        LANDLOCK_DEGRADES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        degraded = true;
+                        continue;
+                    }
                     return Err(ProveFailure { kind: FailKind::Spawn, reason: format!("檢查無法執行：{e}") });
+                }
+            };
+            let pgid = child.id() as i32;
+            let deadline = std::time::Instant::now() + Self::prove_timeout();
+            loop {
+                match child.try_wait() {
+                    Ok(Some(status)) => {
+                        let out = read_capture(&capture_path);
+                        return Ok((status, out));
+                    }
+                    Ok(None) => {
+                        if std::time::Instant::now() >= deadline {
+                            unsafe {
+                                libc::kill(-pgid, libc::SIGKILL);
+                            }
+                            let _ = child.kill();
+                            let _ = child.wait();
+                            let _ = read_capture(&capture_path);
+                            return Err(ProveFailure { kind: FailKind::Timeout, reason: format!("檢查逾時（{} 秒），不交件", Self::prove_timeout().as_secs()) });
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(10));
+                    }
+                    Err(e) => {
+                        let _ = read_capture(&capture_path);
+                        return Err(ProveFailure { kind: FailKind::Spawn, reason: format!("檢查無法執行：{e}") });
+                    }
                 }
             }
         }
+        Err(ProveFailure { kind: FailKind::Spawn, reason: "檢查無法執行：spawn retry exhausted".into() })
     }
 
     fn spawn_timed(
@@ -2764,9 +2803,14 @@ impl Engine {
         envs: &[(&str, String)],
         capture_stdout: bool,
     ) -> Result<(std::process::ExitStatus, Vec<u8>), ProveFailure> {
-        let mut command = std::process::Command::new("sh");
-        command.arg("-c").arg(cmd).envs(envs.iter().cloned());
-        Self::run_timed(command, capture_stdout)
+        Self::run_timed(
+            || {
+                let mut command = std::process::Command::new("sh");
+                command.arg("-c").arg(cmd).envs(envs.iter().cloned());
+                command
+            },
+            capture_stdout,
+        )
     }
 
     fn execute_conditions(
@@ -2887,9 +2931,14 @@ impl Engine {
                     }
                 }
                 ConditionKind::Absence { pattern, paths } => {
-                    let mut rg_cmd = std::process::Command::new("rg");
-                    rg_cmd.arg("-q").arg("--").arg(pattern).args(paths.iter());
-                    match Self::run_timed(rg_cmd, false) {
+                    match Self::run_timed(
+                        || {
+                            let mut rg_cmd = std::process::Command::new("rg");
+                            rg_cmd.arg("-q").arg("--").arg(pattern).args(paths.iter());
+                            rg_cmd
+                        },
+                        false,
+                    ) {
                         Ok((s, _)) => {
                             let absence_run = format!("rg -q -- {pattern} {}", paths.join(" "));
                             stamp = Some(crate::orderdef::EvidenceStamp {

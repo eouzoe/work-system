@@ -850,10 +850,20 @@ def _matching_brace(text, start):
     depth = 0
     in_str = False
     esc = False
+    in_line_comment = False
+    in_block_comment = False
     i = start
     while i < len(text):
         ch = text[i]
-        if in_str:
+        nxt = text[i + 1] if i + 1 < len(text) else ""
+        if in_line_comment:
+            if ch == "\n":
+                in_line_comment = False
+        elif in_block_comment:
+            if ch == "*" and nxt == "/":
+                in_block_comment = False
+                i += 1
+        elif in_str:
             if esc:
                 esc = False
             elif ch == "\\":
@@ -861,7 +871,13 @@ def _matching_brace(text, start):
             elif ch == '"':
                 in_str = False
         else:
-            if ch == '"':
+            if ch == "/" and nxt == "/":
+                in_line_comment = True
+                i += 1
+            elif ch == "/" and nxt == "*":
+                in_block_comment = True
+                i += 1
+            elif ch == '"':
                 in_str = True
             elif ch == "{":
                 depth += 1
@@ -1795,6 +1811,164 @@ def _normalize_archive_gate(txt):
     return result
 
 
+def _fn_span(txt, name):
+    start = txt.find(f"fn {name}(")
+    if start < 0:
+        return None
+    brace = txt.index("{", start)
+    end = _matching_brace(txt, brace)
+    if end < 0:
+        return None
+    line_start = txt.rfind("\n", 0, start) + 1
+    return (line_start, end + 1)
+
+
+def _fix_product_behavior_early(work: Path):
+    tp = work / "tests/product_behavior.rs"
+    if not tp.exists():
+        return
+    txt = tp.read_text(encoding="utf-8")
+    old_open = 'let mut reopened = Engine::open_no_sync(&dir, 1_000_000_000).expect("reopen");'
+    if old_open in txt:
+        txt = txt.replace(old_open, '''let mut reopened = (0..50)
+        .find_map(|_| match Engine::open_no_sync(&dir, 1_000_000_000) {
+            Ok(engine) => Some(engine),
+            Err(_) => {
+                std::thread::sleep(std::time::Duration::from_millis(100));
+                None
+            }
+        })
+        .expect("reopen after drop releases the segment lock");''', 1)
+    span = _fn_span(txt, "replay_journal_binary_agrees_with_library")
+    if span:
+        seg = txt[span[0]:span[1]]
+        if "drop(engine)" not in seg:
+            seg2 = seg.replace('engine.close().expect("close");', 'engine.close().expect("close");\n    drop(engine);', 1)
+            assert seg2 != seg, "replay drop anchor missing"
+            txt = txt[:span[0]] + seg2 + txt[span[1]:]
+    old_tamper = '    let journal = dir.join("journal.log");'
+    if old_tamper in txt:
+        tstart = txt.index(old_tamper)
+        tend_marker = 'std::fs::write(&journal, &bytes).expect("rewrite tampered journal");'
+        tend = txt.index(tend_marker, tstart) + len(tend_marker)
+        seg_block = '''    let seg = std::fs::read_dir(&dir)
+        .expect("read engine dir")
+        .flatten()
+        .map(|e| e.path())
+        .find(|p| p.file_name().map(|n| n.to_string_lossy().starts_with("seg-")).unwrap_or(false))
+        .expect("a mmaplog segment exists in a fresh engine dir");
+    let file = std::fs::OpenOptions::new().write(true).open(&seg).expect("open segment");
+    file.set_len(8192).expect("truncate segment past the header");
+    drop(file);'''
+        txt = txt[:tstart] + seg_block + txt[tend:]
+    span = _fn_span(txt, "binary_ship_materializes_a_commit")
+    if span:
+        seg = txt[span[0]:span[1]]
+        if "hello, changed" not in seg:
+            anchor = 'run(&["commit", "-q", "-m", "base"]);'
+            assert anchor in seg, "ship base commit anchor missing"
+            seg2 = seg.replace(anchor, anchor + '\n    std::fs::write(dir.join("hello.txt"), "hello, changed\\n").expect("modify file");', 1)
+            txt = txt[:span[0]] + seg2 + txt[span[1]:]
+    ep = work / "src/engine.rs"
+    if ep.exists() and "let handin = commit.clone();" in txt:
+        etxt = ep.read_text(encoding="utf-8")
+        hi = etxt.find("pub struct HandInCmd")
+        seg_h = etxt[hi:hi + 400] if hi >= 0 else ""
+        if "pub change: String" in seg_h:
+            txt = txt.replace("let handin = commit.clone();", """let handin = HandInCmd {
+        stage: commit.stage.clone(),
+        session: commit.session.clone(),
+        attempt: commit.attempt,
+        change: commit.change.clone(),
+    };""", 1)
+    tp.write_text(txt, encoding="utf-8")
+
+
+def _fix_self_accept_guard(work: Path):
+    gp = work / "src/engine.rs"
+    if not gp.exists():
+        return
+    txt = gp.read_text(encoding="utf-8")
+    if "let self_accept" in txt:
+        return
+    anchor = "        if matches!(job.command, Command::Accept(_)) {"
+    assert anchor in txt, "self-accept guard anchor missing"
+    guard = """        if let Command::Accept(c) = &job.command {
+            let owner = self.board(&job.order).get(&c.stage).map(|t| t.owner.clone()).unwrap_or_default();
+            let self_accept = !c.session.is_empty() && owner == c.session;
+            if self_accept {
+                let refusal = Refusal::SelfAccept { stage: c.stage.clone(), session: c.session.clone() };
+                let rendered = refusal.render();
+                let state = self.order_state(&job.order);
+                state.dedup.insert(job.command_id.clone(), Some(rendered.clone()));
+                return Ok(Some(rendered));
+            }
+        }
+"""
+    txt = txt.replace(anchor, guard + anchor, 1)
+    assert "let self_accept" in txt
+    gp.write_text(txt, encoding="utf-8")
+
+
+def _fix_compat_chain_sessions(work: Path):
+    tp = work / "tests/compat_behavior.rs"
+    if not tp.exists():
+        return
+    txt = tp.read_text(encoding="utf-8")
+    span = _fn_span(txt, "long_dependency_chain_walks_to_archive")
+    assert span, "chain fn missing"
+    seg = txt[span[0]:span[1]]
+    if 'session: format!("w{i}")' in seg:
+        return
+    assert seg.count('session: "w".into()') >= 2, "chain sessions not found"
+    seg = seg.replace('session: "w".into()', 'session: format!("w{i}")')
+    txt = txt[:span[0]] + seg + txt[span[1]:]
+    tp.write_text(txt, encoding="utf-8")
+
+
+def _fix_queue_full_test(work: Path):
+    gp = work / "src/engine.rs"
+    if not gp.exists():
+        return
+    txt = gp.read_text(encoding="utf-8")
+    lines = txt.splitlines(keepends=True)
+    start_idx = None
+    for i, l in enumerate(lines):
+        if "fn handle_queue_full_refuses_instead_of_hanging() {" in l:
+            start_idx = i
+            break
+    if start_idx is None:
+        return
+    fn_idx = start_idx
+    if start_idx > 0 and lines[start_idx - 1].strip() == "#[test]":
+        start_idx -= 1
+    end_idx = len(lines)
+    for j in range(fn_idx + 1, len(lines)):
+        lj = lines[j]
+        if lj.startswith("    #[") or lj.startswith("    fn ") or lj.startswith("    pub fn "):
+            end_idx = j
+            break
+    errors_txt = ""
+    ep_err = work / "src/errors.rs"
+    if ep_err.exists():
+        errors_txt = ep_err.read_text(encoding="utf-8")
+    queue_pat = "KernelError::QueueFull(_)" if "QueueFull(IoFailure" in errors_txt else "KernelError::QueueFull"
+    replacement = f"""    #[test]
+    fn handle_queue_full_refuses_instead_of_hanging() {{
+        let (tx, rx) = std::sync::mpsc::sync_channel::<Envelope>(1);
+        let (reply_tx, _reply_rx) = std::sync::mpsc::channel();
+        tx.try_send(Envelope::Stats(reply_tx)).unwrap();
+        let handle = EngineHandle {{ sender: tx, join: None }};
+        let result = handle.checkpoint();
+        assert!(matches!(result, Err({queue_pat})));
+        drop(rx);
+    }}
+"""
+    lines[start_idx:end_idx] = [replacement]
+    txt = "".join(lines)
+    assert 'tmpdir("queuefull")' not in txt, "queuefull orphan body remains after transform"
+    gp.write_text(txt, encoding="utf-8")
+
 def fix_kani_fields(work: Path):
     gp = work / "src/engine.rs"
     if not gp.exists():
@@ -2051,6 +2225,14 @@ def build(ctx: Ctx, plan):
             fix_checkpoint_digest_tail(ctx.work)
         if e["n"] >= 97:
             _fix_dedup_entry_shape(ctx.work)
+        if 8 <= e["n"] <= 12:
+            _fix_product_behavior_early(ctx.work)
+        if 37 <= e["n"] <= 42:
+            _fix_self_accept_guard(ctx.work)
+        if 51 <= e["n"] <= 96:
+            _fix_queue_full_test(ctx.work)
+        if 73 <= e["n"] <= 82:
+            _fix_compat_chain_sessions(ctx.work)
         purge(ctx.work)
         trailing = strip_rs(ctx.work / "src")
         if (ctx.work / "verus").exists():
