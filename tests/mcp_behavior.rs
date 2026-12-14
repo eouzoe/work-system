@@ -417,3 +417,27 @@ fn project_routing_cwd_lookup_param_and_all_projects() {
     assert!(all.contains("beta: 900:sb ready"), "all-projects includes beta ready: {all}");
     mcp.shutdown();
 }
+
+#[test]
+fn doctor_reports_replica_divergence_fail_closed() {
+    let base = tempdir("doctor-replica");
+    let root = base.join("proj");
+    let eng_dir = root.join(".work-system-rust");
+    let replica_dir = root.join(".work-system-rust-replica");
+    std::fs::create_dir_all(root.join(".work-system")).unwrap();
+    std::fs::write(root.join(".work-system/config.toml"), "name = \"p\"\n").unwrap();
+    let mut main_log = work_system_rust::mmaplog::MmapLog::open(&eng_dir).unwrap();
+    let mut replica_log = work_system_rust::mmaplog::MmapLog::open(&replica_dir).unwrap();
+    for payload in [b"one".as_slice(), b"two"] {
+        main_log.append(payload).unwrap();
+    }
+    replica_log.append(b"one").unwrap();
+    replica_log.append(b"forked").unwrap();
+    main_log.sync_key().unwrap();
+    replica_log.sync_key().unwrap();
+    drop(main_log);
+    drop(replica_log);
+    let report = work_system_rust::mcp::doctor_report_pub(root.to_str().unwrap());
+    assert!(report.contains("replica 分叉於 seq 1"), "divergence named fail-closed: {report}");
+    let _ = std::fs::remove_dir_all(&base);
+}

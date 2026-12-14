@@ -73,6 +73,13 @@ pub struct MmapLog {
 
 unsafe impl Send for MmapLog {}
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReplicaComparison {
+    pub ancestor_seq: u64,
+    pub diverged: bool,
+    pub divergence: Option<(u64, String, String)>,
+}
+
 #[derive(Debug)]
 pub enum LogError {
     Full,
@@ -438,6 +445,28 @@ pub fn read_only_records(dir: &Path) -> Result<Vec<(u64, Vec<u8>)>, LogError> {
     Ok(out)
 }
 
+/// 複本偵測（171 §3）：逐 record 比對兩目錄 segments 的 (seq, payload)，
+/// 回共同祖先 seq 與首分叉點 (seq, hash_a, hash_b)。單邊為前綴不算分叉。
+/// 僅偵測面：不合併、不寫入，promotion/領養不在此函式。
+pub fn compare_replicas(a_dir: &Path, b_dir: &Path) -> Result<ReplicaComparison, LogError> {
+    let a = MmapLog::read_only_records(a_dir)?;
+    let b = MmapLog::read_only_records(b_dir)?;
+    let mut i = 0;
+    while i < a.len() && i < b.len() && a[i].0 == b[i].0 && a[i].1 == b[i].1 {
+        i += 1;
+    }
+    let ancestor_seq = if i == 0 { 0 } else { a[i - 1].0 };
+    if i >= a.len() || i >= b.len() {
+        return Ok(ReplicaComparison { ancestor_seq, diverged: false, divergence: None });
+    }
+    let hex = |data: &[u8]| sha256(data).iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+    Ok(ReplicaComparison {
+        ancestor_seq,
+        diverged: true,
+        divergence: Some((a[i].0, hex(&a[i].1), hex(&b[i].1))),
+    })
+}
+
 pub fn generation(&self) -> u64 {
         self.generation
     }
@@ -490,6 +519,38 @@ mod tests {
         assert_eq!(log.recover_committed(), vec![(0, b"alpha".to_vec()), (1, b"beta".to_vec())]);
         assert_eq!(log.recover_volatile().len(), 3);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn compare_replicas_identical_prefix_and_diverged() {
+        let dir_a = tmpdir("replica-a");
+        let dir_b = tmpdir("replica-b");
+        let mut log_a = MmapLog::open(&dir_a).unwrap();
+        let mut log_b = MmapLog::open(&dir_b).unwrap();
+        for payload in [b"one".as_slice(), b"two", b"three"] {
+            log_a.append(payload).unwrap();
+        }
+        for payload in [b"one".as_slice(), b"two"] {
+            log_b.append(payload).unwrap();
+        }
+        log_a.sync_key().unwrap();
+        log_b.sync_key().unwrap();
+        let prefix = MmapLog::compare_replicas(&dir_a, &dir_b).unwrap();
+        assert!(!prefix.diverged, "prefix replica is not diverged");
+        assert_eq!(prefix.ancestor_seq, 1);
+        assert!(prefix.divergence.is_none());
+        log_b.append(b"forked").unwrap();
+        log_b.sync_key().unwrap();
+        let diverged = MmapLog::compare_replicas(&dir_a, &dir_b).unwrap();
+        assert!(diverged.diverged, "same seq different payload is diverged");
+        assert_eq!(diverged.ancestor_seq, 1);
+        let (seq, hash_a, hash_b) = diverged.divergence.expect("divergence point named");
+        assert_eq!(seq, 2);
+        assert_ne!(hash_a, hash_b);
+        drop(log_a);
+        drop(log_b);
+        let _ = std::fs::remove_dir_all(&dir_a);
+        let _ = std::fs::remove_dir_all(&dir_b);
     }
 
     #[test]

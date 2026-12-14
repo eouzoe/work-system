@@ -266,8 +266,25 @@ fn doctor_report(root: &str) -> String {
             }
         }
     }
+    let replica_dir = base.join(".work-system-rust-replica");
+    let mut replica_note: Option<String> = None;
+    if replica_dir.is_dir() {
+        match crate::mmaplog::MmapLog::compare_replicas(&base.join(".work-system-rust"), &replica_dir) {
+            Ok(cmp) if cmp.diverged => {
+                let (seq, hash_a, hash_b) = cmp.divergence.expect("diverged comparison carries point");
+                missing.push(format!("replica 分叉於 seq {seq}（hash {hash_a} vs {hash_b}），fail-closed 拒絕同步"));
+            }
+            Ok(cmp) => {
+                replica_note = Some(format!("replica ancestor_seq={} diverged=false", cmp.ancestor_seq));
+            }
+            Err(e) => missing.push(format!("replica 比對失敗：{e}")),
+        }
+    }
     if missing.is_empty() {
-        format!("doctor: clean ({root})")
+        match replica_note {
+            Some(note) => format!("doctor: clean ({root}) {note}"),
+            None => format!("doctor: clean ({root})"),
+        }
     } else {
         format!("doctor: 缺少 {}", missing.join("、"))
     }
