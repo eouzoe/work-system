@@ -32,6 +32,7 @@ struct Mcp {
     stdin: ChildStdin,
     stdout: BufReader<ChildStdout>,
     next_id: i64,
+    init_response: serde_json::Value,
 }
 
 impl Mcp {
@@ -49,7 +50,7 @@ impl Mcp {
             .expect("spawn product binary");
         let stdin = child.stdin.take().expect("stdin");
         let stdout = BufReader::new(child.stdout.take().expect("stdout"));
-        let mut mcp = Mcp { child, stdin, stdout, next_id: 0 };
+        let mut mcp = Mcp { child, stdin, stdout, next_id: 0, init_response: serde_json::Value::Null };
         let init = mcp.rpc(
             "initialize",
             serde_json::json!({
@@ -58,6 +59,7 @@ impl Mcp {
                 "clientInfo": {"name": "behavior-test", "version": "0"}
             }),
         );
+        mcp.init_response = init.clone();
         assert!(init.get("result").is_some(), "initialize answered: {init}");
         mcp.notify("notifications/initialized", serde_json::json!({}));
         mcp
@@ -74,7 +76,7 @@ impl Mcp {
             .expect("spawn product binary");
         let stdin = child.stdin.take().expect("stdin");
         let stdout = BufReader::new(child.stdout.take().expect("stdout"));
-        let mut mcp = Mcp { child, stdin, stdout, next_id: 0 };
+        let mut mcp = Mcp { child, stdin, stdout, next_id: 0, init_response: serde_json::Value::Null };
         let init = mcp.rpc(
             "initialize",
             serde_json::json!({
@@ -83,6 +85,7 @@ impl Mcp {
                 "clientInfo": {"name": "behavior-test", "version": "0"}
             }),
         );
+        mcp.init_response = init.clone();
         assert!(init.get("result").is_some(), "initialize answered: {init}");
         mcp.notify("notifications/initialized", serde_json::json!({}));
         mcp
@@ -523,4 +526,17 @@ fn locked_board_serves_readonly_snapshot_and_refuses_writes() {
     mcp.shutdown();
     let _ = holder.close();
     let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn initialize_reports_binary_version_with_git_sha() {
+    let base = tempdir("init-version");
+    let engine_dir = base.join("engine");
+    let work_cwd = base.join("cwd");
+    std::fs::create_dir_all(&work_cwd).unwrap();
+    let mcp = Mcp::spawn(&engine_dir, &work_cwd);
+    let version = mcp.init_response["result"]["serverInfo"]["version"].as_str().expect("serverInfo.version present");
+    assert!(version.starts_with("0.1.0+"), "version is crate version + git sha: {version}");
+    assert!(version.len() > "0.1.0+".len(), "git sha suffix present: {version}");
+    mcp.shutdown();
 }

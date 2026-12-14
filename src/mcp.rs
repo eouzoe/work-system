@@ -6,7 +6,7 @@ use std::sync::Mutex;
 use crate::model::Refusal;
 use crate::router::{AnomalyInput, Clarity, EffectClass};
 use rmcp::handler::server::wrapper::Parameters;
-use rmcp::{tool, tool_router};
+use rmcp::{tool, tool_handler, tool_router};
 use schemars::JsonSchema;
 use serde::Deserialize;
 
@@ -287,6 +287,83 @@ fn new_command_id() -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
 
+pub fn binary_git_sha() -> String {
+    option_env!("WS_GIT_SHA").unwrap_or_default().to_string()
+}
+
+pub fn binary_version() -> String {
+    let sha = binary_git_sha();
+    let short = if sha.len() >= 8 {
+        &sha[..8]
+    } else if sha.is_empty() {
+        "unknown"
+    } else {
+        sha.as_str()
+    };
+    format!("{}+{}", env!("CARGO_PKG_VERSION"), short)
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BinaryFreshness {
+    Current,
+    Behind { count: u64, embedded: String, head: String },
+    Unknown(String),
+}
+
+pub fn freshness_from(embedded: &str, head: Option<&str>, ahead: Option<u64>) -> BinaryFreshness {
+    if embedded.is_empty() {
+        return BinaryFreshness::Unknown("build sha 未注入".to_string());
+    }
+    let Some(head) = head else {
+        return BinaryFreshness::Unknown("無法讀取倉庫 HEAD".to_string());
+    };
+    if head == embedded || head.starts_with(embedded) || embedded.starts_with(head) {
+        return BinaryFreshness::Current;
+    }
+    match ahead {
+        Some(0) => BinaryFreshness::Current,
+        Some(count) => BinaryFreshness::Behind {
+            count,
+            embedded: embedded.to_string(),
+            head: head.to_string(),
+        },
+        None => BinaryFreshness::Unknown("binary sha 非此倉庫祖先".to_string()),
+    }
+}
+
+fn git_output(root: &Path, args: &[&str]) -> Option<String> {
+    let out = std::process::Command::new("git").arg("-C").arg(root).args(args).output().ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    Some(String::from_utf8_lossy(&out.stdout).trim().to_string())
+}
+
+pub fn binary_freshness(root: &Path) -> BinaryFreshness {
+    let embedded = binary_git_sha();
+    let head = git_output(root, &["rev-parse", "HEAD"]);
+    let Some(head_text) = head.as_deref() else {
+        return freshness_from(&embedded, None, None);
+    };
+    if head_text == embedded || head_text.starts_with(&embedded) || embedded.starts_with(head_text) {
+        return freshness_from(&embedded, Some(head_text), Some(0));
+    }
+    let ancestor = git_output(root, &["merge-base", "--is-ancestor", &embedded, "HEAD"]).is_some();
+    if ancestor {
+        let range = format!("{embedded}..HEAD");
+        let count = git_output(root, &["rev-list", "--count", &range])
+            .and_then(|s| s.parse::<u64>().ok())
+            .unwrap_or(0);
+        freshness_from(&embedded, Some(head_text), Some(count))
+    } else {
+        freshness_from(&embedded, Some(head_text), None)
+    }
+}
+
+fn short_sha(sha: &str) -> &str {
+    if sha.len() >= 8 { &sha[..8] } else { sha }
+}
+
 fn doctor_report(root: &str) -> String {
     let base = std::path::Path::new(root);
     let mut missing: Vec<String> = Vec::new();
@@ -342,18 +419,30 @@ fn doctor_report(root: &str) -> String {
             Err(e) => missing.push(format!("replica 比對失敗：{e}")),
         }
     }
-    if missing.is_empty() {
+    let body = if missing.is_empty() {
         match replica_note {
             Some(note) => format!("doctor: clean ({root}) {note}"),
             None => format!("doctor: clean ({root})"),
         }
     } else {
         format!("doctor: 缺少 {}", missing.join("、"))
+    };
+    match binary_freshness(base) {
+        BinaryFreshness::Behind { count, embedded, head } => {
+            format!(
+                "doctor: binary 落後 {count} 提交（binary {} vs HEAD {}），建議重建 binary\n{body}",
+                short_sha(&embedded),
+                short_sha(&head)
+            )
+        }
+        BinaryFreshness::Current => format!("{body}\nbinary: current ({})", short_sha(&binary_git_sha())),
+        BinaryFreshness::Unknown(reason) => format!("{body}\nbinary: 未知來源（{reason}）"),
     }
 }
 
-#[tool_router(server_handler)]
+#[tool_router]
 impl WorkServer {
+
     fn eng(&self) -> Result<std::sync::Arc<EngineHandle>, String> {
         self.resolve_engine(None).map(|(_, e)| e)
     }
@@ -1016,6 +1105,14 @@ impl WorkServer {
     }
 }
 
+#[tool_handler]
+impl rmcp::ServerHandler for WorkServer {
+    fn get_info(&self) -> rmcp::model::ServerConfig {
+        rmcp::model::ServerConfig::new(rmcp::model::ServerCapabilities::builder().enable_tools().build())
+            .with_server_info(rmcp::model::Implementation::new("work-system-rust", binary_version()))
+    }
+}
+
 fn board_cache_key(board_dir: &str) -> String {
     std::path::Path::new(board_dir)
         .canonicalize()
@@ -1134,6 +1231,9 @@ pub async fn serve_stdio() -> Result<(), String> {
         keys: Mutex::new(HashMap::new()),
         snapshot: snapshot.map(Mutex::new),
     };
+    if let BinaryFreshness::Behind { count, .. } = binary_freshness(&std::env::current_dir().unwrap_or_default()) {
+        eprintln!("work-system: binary 落後 {count} 提交（doctor 可看完整比對），建議重建 binary 後重啟");
+    }
     let service = server
         .serve(rmcp::transport::stdio())
         .await
@@ -1144,4 +1244,25 @@ pub async fn serve_stdio() -> Result<(), String> {
 
 pub fn doctor_report_pub(root: &str) -> String {
     doctor_report(root)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn freshness_three_states() {
+        let embedded = "abc1234500000000000000000000000000000000";
+        let head = "abc1234500000000000000000000000000000000";
+        assert_eq!(freshness_from(embedded, Some(head), Some(0)), BinaryFreshness::Current);
+        assert_eq!(
+            freshness_from(embedded, Some("def6789000000000000000000000000000000000"), Some(3)),
+            BinaryFreshness::Behind { count: 3, embedded: embedded.to_string(), head: "def6789000000000000000000000000000000000".to_string() }
+        );
+        assert!(matches!(freshness_from(embedded, Some("def6789000000000000000000000000000000000"), None), BinaryFreshness::Unknown(_)));
+        assert!(matches!(freshness_from("", Some(head), Some(0)), BinaryFreshness::Unknown(_)));
+        assert!(matches!(freshness_from(embedded, None, None), BinaryFreshness::Unknown(_)));
+        assert_eq!(freshness_from("abc12345", Some(head), None), BinaryFreshness::Current, "short embedded prefix matches");
+        assert!(binary_version().contains('+'), "version carries git sha: {}", binary_version());
+    }
 }
