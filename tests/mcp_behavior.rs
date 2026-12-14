@@ -441,3 +441,30 @@ fn doctor_reports_replica_divergence_fail_closed() {
     assert!(report.contains("replica 分叉於 seq 1"), "divergence named fail-closed: {report}");
     let _ = std::fs::remove_dir_all(&base);
 }
+
+#[test]
+fn mcp_plan_verdict_with_matrix_fields_admitted_and_without_refused() {
+    let base = tempdir("mcp-verdict-plan");
+    let engine_dir = base.join("engine");
+    let work_cwd = base.join("cwd");
+    std::fs::create_dir_all(&work_cwd).unwrap();
+    let mut mcp = Mcp::spawn(&engine_dir, &work_cwd);
+    let base_plan = serde_json::json!({
+        "order": "900", "stage": "verdict", "line": "feature",
+        "run": "true", "outcome": "deliver", "needs": [], "said": [],
+        "conditions": [{"id": "cv", "kind": "example", "run": "true"}],
+        "deliverables": [{"path": "src/lib.rs", "conditions": ["cv"]}],
+        "stageKind": "verdict",
+        "touches": ["src/"]
+    });
+    let refused = mcp.call_text("work_plan", base_plan.clone());
+    assert!(refused.contains("矩陣"), "verdict plan without matrix refused via MCP: {refused}");
+    let mut compliant = base_plan;
+    compliant["matrix"] = serde_json::json!([{"id": "m1", "env": "local", "scenario": "replay", "expect": "pass", "condition": "cv"}]);
+    compliant["verifyEnvs"] = serde_json::json!([{"cwd_rel": "elsewhere", "engine_dir_rel": "engine2", "binary": "just"}]);
+    let admitted = mcp.call_text("work_plan", compliant);
+    assert_eq!(admitted, "ok", "verdict plan with matrix admitted via MCP: {admitted}");
+    let status = mcp.call_text("work_status", serde_json::json!({"order": "900"}));
+    assert!(status.contains("verdict ready"), "verdict stage on board: {status}");
+    mcp.shutdown();
+}

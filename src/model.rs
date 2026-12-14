@@ -84,6 +84,8 @@ pub struct Task {
     pub lane_id: String,
     #[serde(default, skip_serializing_if = "is_false")]
     pub lane_conflict: bool,
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub quality_epoch: u64,
 }
 
 impl Task {
@@ -123,6 +125,7 @@ impl Task {
             p0_pending: false,
             lane_id: String::new(),
             lane_conflict: false,
+            quality_epoch: 0,
         }
     }
     pub fn tries(&self) -> u32 {

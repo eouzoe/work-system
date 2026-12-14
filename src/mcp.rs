@@ -210,6 +210,18 @@ struct PlanParams {
     deliverables: Vec<crate::orderdef::Deliverable>,
     #[serde(rename = "changeDefs", default)]
     change_defs: Vec<crate::orderdef::ChangeDef>,
+    #[serde(default)]
+    matrix: Vec<crate::orderdef::MatrixCell>,
+    #[serde(default)]
+    waivers: Vec<crate::orderdef::Waiver>,
+    #[serde(default, rename = "stageKind")]
+    stage_kind: Option<String>,
+    #[serde(default, rename = "minExecution")]
+    min_execution: Option<f64>,
+    #[serde(default, rename = "verifyEnvs")]
+    verify_envs: Vec<crate::orderdef::EnvDecl>,
+    #[serde(default)]
+    priority: Option<crate::orderdef::PriorityClass>,
 }
 
 pub struct WorkServer {
@@ -490,6 +502,12 @@ impl WorkServer {
                 change_defs: p.change_defs,
                 said: p.said,
                 touches: p.touches,
+                matrix: p.matrix,
+                waivers: p.waivers,
+                stage_kind: p.stage_kind,
+                min_execution: p.min_execution,
+                verify_envs: p.verify_envs,
+                priority: p.priority,
                 ..Default::default()
             }),
             "mcp-plan",

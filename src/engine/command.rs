@@ -52,6 +52,8 @@ pub struct WireInput {
     pub touches_undeclared: bool,
     #[serde(default, skip_serializing_if = "Option::is_none", rename = "priority")]
     pub priority: Option<crate::orderdef::PriorityClass>,
+    #[serde(default, skip_serializing_if = "Option::is_none", rename = "qualityEpoch")]
+    pub quality_epoch: Option<u64>,
     #[serde(default, rename = "intentEvent", skip_serializing_if = "Option::is_none")]
     pub intent_event: Option<crate::intent::Event>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -88,6 +90,7 @@ pub struct PlanCmd {
     pub verify_envs: Vec<crate::orderdef::EnvDecl>,
     pub touches_undeclared: bool,
     pub priority: Option<crate::orderdef::PriorityClass>,
+    pub quality_epoch: Option<u64>,
 }
 
 #[derive(Clone, Debug)]
@@ -360,6 +363,7 @@ impl Command {
                 wire.verify_envs = c.verify_envs.clone();
                 wire.touches_undeclared = c.touches_undeclared;
                 wire.priority = c.priority;
+                wire.quality_epoch = c.quality_epoch;
             }
             Command::Intent(c) => wire.intent_event = Some((*c.event).clone()),
             Command::Accept(c) => {
@@ -449,6 +453,7 @@ impl Command {
                 verify_envs: wire.verify_envs,
                 touches_undeclared: wire.touches_undeclared,
                 priority: wire.priority,
+                quality_epoch: wire.quality_epoch,
             }),
             "IntentEvent" => Command::Intent(IntentCmd { event: Box::new(wire.intent_event?) }),
             "OfferStage" => Command::Offer(OfferCmd { stage: wire.stage, session: wire.session, pubkey: wire.pubkey, sig: String::new(), intent: None }),

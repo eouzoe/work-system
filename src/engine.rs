@@ -1800,6 +1800,54 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[test]
+    fn quality_epoch_grandfathering_skips_prove_gates_for_frozen_stages() {
+        let dir = tmpdir("quality-epoch");
+        let mut engine = Engine::open_memory(&dir, 1_000_000_000).unwrap();
+        let plan = Job {
+            command_id: "p-verdict".into(),
+            order: "900".into(),
+            command: Command::Plan(PlanCmd {
+                stage: "verdict".into(),
+                line: "feature".into(),
+                run: "true".into(),
+                outcome: "deliver".into(),
+                conditions: vec![
+                    crate::orderdef::ConditionDef { id: "cv".into(), kind: crate::orderdef::ConditionKind::Example { run: "true".into() } },
+                    crate::orderdef::ConditionDef { id: "c-res".into(), kind: crate::orderdef::ConditionKind::Manual { why: "殘餘風險對照 m1 矩陣格".into() } },
+                ],
+                deliverables: vec![crate::orderdef::Deliverable { path: "src/lib.rs".into(), conditions: vec!["cv".into(), "c-res".into()] }],
+                change_defs: vec![crate::orderdef::ChangeDef { title: "對帳".into(), conditions: vec!["cv".into()] }],
+                stage_kind: Some("verdict".into()),
+                matrix: vec![crate::orderdef::MatrixCell { id: "m1".into(), env: "ci".into(), scenario: "replay".into(), expect: "pass".into(), condition: Some("cv".into()) }],
+                verify_envs: vec![crate::orderdef::EnvDecl { cwd_rel: "elsewhere".into(), engine_dir_rel: "engine2".into(), binary: "just".into() }],
+                touches_undeclared: true,
+                ..Default::default()
+            }),
+        };
+        assert!(engine.send(plan).unwrap().is_none(), "new verdict plan admitted");
+        assert_eq!(engine.board("900")["verdict"].quality_epoch, 1, "live plan stamped with current quality epoch");
+        // 引進前凍結形狀：清掉 matrix/verify_envs 且 epoch 回 0（模擬舊 journal 重放）。
+        {
+            let state = engine.order_state("900");
+            let task = state.stages.get_mut("verdict").unwrap();
+            task.matrix.clear();
+            task.verify_envs.clear();
+            task.quality_epoch = 0;
+            state.version += 1;
+        }
+        assert!(engine.stats().3.contains("quality-exempt=1"), "exempt count visible in stats: {}", engine.stats().3);
+        for (cid, cmd) in [
+            ("o-v".to_string(), Command::Offer(OfferCmd { stage: "verdict".into(), session: "sess-1".into(), pubkey: String::new(), sig: String::new(), intent: None })),
+            ("t-v".to_string(), Command::Take(TakeCmd { stage: "verdict".into(), session: "sess-1".into(), attempt: 1, pubkey: String::new(), sig: String::new() })),
+        ] {
+            assert!(engine.send(Job { command_id: cid.clone(), order: "900".into(), command: cmd }).unwrap().is_none(), "{cid}");
+        }
+        assert!(engine.prove_and_done("900", "verdict").unwrap().is_none(), "grandfathered stage proves through legacy path");
+        assert_eq!(engine.board("900")["verdict"].state.as_str(), "handed_in");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     fn ratchet_engine_memory(tag: &str) -> Engine {
         let dir = tmpdir(tag);
         let mut engine = Engine::open_memory(&dir, 1_000_000_000).unwrap();

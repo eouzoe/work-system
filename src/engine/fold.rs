@@ -67,6 +67,7 @@ impl Engine {
             priority: p.priority,
             min_execution: p.min_execution,
             verify_envs: p.verify_envs.clone(),
+            quality_epoch: p.quality_epoch.unwrap_or(0),
         }
     }
 
@@ -159,6 +160,7 @@ impl Engine {
                 }
                 task.priority = p.priority.or(state.stamp_priority).unwrap_or_default();
                 task.lane_id = crate::orderdef::assign_lane(&p.touches);
+                task.quality_epoch = p.quality_epoch.unwrap_or(0);
                 task.line = p.line.clone();
                 task.run = p.run.clone();
                 task.outcome = p.outcome.clone();

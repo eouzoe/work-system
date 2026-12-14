@@ -177,6 +177,12 @@ impl Engine {
         if let Command::Plan(pc) = &job.command {
             let saids = pc.said.clone();
             self.mark_said_ordered(&saids);
+            // 祖父戳記：live 路徑一律戳當前 QUALITY_EPOCH（歷史 journal 重放不經此處保持 0）。
+            if let Some(state) = self.orders.get_mut(&job.order)
+                && let Some(task) = state.stages.get_mut(&pc.stage)
+            {
+                task.quality_epoch = crate::orderdef::QUALITY_EPOCH;
+            }
         }
         if matches!(job.command, Command::Release(_)) {
             // 基線隨憑證生滅：release 離開 taken（含 offered 取消）即作廢基線，
@@ -259,6 +265,10 @@ impl Engine {
             self.register_lane_conflict(&take_order, &take_stage_name);
         }
         self.next_seq();
+        let mut wire_input = job.command.to_wire();
+        if matches!(job.command, Command::Plan(_)) {
+            wire_input.quality_epoch = Some(crate::orderdef::QUALITY_EPOCH);
+        }
         let mut line = JournalLine {
             v: 3,
             seq: self.seq,
@@ -269,7 +279,7 @@ impl Engine {
             kind: job.command.kind().to_string(),
             command_id: job.command_id.clone(),
             at: at.clone(),
-            input: Some(job.command.to_wire()),
+            input: Some(wire_input),
             outcome: Some("ok".to_string()),
             stage: String::new(),
             digest: String::new(),
@@ -688,6 +698,20 @@ impl Engine {
         if self.jobs_done > 0 {
             let drain = format!("drain_n={} drain_t_ms={} jobs_done={} queue_peak={}", self.drain_n, self.drain_window_ms, self.jobs_done, self.queue_peak);
             err = if err.is_empty() { drain } else { format!("{err} {drain}") };
+        }
+        let exempt = self
+            .orders
+            .values()
+            .flat_map(|s| s.stages.values())
+            .filter(|t| t.quality_epoch == 0 && !t.state.is_settled())
+            .filter(|t| {
+                let probe = crate::orderdef::StageFormat { stage_kind: t.stage_kind.clone(), ..Default::default() };
+                crate::orderdef::effective_stage_kind(&t.id.clone(), &probe).is_some()
+            })
+            .count();
+        if exempt > 0 {
+            let note = format!("quality-exempt={exempt}");
+            err = if err.is_empty() { note } else { format!("{err} {note}") };
         }
         (self.seq, self.orders.len(), stages, err)
     }

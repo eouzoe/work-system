@@ -591,7 +591,7 @@ impl Engine {
         stage: &str,
         quality: crate::orderdef::Quality,
     ) -> Result<Option<String>, KernelError> {
-        let (current, prev, best, conditions, registry, stage_kind, min_execution, impl_fingerprints, waivers) = {
+        let (current, prev, best, conditions, registry, stage_kind, min_execution, impl_fingerprints, waivers, quality_epoch) = {
             let board = self.board(order);
             match board.get(stage) {
                 Some(t) => {
@@ -604,18 +604,22 @@ impl Engine {
                         .filter(|s| s.capture && s.origin == "visible" && !s.env_fingerprint.is_empty())
                         .map(|s| s.env_fingerprint.clone())
                         .collect();
-                    (t.quality.clone(), t.prev_quality.clone(), t.best_quality.clone(), t.conditions.clone(), t.metric_dirs.clone(), t.stage_kind.clone(), t.min_execution, impl_fingerprints, waivers)
+                    (t.quality.clone(), t.prev_quality.clone(), t.best_quality.clone(), t.conditions.clone(), t.metric_dirs.clone(), t.stage_kind.clone(), t.min_execution, impl_fingerprints, waivers, t.quality_epoch)
                 }
                 None => return Ok(Some(Refusal::StageMissing { stage: stage.to_string() }.render())),
             }
         };
         let kind_probe = crate::orderdef::StageFormat { stage_kind: stage_kind.clone(), ..Default::default() };
-        let floor = min_execution.unwrap_or_else(|| crate::orderdef::default_min_execution(crate::orderdef::effective_stage_kind(stage, &kind_probe).as_deref()));
+        let floor = if quality_epoch == 0 {
+            0.0
+        } else {
+            min_execution.unwrap_or_else(|| crate::orderdef::default_min_execution(crate::orderdef::effective_stage_kind(stage, &kind_probe).as_deref()))
+        };
         if let Some(refusal) = crate::orderdef::evidence_floor(stage, &conditions, &quality, floor) {
             return Ok(Some(refusal.render()));
         }
         // §3f 環境分離：verdict 段須至少一枚與本單 impl 段主指紋不同的執行型 stamp（聯署 env waiver 豁免）。
-        if crate::orderdef::effective_stage_kind(stage, &kind_probe).as_deref() == Some("verdict") {
+        if quality_epoch > 0 && crate::orderdef::effective_stage_kind(stage, &kind_probe).as_deref() == Some("verdict") {
             let env_waived = waivers.iter().any(|w| {
                 (w.scope == "env" || w.scope == "all") && !w.reason.trim().is_empty() && !w.signed_by.trim().is_empty()
             });
@@ -722,6 +726,11 @@ impl Engine {
     }
 
     pub(crate) fn verdict_gate_refusal(&mut self, order: &str, stage: &str) -> Option<String> {
+        // 祖父條款：引進前凍結段落（epoch 0）不受 prove 期品質閘回溯約束。
+        let frozen_epoch = self.orders.get(order).and_then(|s| s.stages.get(stage)).map(|t| t.quality_epoch).unwrap_or(0);
+        if frozen_epoch == 0 {
+            return None;
+        }
         let (format, all_saids) = {
             let board = self.board(order);
             let t = board.get(stage)?;
@@ -736,6 +745,7 @@ impl Engine {
                 priority: Some(t.priority),
                 min_execution: t.min_execution,
                 verify_envs: t.verify_envs.clone(),
+                quality_epoch: t.quality_epoch,
             }, all_saids)
         };
         if let Some(refusal) = crate::orderdef::decide_verdict_residual(stage, &format) {

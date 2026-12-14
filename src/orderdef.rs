@@ -153,6 +153,8 @@ pub struct StageFormat {
     pub min_execution: Option<f64>,
     #[serde(default)]
     pub verify_envs: Vec<EnvDecl>,
+    #[serde(default)]
+    pub quality_epoch: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -324,6 +326,9 @@ pub fn effective_stage_kind(stage: &str, format: &StageFormat) -> Option<String>
 }
 
 pub const AGE_WINDOW_SEQ: u64 = 500;
+
+/// 品質閘引進 epoch：plan 時由 live 路徑戳記；缺省 0 = 引進前凍結段落，prove 期品質閘豁免（祖父條款）。
+pub const QUALITY_EPOCH: u64 = 1;
 
 /// 主線整合泳道核心路徑（170 §1）：命中者恆串行於 main 泳道。
 pub const CORE_LANE_PREFIXES: &[&str] = &["src/engine", "src/engine.rs", "src/mcp.rs", "Cargo.toml", "Cargo.lock"];
