@@ -1224,6 +1224,7 @@ pub async fn serve_stdio() -> Result<(), String> {
     if let (Some(e), Some(d)) = (&engine, &bound_dir) {
         engines.insert(board_cache_key(d), e.clone());
     }
+    let live_handle = engine.clone();
     let server = WorkServer {
         engine,
         engines: Mutex::new(engines),
@@ -1239,6 +1240,9 @@ pub async fn serve_stdio() -> Result<(), String> {
         .await
         .map_err(|e| e.to_string())?;
     service.waiting().await.map_err(|e| e.to_string())?;
+    if let Some(handle) = &live_handle {
+        let _ = handle.checkpoint();
+    }
     Ok(())
 }
 

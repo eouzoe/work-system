@@ -45,6 +45,7 @@
 - 長依賴鏈 settle 爆炸：以反向索引逐層喚醒且不複製 settled 集合，效能段以 1000 依賴量測驗證。
 - 空倉庫 ship（無 HEAD）、刪除中的檔案、ship 中途失敗：commit-tree 無 parent 路徑與失敗回滾（不更新 HEAD）各有測試。
 - MCP 客戶傳未知工具、缺欄位、超大參數：回 JSON-RPC 錯誤形狀，不 panic、不退出服務迴圈。
+- MCP 服務終了：stdin EOF（客戶端正常關閉）時對綁定板面寫 checkpoint 以縮短冷啟動；SIGKILL/SIGTERM 不保證 checkpoint，耐久語意不變（以 journal fsync 承諾點為準），代價僅為下次冷啟動的重放量。
 
 ## 效能目標（130 perf 段驗收點，非現況宣稱）
 
