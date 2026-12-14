@@ -1231,3 +1231,17 @@ slug = "gen16-plan-entries-2"
 title = "chore: add gen16 plan entries pr-156/pr-157, retitle scoped entries, pr155 exception"
 mode = "cherry"
 source = "lwttvutmvmwtkoomzsvxumyxkzouumqr"
+
+[[pr]]
+n = 158
+slug = "mutants-timeout-multiplier"
+title = "fix(ci): mutants nightly timeout via multiplier, baseline untimed"
+mode = "cherry"
+source = "rpnozkllmnkppoxvrzkzsqrurynvkutu"
+
+[[pr]]
+n = 159
+slug = "gen17-plan-entries"
+title = "chore: add gen17 plan entry pr-158"
+mode = "cherry"
+source = "zrrlqlxmrqqwlknxnlkzxrnzzworskoq"
