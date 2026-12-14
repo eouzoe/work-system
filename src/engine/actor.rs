@@ -23,6 +23,48 @@ pub(crate) fn classify_send(result: Result<(), std::sync::mpsc::TrySendError<Env
     }
 }
 
+type JobReply = std::sync::mpsc::Sender<Result<Option<String>, KernelError>>;
+
+fn flush_pending_jobs(core: &mut Engine, pending: &mut Vec<(Job, JobReply)>) {
+    if pending.is_empty() {
+        return;
+    }
+    let taken: Vec<(Job, JobReply)> = pending.drain(..).collect();
+    let (jobs, replies): (Vec<Job>, Vec<JobReply>) = taken.into_iter().unzip();
+    let results = core.send_batch(jobs);
+    core.jobs_done += results.len() as u64;
+    for (reply, result) in replies.into_iter().zip(results) {
+        let _ = reply.send(result);
+    }
+}
+
+fn envelope_priority(core: &Engine, env: &Envelope) -> (String, u8) {
+    let (order, stage): (String, Option<String>) = match env {
+        Envelope::Job(job, _) => (job.order.clone(), Some(job.command.stage().to_string())),
+        Envelope::Batch(jobs, _) => jobs.first().map(|j| (j.order.clone(), Some(j.command.stage().to_string()))).unwrap_or_default(),
+        Envelope::Board(order, _) => (order.clone(), None),
+        Envelope::ProofDone { order, stage, .. } => (order.clone(), Some(stage.clone())),
+        Envelope::DoneStage { order, stage, .. }
+        | Envelope::Settle { order, stage, .. }
+        | Envelope::SettleAll { order, stage, .. }
+        | Envelope::ReleaseStage { order, stage, .. }
+        | Envelope::ProveAndDone { order, stage, .. }
+        | Envelope::ProveStep { order, stage, .. }
+        | Envelope::NextStep { order, stage, .. } => (order.clone(), Some(stage.clone())),
+        _ => (String::new(), None),
+    };
+    let prio = match &stage {
+        Some(stage_id) => core
+            .orders
+            .get(&order)
+            .and_then(|s| s.stages.get(stage_id))
+            .map(|t| core.effective_priority(t).index())
+            .unwrap_or(1),
+        None => 1,
+    };
+    (order, prio)
+}
+
 impl EngineHandle {
     pub fn open(dir: &Path, checkpoint_every: u64) -> Result<Self, KernelError> {
         Self::spawn(Engine::open(dir, checkpoint_every)?)
@@ -38,86 +80,134 @@ impl EngineHandle {
         let join = std::thread::Builder::new()
             .name("work-system-engine".to_string())
             .spawn(move || {
-                while let Ok(env) = receiver.recv() {
-                    match env {
-                        Envelope::Job(job, reply) => {
-                            let _ = reply.send(core.send(job));
-                        }
-                        Envelope::Batch(jobs, reply) => {
-                            let _ = reply.send(core.send_batch(jobs));
-                        }
-                        Envelope::Board(order, reply) => {
-                            let _ = reply.send(core.board(&order));
-                        }
-                        Envelope::Stats(reply) => {
-                            let _ = reply.send(core.stats());
-                        }
-                        Envelope::OrderIds(reply) => {
-                            let _ = reply.send(core.order_ids());
-                        }
-                        Envelope::Checkpoint(reply) => {
-                            let _ = reply.send(core.checkpoint());
-                        }
-                        Envelope::Close(reply) => {
-                            let _ = reply.send(core.close());
-                            break;
-                        }
-                        Envelope::DoneStage { order, stage, reply } => {
-                            let _ = reply.send(core.done_stage(&order, &stage));
-                        }
-                        Envelope::Settle { order, stage, session, reply } => {
-                            let _ = reply.send(core.settle_as(&order, &stage, &session));
-                        }
-                        Envelope::SettleAll { order, stage, reply } => {
-                            let _ = reply.send(core.settle_all(&order, &stage));
-                        }
-                        Envelope::ReleaseStage {
-                            order,
-                            stage,
-                            session,
-                            reason,
-                            reply,
-                        } => {
-                            let _ = reply.send(core.release_stage(&order, &stage, &session, &reason));
-                        }
-                        Envelope::ProveAndDone { order, stage, reply } => {
-                            let _ = reply.send(core.prove_and_done(&order, &stage));
-                        }
-                        Envelope::ReadyLines { line, reply } => {
-                            let _ = reply.send(core.ready_lines(&line));
-                        }
-                        Envelope::ProveStep { order, stage, reply } => {
-                            let _ = reply.send(core.begin_prove(&order, &stage, feedback.clone()));
-                        }
-                        Envelope::ProofDone {
-                            order,
-                            stage,
-                            session,
-                            attempt,
-                            passed,
-                            quality,
-                            failure,
-                            failure_reason,
-                        } => {
-                            core.on_proof_done(&order, &stage, &session, attempt, ProofOutcome { passed, quality, failure, failure_reason });
-                        }
-                        Envelope::NextStep { order, stage, reply } => {
-                            let _ = reply.send(core.next_step(&order, &stage));
-                        }
-                        Envelope::IntentState(reply) => {
-                            let _ = reply.send(core.intent_state());
-                        }
-                        Envelope::RegisterSigner { session, seed, reply } => {
-                            core.register_session_signer(&session, seed);
-                            let _ = reply.send(());
-                        }
-                        Envelope::SessionSeed { session, reply } => {
-                            let _ = reply.send(core.session_seed(&session));
-                        }
-                        Envelope::SetProveTimeout(timeout) => {
-                            core.set_prove_timeout(timeout);
+                let mut drain_n: usize = 16;
+                let mut drain_window = std::time::Duration::from_millis(1);
+                'outer: while let Ok(first) = receiver.recv() {
+                    // group commit drain: 首筆 blocking recv 後 try_recv 收集至 N 上限或 T 窗口
+                    let collect_start = std::time::Instant::now();
+                    let mut batch: Vec<Envelope> = vec![first];
+                    while batch.len() < drain_n {
+                        match receiver.try_recv() {
+                            Ok(env) => batch.push(env),
+                            Err(std::sync::mpsc::TryRecvError::Empty) => {
+                                if collect_start.elapsed() >= drain_window {
+                                    break;
+                                }
+                                std::thread::sleep(std::time::Duration::from_micros(100));
+                            }
+                            Err(std::sync::mpsc::TryRecvError::Disconnected) => break,
                         }
                     }
+                    if batch.len() >= drain_n {
+                        drain_n = (drain_n * 2).min(256);
+                        drain_window = (drain_window * 2).min(std::time::Duration::from_millis(8));
+                    } else if batch.len() <= 2 {
+                        drain_n = (drain_n / 2).max(16);
+                        drain_window = (drain_window / 2).max(std::time::Duration::from_millis(1));
+                    }
+                    core.drain_n = drain_n;
+                    core.drain_window_ms = drain_window.as_millis() as u64;
+                    core.queue_peak = core.queue_peak.max(batch.len());
+                    // 批內排序：(有效優先級, 同訂單首見序, 到達序)；同訂單同優先級保持到達序不倒置。
+                    let mut first_seen: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+                    let mut keyed: Vec<(u8, usize, usize, Envelope)> = Vec::with_capacity(batch.len());
+                    for (idx, env) in batch.into_iter().enumerate() {
+                        let (order_key, prio) = envelope_priority(&core, &env);
+                        let first_idx = *first_seen.entry(order_key).or_insert(idx);
+                        keyed.push((prio, first_idx, idx, env));
+                    }
+                    keyed.sort_by_key(|(prio, first_idx, idx, _)| (*prio, *first_idx, *idx));
+                    let mut pending: Vec<(Job, JobReply)> = Vec::new();
+                    for (_, _, _, env) in keyed {
+                        match env {
+                            Envelope::Job(job, reply) => pending.push((job, reply)),
+                            Envelope::Batch(jobs, reply) => {
+                                flush_pending_jobs(&mut core, &mut pending);
+                                let n = jobs.len();
+                                let _ = reply.send(core.send_batch(jobs));
+                                core.jobs_done += n as u64;
+                            }
+                            Envelope::Close(reply) => {
+                                flush_pending_jobs(&mut core, &mut pending);
+                                let _ = reply.send(core.close());
+                                break 'outer;
+                            }
+                            other => {
+                                flush_pending_jobs(&mut core, &mut pending);
+                                match other {
+                                    Envelope::Board(order, reply) => {
+                                        let _ = reply.send(core.board(&order));
+                                    }
+                                    Envelope::Stats(reply) => {
+                                        let _ = reply.send(core.stats());
+                                    }
+                                    Envelope::OrderIds(reply) => {
+                                        let _ = reply.send(core.order_ids());
+                                    }
+                                    Envelope::Checkpoint(reply) => {
+                                        let _ = reply.send(core.checkpoint());
+                                    }
+                                    Envelope::DoneStage { order, stage, reply } => {
+                                        let _ = reply.send(core.done_stage(&order, &stage));
+                                    }
+                                    Envelope::Settle { order, stage, session, reply } => {
+                                        let _ = reply.send(core.settle_as(&order, &stage, &session));
+                                    }
+                                    Envelope::SettleAll { order, stage, reply } => {
+                                        let _ = reply.send(core.settle_all(&order, &stage));
+                                    }
+                                    Envelope::ReleaseStage {
+                                        order,
+                                        stage,
+                                        session,
+                                        reason,
+                                        reply,
+                                    } => {
+                                        let _ = reply.send(core.release_stage(&order, &stage, &session, &reason));
+                                    }
+                                    Envelope::ProveAndDone { order, stage, reply } => {
+                                        let _ = reply.send(core.prove_and_done(&order, &stage));
+                                    }
+                                    Envelope::ReadyLines { line, reply } => {
+                                        let _ = reply.send(core.ready_lines(&line));
+                                    }
+                                    Envelope::ProveStep { order, stage, reply } => {
+                                        let _ = reply.send(core.begin_prove(&order, &stage, feedback.clone()));
+                                    }
+                                    Envelope::ProofDone {
+                                        order,
+                                        stage,
+                                        session,
+                                        attempt,
+                                        passed,
+                                        quality,
+                                        failure,
+                                        failure_reason,
+                                    } => {
+                                        core.on_proof_done(&order, &stage, &session, attempt, ProofOutcome { passed, quality, failure, failure_reason });
+                                    }
+                                    Envelope::NextStep { order, stage, reply } => {
+                                        let _ = reply.send(core.next_step(&order, &stage));
+                                    }
+                                    Envelope::IntentState(reply) => {
+                                        let _ = reply.send(core.intent_state());
+                                    }
+                                    Envelope::RegisterSigner { session, seed, reply } => {
+                                        core.register_session_signer(&session, seed);
+                                        let _ = reply.send(());
+                                    }
+                                    Envelope::SessionSeed { session, reply } => {
+                                        let _ = reply.send(core.session_seed(&session));
+                                    }
+                                    Envelope::SetProveTimeout(timeout) => {
+                                        core.set_prove_timeout(timeout);
+                                    }
+                                    Envelope::Job(..) | Envelope::Batch(..) | Envelope::Close(_) => unreachable!("handled above"),
+                                }
+                            }
+                        }
+                    }
+                    flush_pending_jobs(&mut core, &mut pending);
                 }
             })
             .map_err(|e| KernelError::Io(IoFailure::from(e)))?;

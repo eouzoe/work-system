@@ -658,6 +658,10 @@ impl Engine {
         if degraded > 0 {
             err = if err.is_empty() { format!("landlock-degraded={degraded}") } else { format!("{err} landlock-degraded={degraded}") };
         }
+        if self.jobs_done > 0 {
+            let drain = format!("drain_n={} drain_t_ms={} jobs_done={} queue_peak={}", self.drain_n, self.drain_window_ms, self.jobs_done, self.queue_peak);
+            err = if err.is_empty() { drain } else { format!("{err} {drain}") };
+        }
         (self.seq, self.orders.len(), stages, err)
     }
 

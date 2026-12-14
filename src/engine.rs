@@ -97,6 +97,10 @@ pub struct Engine {
     baselines: HashMap<(String, String), BTreeMap<String, crate::snapshot::ManifestEntry>>,
     baseline_seqs: HashMap<(String, String), u64>,
     gate_debts: Vec<crate::orderdef::GateDebt>,
+    jobs_done: u64,
+    queue_peak: usize,
+    drain_n: usize,
+    drain_window_ms: u64,
     intent: crate::intent::State,
     broken: Option<KernelError>,
     capabilities: HashMap<String, Capability>,
@@ -199,6 +203,10 @@ impl Engine {
             baselines: HashMap::new(),
             baseline_seqs: HashMap::new(),
             gate_debts: Vec::new(),
+            jobs_done: 0,
+            queue_peak: 0,
+            drain_n: 16,
+            drain_window_ms: 1,
             intent: crate::intent::State::default(),
             broken: None,
             capabilities: HashMap::new(),
@@ -1679,6 +1687,57 @@ mod tests {
         assert_eq!(engine.board("900")["s1"].state.as_str(), "archived");
         assert_eq!(engine.board("900")["s3"].priority, crate::orderdef::PriorityClass::P0, "pending promoted after archive frees quota");
         assert!(!engine.board("900")["s3"].p0_pending);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn actor_drain_reorders_by_priority_and_counts_throughput() {
+        let dir = tmpdir("actor-drain");
+        let handle = EngineHandle::open_no_sync(&dir, 1_000_000_000).unwrap();
+        let plan_job = |cid: &str, order: &str, stage: &str, priority: Option<crate::orderdef::PriorityClass>| Job {
+            command_id: cid.into(),
+            order: order.into(),
+            command: Command::Plan(PlanCmd {
+                stage: stage.into(),
+                line: "feature".into(),
+                run: "true".into(),
+                outcome: "done".into(),
+                conditions: vec![crate::orderdef::ConditionDef { id: "c1".into(), kind: crate::orderdef::ConditionKind::Example { run: "true".into() } }],
+                deliverables: vec![crate::orderdef::Deliverable { path: "src/lib.rs".into(), conditions: vec!["c1".into()] }],
+                priority,
+                ..Default::default()
+            }),
+        };
+        let busy: Vec<Job> = (0..200).map(|i| plan_job(&format!("pb{i}"), "900", &format!("b{i:03}"), None)).collect();
+        let (slow_tx, slow_rx) = std::sync::mpsc::channel();
+        let (fast_tx, fast_rx) = std::sync::mpsc::channel();
+        std::thread::scope(|scope| {
+            let handle_ref = &handle;
+            let batch_thread = scope.spawn(move || handle_ref.send_batch(busy));
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            handle
+                .sender
+                .try_send(Envelope::Job(plan_job("slow", "903", "slow", Some(crate::orderdef::PriorityClass::P2)), slow_tx))
+                .expect("slow queued");
+            handle
+                .sender
+                .try_send(Envelope::Job(plan_job("fast", "904", "fast", Some(crate::orderdef::PriorityClass::P0)), fast_tx))
+                .expect("fast queued");
+            let slow_reply = slow_rx.recv().expect("slow reply");
+            let fast_reply = fast_rx.recv().expect("fast reply");
+            assert!(slow_reply.is_ok(), "slow plan accepted: {slow_reply:?}");
+            assert!(fast_reply.is_ok(), "fast plan accepted: {fast_reply:?}");
+            let batch_results = batch_thread.join().expect("batch thread");
+            assert!(batch_results.iter().all(|r| r.is_ok()), "200-plan batch all accepted");
+        });
+        let fast_seq = handle.board("904")["fast"].ready_since_seq;
+        let slow_seq = handle.board("903")["slow"].ready_since_seq;
+        assert!(fast_seq < slow_seq, "P0 drained before earlier-arrived P2 (fast seq {fast_seq} < slow seq {slow_seq})");
+        let stats = handle.stats();
+        assert_eq!(stats.0, 202, "seq counts every plan exactly once");
+        assert!(stats.3.contains("jobs_done=202"), "throughput counter visible: {}", stats.3);
+        assert!(stats.3.contains("drain_n="), "drain params visible: {}", stats.3);
+        let _ = handle.close();
         let _ = std::fs::remove_dir_all(&dir);
     }
 
