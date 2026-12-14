@@ -354,10 +354,14 @@ impl Engine {
                         .unwrap_or_default();
                     let command = Command::from_kind_str(&kind, input.clone())
                         .ok_or_else(|| KernelError::Refusal(Refusal::UnknownCommand { kind: kind.clone() }))?;
+                    let plan_saids: Option<Vec<String>> = if let Command::Plan(pc) = &command { Some(pc.said.clone()) } else { None };
                     let state = self.order_state(&order);
                     Self::apply_fold(state, &command, &at).map_err(KernelError::Refusal)?;
                     state.version += 1;
                     state.dedup.insert(command_id, DedupEntry { outcome: None, stage: Some(command.stage().to_string()) });
+                    if let Some(saids) = plan_saids {
+                        self.mark_said_ordered(&saids);
+                    }
                     if matches!(kind.as_str(), "CommitChange" | "HandIn" | "ReleaseStage") {
                         let key = format!("{}:{}", order, input.stage);
                         if let Some(cap) = self.capabilities.get_mut(&key) {
@@ -462,11 +466,15 @@ impl Engine {
                 let input = record.input.clone().unwrap_or_default();
                 let command = Command::from_kind_str(&record.kind, input.clone())
                     .ok_or_else(|| KernelError::Refusal(Refusal::UnknownCommand { kind: record.kind.clone() }))?;
+                let plan_saids: Option<Vec<String>> = if let Command::Plan(pc) = &command { Some(pc.said.clone()) } else { None };
                 let state = self.order_state(&record.order);
                 Self::apply_fold(state, &command, &record.at).map_err(KernelError::Refusal)?;
                 state.version += 1;
                 let replay_stage = command.stage().to_string();
                 state.dedup.insert(record.command_id.clone(), DedupEntry { outcome: None, stage: Some(replay_stage) });
+                if let Some(saids) = plan_saids {
+                    self.mark_said_ordered(&saids);
+                }
                 if matches!(record.kind.as_str(), "CommitChange" | "HandIn" | "ReleaseStage") {
                     let key = format!("{}:{}", record.order, input.stage);
                     if let Some(cap) = self.capabilities.get_mut(&key) {

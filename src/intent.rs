@@ -133,6 +133,7 @@ pub enum Event {
     Advanced { at: String, by: String, node: String, step: Step },
     Classified { at: String, by: String, reading: String, said: String, verdict: Verdict },
     Needs { at: String, by: String, node: String, on: String },
+    DispositionSet { at: String, by: String, node: String, disposition: Disposition, reason: String },
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -200,6 +201,7 @@ pub enum Refusal {
     NoSuchRequirement { requirement: String },
     Cycle { node: String, on: String },
     InvalidId { value: String },
+    ParkedReasonMissing { node: String },
 }
 
 impl Refusal {
@@ -216,6 +218,7 @@ impl Refusal {
             }
             Refusal::Cycle { node, on } => format!("{node} 等 {on} 而 {on} 已等著 {node}，會成圈"),
             Refusal::InvalidId { value } => format!("編號 {value} 格式不對"),
+            Refusal::ParkedReasonMissing { node } => format!("節點 {node} 標 parked 必須附理由"),
         }
     }
 }
@@ -265,6 +268,15 @@ pub fn decide(state: &State, event: &Event) -> Result<(), Refusal> {
             let mut seen = HashSet::new();
             if depends_on(state, on, node, &mut seen) {
                 return Err(Refusal::Cycle { node: node.clone(), on: on.clone() });
+            }
+            Ok(())
+        }
+        Event::DispositionSet { node, disposition, reason, .. } => {
+            if !state.nodes.contains_key(node) {
+                return Err(Refusal::NoSuchNode { node: node.clone() });
+            }
+            if *disposition == Disposition::Parked && reason.trim().is_empty() {
+                return Err(Refusal::ParkedReasonMissing { node: node.clone() });
             }
             Ok(())
         }
@@ -319,6 +331,13 @@ pub fn evolve(state: &mut State, event: &Event) {
                 && !found.needs.iter().any(|n| n == on)
             {
                 found.needs.push(on.clone());
+                found.changed = at.clone();
+            }
+        }
+        Event::DispositionSet { at, node, disposition, reason, .. } => {
+            if let Some(found) = state.nodes.get_mut(node) {
+                found.disposition = Some(*disposition);
+                found.disposition_reason = if reason.trim().is_empty() { None } else { Some(reason.clone()) };
                 found.changed = at.clone();
             }
         }

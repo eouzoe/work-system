@@ -259,5 +259,26 @@ class TestRealVerifyYmlMaterialization(unittest.TestCase):
         self.assertIn('"$VERUS_BIN" verus/fold_proof.rs', out)
 
 
+class TestFreezeClaims(unittest.TestCase):
+    PLAN = [
+        {"n": 101, "slug": "split-command-dtos", "source": "prulymmmnlomylvnykxrzonlyvopllvo"},
+        {"n": 108, "slug": "purify-baseline-lifecycle", "source": "oxqwuyouwnttmstrzvlvovrnlymqsqns"},
+        {"n": 116, "slug": "absence-inproc-scan", "source": "qtmxquskmzyutromltltxroqzulkmmru"},
+    ]
+
+    def test_unclaimed_detects_historical_shape(self):
+        # 历史先例形状：oxqwuyouwntt 的修復掃入 split 基線提交、無段認領。
+        claims = {"split": ["101"], "absence": ["qtmxquskmzyu"]}
+        unclaimed = M.unclaimed_commits(self.PLAN, claims)
+        self.assertEqual([e["n"] for e in unclaimed], [108])
+
+    def test_full_claims_and_report_shape(self):
+        claims = {"split": ["101", "prulymmm"], "purify": ["oxqwuyouwntt"], "deflake": [116]}
+        self.assertEqual(M.unclaimed_commits(self.PLAN, claims), [])
+        report = M.freeze_claim_report(self.PLAN, {"split": ["101"]})
+        self.assertIn("gate-debt: pr-108 purify-baseline-lifecycle", report)
+        self.assertIn("unclaimed: 2", report)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

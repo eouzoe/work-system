@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import argparse
+import json
 import os
 import re
 import shutil
@@ -2377,6 +2378,35 @@ def build(ctx: Ctx, plan):
     print("BUILD DONE")
 
 
+def unclaimed_commits(plan, claims):
+    """Freeze reconciliation (appendix B): plan entries no stage claims.
+
+    claims maps stage name -> tokens; a token claims an entry when it equals the
+    entry number or is a prefix of the entry source (change id / sha).
+    Historical shape: pr-108 (oxqwuyouwntt) landed inside a split-session commit
+    with no segment claim — this function must report exactly such entries.
+    """
+    tokens = [str(t) for vals in (claims or {}).values() for t in vals]
+    out = []
+    for e in plan:
+        src = str(e.get("source", ""))
+        claimed = any(t == str(e.get("n", "")) or (t and src.startswith(t)) for t in tokens)
+        if not claimed:
+            out.append(e)
+    return out
+
+
+def freeze_claim_report(plan, claims):
+    lines = ["# freeze claim reconciliation"]
+    unclaimed = unclaimed_commits(plan, claims)
+    for e in unclaimed:
+        lines.append(
+            f"gate-debt: pr-{int(e['n']):02d} {e.get('slug', '')} source={e.get('source', '')} (no stage claims this commit)"
+        )
+    lines.append(f"unclaimed: {len(unclaimed)}")
+    return "\n".join(lines) + "\n"
+
+
 def verify(ctx: Ctx, plan=None, smoke=False):
     problems = 0
     allow_empty = {int(e["n"]) for e in (plan or []) if e.get("allow_empty")}
@@ -2470,18 +2500,23 @@ def main():
     ap = argparse.ArgumentParser(
         description="Materialize the release PR stack from release/pr-plan.toml.",
         epilog="Correct invocation: --repo is a jj clone of the product repo containing release/pr-plan.toml (change-ID anchors resolve through jj); --work is a NEW empty directory that will be deleted and rebuilt; --clone-from optionally adds object sources (e.g. /tmp/opencode/ws-split) fetched into the scratch clone.")
-    ap.add_argument("command", choices=["build", "verify", "push"])
+    ap.add_argument("command", choices=["build", "verify", "push", "freeze-report"])
     ap.add_argument("--repo", default=".")
     ap.add_argument("--work", default="/tmp/opencode/ws-materialized")
     ap.add_argument("--remote", default="")
     ap.add_argument("--clone-from", default="")
     ap.add_argument("--smoke", action="store_true", help="verify only: also cargo-check the archived nightly tree")
+    ap.add_argument("--claims", default="", help="freeze-report only: JSON file mapping stage -> claimed tokens")
     args = ap.parse_args()
     repo = Path(args.repo).resolve()
     plan = tomllib.loads((repo / "release/pr-plan.toml").read_text(encoding="utf-8"))["pr"]
     ctx = Ctx(repo, Path(args.work))
     ctx.clone_from = Path(args.clone_from).resolve() if args.clone_from else repo
-    if args.command == "build":
+    if args.command == "freeze-report":
+        assert args.claims, "freeze-report requires --claims <json>"
+        claims = json.loads(Path(args.claims).read_text(encoding="utf-8"))
+        print(freeze_claim_report(plan, claims), end="")
+    elif args.command == "build":
         build(ctx, plan)
     elif args.command == "verify":
         rc = verify(ctx, plan, smoke=args.smoke)

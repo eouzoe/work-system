@@ -11,7 +11,8 @@ impl Engine {
             match &mut event {
                 crate::intent::Event::Advanced { at: t, .. }
                 | crate::intent::Event::Classified { at: t, .. }
-                | crate::intent::Event::Needs { at: t, .. } => {
+                | crate::intent::Event::Needs { at: t, .. }
+                | crate::intent::Event::DispositionSet { at: t, .. } => {
                     if t.is_empty() {
                         *t = at.clone();
                     }
@@ -146,6 +147,10 @@ impl Engine {
             state.dedup.insert(job.command_id.clone(), DedupEntry { outcome: Some(rendered.clone()), stage: Some(job.command.stage().to_string()) });
             self.maybe_gate_debt(&job.order.clone(), &refusal);
             return Ok(Some(rendered));
+        }
+        if let Command::Plan(pc) = &job.command {
+            let saids = pc.said.clone();
+            self.mark_said_ordered(&saids);
         }
         if matches!(job.command, Command::Release(_)) {
             // 基線隨憑證生滅：release 離開 taken（含 offered 取消）即作廢基線，
@@ -362,6 +367,20 @@ impl Engine {
             if let Ok(text) = serde_json::to_string(&line) {
                 self.pending.push(text);
                 self.since_checkpoint += 1;
+            }
+        }
+    }
+
+    pub(crate) fn mark_said_ordered(&mut self, saids: &[String]) {
+        for said in saids {
+            let Some(nodes) = self.intent.classified.get(said).cloned() else {
+                continue;
+            };
+            for nid in nodes {
+                if let Some(node) = self.intent.nodes.get_mut(&nid) {
+                    node.disposition = Some(crate::intent::Disposition::Ordered);
+                    node.disposition_reason = None;
+                }
             }
         }
     }

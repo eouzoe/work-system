@@ -1427,6 +1427,80 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[test]
+    fn disposition_parked_reason_plan_auto_ordered_and_verdict_claimed_gate() {
+        let dir = tmpdir("disposition");
+        let mut engine = Engine::open_memory(&dir, 1_000_000_000).unwrap();
+        for (said, node) in [("aaaa0001", "n1"), ("bbbb0002", "n2")] {
+            engine.intent.nodes.insert(node.into(), crate::intent::Node {
+                id: node.into(),
+                kind: crate::intent::Kind::Requirement,
+                state: "open".into(),
+                needs: Vec::new(),
+                said: vec![said.into()],
+                changed: String::new(),
+                history: Vec::new(),
+                disposition: None,
+                disposition_reason: None,
+            });
+            engine.intent.classified.insert(said.into(), vec![node.into()]);
+        }
+        let parked_no_reason = engine
+            .apply_intent(crate::intent::Event::DispositionSet { at: String::new(), by: "plan".into(), node: "n1".into(), disposition: crate::intent::Disposition::Parked, reason: String::new() })
+            .unwrap()
+            .expect("parked without reason must refuse");
+        assert!(parked_no_reason.contains("parked"), "reason refusal named: {parked_no_reason}");
+        let parked = engine
+            .apply_intent(crate::intent::Event::DispositionSet { at: String::new(), by: "plan".into(), node: "n1".into(), disposition: crate::intent::Disposition::Parked, reason: "範圍外，Q3 複查".into() })
+            .unwrap();
+        assert!(parked.is_none(), "parked with reason accepted: {parked:?}");
+        assert_eq!(engine.intent.nodes["n1"].disposition, Some(crate::intent::Disposition::Parked));
+        let verdict_plan = Job {
+            command_id: "p-verdict".into(),
+            order: "900".into(),
+            command: Command::Plan(PlanCmd {
+                stage: "verdict".into(),
+                line: "feature".into(),
+                run: "true".into(),
+                outcome: "deliver".into(),
+                said: vec!["aaaa0001".into(), "bbbb0002".into()],
+                conditions: vec![
+                    crate::orderdef::ConditionDef { id: "cv".into(), kind: crate::orderdef::ConditionKind::Example { run: "true".into() } },
+                    crate::orderdef::ConditionDef { id: "c-res".into(), kind: crate::orderdef::ConditionKind::Manual { why: "殘餘風險對照 m1 矩陣格".into() } },
+                ],
+                deliverables: vec![crate::orderdef::Deliverable { path: "src/lib.rs".into(), conditions: vec!["cv".into(), "c-res".into()] }],
+                change_defs: vec![crate::orderdef::ChangeDef { title: "對帳".into(), conditions: vec!["cv".into()] }],
+                stage_kind: Some("verdict".into()),
+                matrix: vec![crate::orderdef::MatrixCell { id: "m1".into(), env: "ci".into(), scenario: "replay".into(), expect: "pass".into(), condition: Some("cv".into()) }],
+                verify_envs: vec![crate::orderdef::EnvDecl { cwd_rel: "elsewhere".into(), engine_dir_rel: "engine2".into(), binary: "just".into() }],
+                waivers: vec![crate::orderdef::Waiver { id: "w-env".into(), scope: "env".into(), reason: "同機驗收".into(), signed_by: "accepter-1".into(), at: "2026-12-14".into() }],
+                touches_undeclared: true,
+                ..Default::default()
+            }),
+        };
+        assert!(engine.send(verdict_plan).unwrap().is_none(), "verdict plan admitted");
+        assert_eq!(engine.intent.nodes["n1"].disposition, Some(crate::intent::Disposition::Ordered), "plan referencing said auto-marks ordered");
+        assert_eq!(engine.intent.nodes["n2"].disposition, Some(crate::intent::Disposition::Ordered), "second claimed node also auto-ordered");
+        // n2 的自動 ordered 撤銷回未處置（模擬 plan 前未標記者），verdict prove 必拒。
+        engine.intent.nodes.get_mut("n2").unwrap().disposition = None;
+        for (cid, cmd) in [
+            ("o-verdict".to_string(), Command::Offer(OfferCmd { stage: "verdict".into(), session: "sess-1".into(), pubkey: String::new(), sig: String::new(), intent: None })),
+            ("t-verdict".to_string(), Command::Take(TakeCmd { stage: "verdict".into(), session: "sess-1".into(), attempt: 1, pubkey: String::new(), sig: String::new() })),
+        ] {
+            let reply = engine.send(Job { command_id: cid.clone(), order: "900".into(), command: cmd }).unwrap();
+            assert!(reply.is_none(), "step {cid} accepted: {reply:?}");
+        }
+        let blocked = engine.prove_and_done("900", "verdict").unwrap().expect("unsettled claimed node blocks verdict prove");
+        assert!(blocked.contains("claimed"), "claimed gate named: {blocked}");
+        let parked2 = engine
+            .apply_intent(crate::intent::Event::DispositionSet { at: String::new(), by: "plan".into(), node: "n2".into(), disposition: crate::intent::Disposition::Parked, reason: "era 封存節點".into() })
+            .unwrap();
+        assert!(parked2.is_none(), "park n2: {parked2:?}");
+        assert!(engine.prove_and_done("900", "verdict").unwrap().is_none(), "all claimed nodes disposed, verdict prove passes");
+        assert_eq!(engine.board("900")["verdict"].state.as_str(), "handed_in");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     fn ratchet_engine_memory(tag: &str) -> Engine {
         let dir = tmpdir(tag);
         let mut engine = Engine::open_memory(&dir, 1_000_000_000).unwrap();

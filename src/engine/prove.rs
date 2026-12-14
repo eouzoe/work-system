@@ -722,10 +722,11 @@ impl Engine {
     }
 
     pub(crate) fn verdict_gate_refusal(&mut self, order: &str, stage: &str) -> Option<String> {
-        let format = {
+        let (format, all_saids) = {
             let board = self.board(order);
             let t = board.get(stage)?;
-            crate::orderdef::StageFormat {
+            let all_saids: Vec<String> = board.values().flat_map(|task| task.said.clone()).collect();
+            (crate::orderdef::StageFormat {
                 conditions: t.conditions.clone(),
                 deliverables: t.deliverables.clone(),
                 change_defs: t.change_defs.clone(),
@@ -734,7 +735,7 @@ impl Engine {
                 stage_kind: t.stage_kind.clone(),
                 min_execution: t.min_execution,
                 verify_envs: t.verify_envs.clone(),
-            }
+            }, all_saids)
         };
         if let Some(refusal) = crate::orderdef::decide_verdict_residual(stage, &format) {
             return Some(refusal.render());
@@ -756,6 +757,34 @@ impl Engine {
                     Refusal::VerdictResidual {
                         stage: stage.to_string(),
                         reasons: format!("gate-debt 未結清：{}", open.join("、")),
+                    }
+                    .render(),
+                );
+            }
+        }
+        let disp_waived = format.waivers.iter().any(|w| {
+            (w.scope == "disposition" || w.scope == "all")
+                && !w.reason.trim().is_empty()
+                && !w.signed_by.trim().is_empty()
+        });
+        if !disp_waived {
+            let mut unsettled: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+            for said in &all_saids {
+                if let Some(nodes) = self.intent.classified.get(said) {
+                    for nid in nodes {
+                        if let Some(node) = self.intent.nodes.get(nid)
+                            && node.disposition.is_none()
+                        {
+                            unsettled.insert(nid.clone());
+                        }
+                    }
+                }
+            }
+            if !unsettled.is_empty() {
+                return Some(
+                    Refusal::VerdictResidual {
+                        stage: stage.to_string(),
+                        reasons: format!("claimed 節點未處置：{}", unsettled.into_iter().collect::<Vec<_>>().join("、")),
                     }
                     .render(),
                 );
