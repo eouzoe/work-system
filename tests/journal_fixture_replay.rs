@@ -217,3 +217,19 @@ fn journal_fixture_broken_board_startup_degrades_but_init_works() {
     let _ = std::fs::remove_dir_all(&fresh_root);
     let _ = std::fs::remove_dir_all(&cwd);
 }
+
+#[test]
+fn ready_lines_cli_readonly_prints_ready_without_secret() {
+    let journal = include_str!("fixtures/dec13-v2-journal.log");
+    let dir = fixture_dir("ready-lines", journal);
+    let output = ProcessCommand::new(binary_path())
+        .args(["ready-lines", dir.to_str().expect("utf8 dir")])
+        .output()
+        .expect("run ready-lines");
+    assert!(output.status.success(), "ready-lines exit ok: {}", String::from_utf8_lossy(&output.stderr));
+    let stdout = String::from_utf8_lossy(&output.stdout).to_string();
+    assert!(stdout.contains("141:tech ready"), "ready segment printed: {stdout}");
+    assert!(stdout.contains("priority=P1"), "effective priority printed: {stdout}");
+    assert!(!dir.join("secret").exists(), "ready-lines creates no secret");
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -298,6 +298,69 @@ impl Engine {
         Ok(engine)
     }
 
+    /// 唯讀開啟：不建目錄、不建 secret、不取寫鎖、不 checkpoint（供 ready-lines CLI 活體聚合）。
+    pub fn open_readonly(dir: &Path) -> Result<Engine, KernelError> {
+        let dir_buf = Self::absolutized_engine_dir(dir);
+        if !dir_buf.exists() {
+            return Err(KernelError::Io(IoFailure::message(format!("engine dir not found: {}", dir_buf.display()))));
+        }
+        let secret_path = dir_buf.join("secret");
+        let secret_bytes = if secret_path.exists() { read_secret_file(&secret_path)? } else { Vec::new() };
+        let mut engine = Engine {
+            baselines: HashMap::new(),
+            baseline_seqs: HashMap::new(),
+            gate_debts: Vec::new(),
+            jobs_done: 0,
+            queue_peak: 0,
+            drain_n: 16,
+            drain_window_ms: 1,
+            intent: crate::intent::State::default(),
+            broken: None,
+            capabilities: HashMap::new(),
+            checkpoint_every: 0,
+            credential_epoch: 0,
+            dir: dir_buf.clone(),
+            journal: None,
+            jobs: VecDeque::new(),
+            last_hash: ZERO_HASH.to_string(),
+            orders: HashMap::new(),
+            pending: Vec::new(),
+            secret_bytes,
+            seq: 0,
+            sealed: BTreeMap::new(),
+            sessions: BTreeMap::new(),
+            session_signers: HashMap::new(),
+            since_checkpoint: 0,
+            sync_key_nodes: false,
+            epoch: 0,
+            prove_error: None,
+            workspace: if dir_buf.file_name().map(|n| n == ".work-system-rust").unwrap_or(false) {
+                dir_buf.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| dir_buf.clone())
+            } else {
+                dir_buf.clone()
+            },
+            proving: HashSet::new(),
+            prove_timeout: Self::prove_timeout_from_env(),
+        };
+        let text = Self::read_only_journal_text(&dir_buf)?;
+        engine.recover_from(&text)?;
+        Ok(engine)
+    }
+
+    pub(crate) fn read_only_journal_text(dir: &Path) -> Result<String, KernelError> {
+        let log_path = dir.join("journal.log");
+        if log_path.is_file() {
+            return Ok(std::fs::read_to_string(&log_path)?);
+        }
+        let records = crate::mmaplog::MmapLog::read_only_records(dir)
+            .map_err(|e| KernelError::Io(IoFailure::message(e.to_string())))?;
+        Ok(records
+            .iter()
+            .map(|(_, payload)| String::from_utf8_lossy(payload).to_string())
+            .collect::<Vec<_>>()
+            .join("\n"))
+    }
+
     pub(crate) fn journal_text(&self) -> String {
         if let Some(journal) = &self.journal {
             journal.read_all()

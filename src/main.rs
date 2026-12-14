@@ -337,6 +337,7 @@ enum Sub {
     MmaplogBench { dir: Option<String> },
     SnapshotManifest { root: String },
     Perflong { dir: Option<String> },
+    ReadyLines { dir: String },
 }
 
 fn perflong(dir: &str) {
@@ -434,6 +435,28 @@ fn main() {
                 Err(e) => {
                     eprintln!("serve: {e}");
                     2
+                }
+            }
+        }
+        Some(Sub::ReadyLines { dir }) => {
+            match work_system_rust::engine::Engine::open_readonly(std::path::Path::new(&dir)) {
+                Ok(mut engine) => {
+                    let seq = engine.stats().0;
+                    for line in engine.ready_lines("") {
+                        let (order, rest) = line.split_once(':').unwrap_or((line.as_str(), ""));
+                        let stage = rest.trim_end_matches(" ready");
+                        let effective = engine
+                            .board(order)
+                            .get(stage)
+                            .map(|t| work_system_rust::orderdef::effective_priority(t.priority, t.ready_since_seq, seq))
+                            .unwrap_or_default();
+                        println!("{line} priority={}", effective.as_str());
+                    }
+                    0
+                }
+                Err(e) => {
+                    eprintln!("ready-lines: {e}");
+                    1
                 }
             }
         }

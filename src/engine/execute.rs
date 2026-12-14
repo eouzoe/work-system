@@ -94,6 +94,9 @@ impl Engine {
         if let Some(reason) = self.gate_priority_boost(job)? {
             return Ok(Some(reason));
         }
+        if let Some(reason) = self.gate_plan_quality(job)? {
+            return Ok(Some(reason));
+        }
         if let Some(reason) = self.gate_accept_and_archive(job)? {
             return Ok(Some(reason));
         }
@@ -706,6 +709,28 @@ impl Engine {
         state.snapshot = Some(snap.clone());
         state.snapshot_version = state.version;
         snap
+    }
+
+    fn gate_plan_quality(&mut self, job: &Job) -> Result<Option<String>, KernelError> {
+        // live-only：新制只管新 plan，fold 重放歷史 journal 不經此閘（168 §4.3）。
+        let Command::Plan(p) = &job.command else {
+            return Ok(None);
+        };
+        let format = Self::stage_format_from_plan(p);
+        let stage = job.command.stage().to_string();
+        let violations = crate::orderdef::decide_quality(&stage, &format, &p.touches, p.touches_undeclared);
+        if violations.is_empty() {
+            return Ok(None);
+        }
+        let refusal = Refusal::FormatInvalid {
+            stage: stage.clone(),
+            reasons: violations.iter().map(|v| v.render()).collect::<Vec<_>>().join("；"),
+        };
+        let rendered = refusal.render();
+        let state = self.order_state(&job.order);
+        state.dedup.insert(job.command_id.clone(), DedupEntry { outcome: Some(rendered.clone()), stage: Some(stage) });
+        self.maybe_gate_debt(&job.order.clone(), &refusal);
+        Ok(Some(rendered))
     }
 
     fn gate_priority_boost(&mut self, job: &Job) -> Result<Option<String>, KernelError> {

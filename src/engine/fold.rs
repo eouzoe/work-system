@@ -56,6 +56,20 @@ impl OrderState {
 }
 
 impl Engine {
+    pub(crate) fn stage_format_from_plan(p: &PlanCmd) -> crate::orderdef::StageFormat {
+        crate::orderdef::StageFormat {
+            conditions: p.conditions.clone(),
+            deliverables: p.deliverables.clone(),
+            change_defs: p.change_defs.clone(),
+            matrix: p.matrix.clone(),
+            waivers: p.waivers.clone(),
+            stage_kind: p.stage_kind.clone(),
+            priority: p.priority,
+            min_execution: p.min_execution,
+            verify_envs: p.verify_envs.clone(),
+        }
+    }
+
     pub(crate) fn settle_inplace(state: &mut OrderState, id: &str) {
         let settled = state.stages[id].state.is_settled();
         if settled {
@@ -120,19 +134,8 @@ impl Engine {
                 if !missing.is_empty() {
                     return Err(Refusal::NeedsMissing { missing: missing.join("、") });
                 }
-                let format = crate::orderdef::StageFormat {
-                    conditions: p.conditions.clone(),
-                    deliverables: p.deliverables.clone(),
-                    change_defs: p.change_defs.clone(),
-                    matrix: p.matrix.clone(),
-                    waivers: p.waivers.clone(),
-                    stage_kind: p.stage_kind.clone(),
-                    priority: p.priority,
-                    min_execution: p.min_execution,
-                    verify_envs: p.verify_envs.clone(),
-                };
-                let mut violations = crate::orderdef::decide_stage(&stage, &format);
-                violations.extend(crate::orderdef::decide_quality(&stage, &format, &p.touches, p.touches_undeclared));
+                let format = Self::stage_format_from_plan(p);
+                let violations = crate::orderdef::decide_stage(&stage, &format);
                 if !violations.is_empty() {
                     return Err(Refusal::FormatInvalid {
                         stage: stage.clone(),

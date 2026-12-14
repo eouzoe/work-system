@@ -403,7 +403,42 @@ impl MmapLog {
         out
     }
 
-    pub fn generation(&self) -> u64 {
+    /// 唯讀掃描單一 segment 檔：不取 flock、不 mmap 寫入，僅以位元組切片驗 digest 後回 records。
+pub fn scan_segment_readonly(path: &Path) -> Result<Vec<(u64, Vec<u8>)>, LogError> {
+    let data = std::fs::read(path).map_err(|e| LogError::Io(e.to_string()))?;
+    let mut out = Vec::new();
+    let end = data.len().min(SEG_LEN);
+    let mut off = DATA_START;
+    while off + REC_OVERHEAD <= end {
+        let rec = &data[off..off + REC_OVERHEAD];
+        let Some(len) = u32_le(rec, 0).map(|v| v as usize) else { break };
+        if len == 0 || off + REC_OVERHEAD + len > end {
+            break;
+        }
+        let seq = u64::from_le_bytes(rec[4..12].try_into().unwrap());
+        let payload = &data[off + REC_OVERHEAD..off + REC_OVERHEAD + len];
+        let mut buf = Vec::with_capacity(8 + len);
+        buf.extend_from_slice(&seq.to_le_bytes());
+        buf.extend_from_slice(payload);
+        if sha256(&buf) != rec[12..44] {
+            break;
+        }
+        out.push((seq, payload.to_vec()));
+        off += REC_OVERHEAD + len;
+    }
+    Ok(out)
+}
+
+/// 唯讀讀取目錄下全部 segments 的 records（依 seg 序），不取任何鎖。
+pub fn read_only_records(dir: &Path) -> Result<Vec<(u64, Vec<u8>)>, LogError> {
+    let mut out = Vec::new();
+    for idx in list_segments(dir) {
+        out.extend(Self::scan_segment_readonly(&segment_path(dir, idx))?);
+    }
+    Ok(out)
+}
+
+pub fn generation(&self) -> u64 {
         self.generation
     }
 

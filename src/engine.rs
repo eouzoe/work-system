@@ -1781,6 +1781,25 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[test]
+    fn open_readonly_segment_dir_without_lock_or_secret() {
+        let dir = tmpdir("readonly-seg");
+        let journal = include_str!("../tests/fixtures/dec13-v2-journal.log");
+        let mut log = crate::mmaplog::MmapLog::open(&dir).unwrap();
+        for line in journal.lines() {
+            log.append(line.as_bytes()).unwrap();
+        }
+        log.sync_key().unwrap();
+        // writer log still alive holding the segment flock; readonly open must not need it
+        let mut engine = Engine::open_readonly(&dir).expect("readonly open over locked segments");
+        assert_eq!(engine.board("141")["tech"].state.as_str(), "ready");
+        assert!(!dir.join("secret").exists(), "readonly open creates no secret");
+        assert!(!dir.join("secret.lock").exists(), "readonly open takes no secret lock file");
+        drop(engine);
+        drop(log);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     fn ratchet_engine_memory(tag: &str) -> Engine {
         let dir = tmpdir(tag);
         let mut engine = Engine::open_memory(&dir, 1_000_000_000).unwrap();
