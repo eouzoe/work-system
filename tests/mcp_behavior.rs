@@ -320,3 +320,21 @@ fn async_prove_failure_visible_in_status() {
     assert!(!status.contains("handed_in"), "failed async prove does not hand in: {status}");
     mcp.shutdown();
 }
+
+#[test]
+fn gate_matrix_matches_tools_list() {
+    let base = tempdir("gate-matrix");
+    let engine_dir = base.join("engine");
+    let work_cwd = base.join("cwd");
+    std::fs::create_dir_all(&work_cwd).unwrap();
+    let mut mcp = Mcp::spawn(&engine_dir, &work_cwd);
+    let listed = mcp.rpc("tools/list", serde_json::json!({}));
+    let tools = listed["result"]["tools"].as_array().expect("tools list array");
+    let listed_names: std::collections::BTreeSet<&str> = tools.iter().filter_map(|t| t["name"].as_str()).collect();
+    let matrix_names: std::collections::BTreeSet<&str> = work_system_rust::orderdef::GATE_MATRIX.iter().map(|r| r.tool).collect();
+    assert_eq!(listed_names, matrix_names, "GATE_MATRIX must diff-clean against tools/list");
+    for row in work_system_rust::orderdef::GATE_MATRIX {
+        assert!(!row.gates.is_empty(), "gate row {} declares no gates", row.tool);
+    }
+    mcp.shutdown();
+}

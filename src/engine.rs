@@ -1345,6 +1345,40 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[test]
+    fn done_stage_refuses_unclassified_said() {
+        let dir = tmpdir("done-said-gate");
+        let mut engine = Engine::open_memory(&dir, 1_000_000_000).unwrap();
+        let plan = Job {
+            command_id: "p1".into(),
+            order: "900".into(),
+            command: Command::Plan(PlanCmd {
+                stage: "s1".into(),
+                line: "feature".into(),
+                run: "true".into(),
+                outcome: "done".into(),
+                conditions: vec![crate::orderdef::ConditionDef { id: "c1".into(), kind: crate::orderdef::ConditionKind::Example { run: "true".into() } }],
+                ..Default::default()
+            }),
+        };
+        assert!(engine.send(plan).unwrap().is_none());
+        let offer = Job { command_id: "o1".into(), order: "900".into(), command: Command::Offer(OfferCmd { stage: "s1".into(), session: "sess-1".into(), pubkey: String::new(), sig: String::new(), intent: None }) };
+        assert!(engine.send(offer).unwrap().is_none());
+        let take = Job { command_id: "t1".into(), order: "900".into(), command: Command::Take(TakeCmd { stage: "s1".into(), session: "sess-1".into(), attempt: 1, pubkey: String::new(), sig: String::new() }) };
+        assert!(engine.send(take).unwrap().is_none());
+        let commit = Job { command_id: "cmt1".into(), order: "900".into(), command: Command::Commit(CommitCmd { stage: "s1".into(), session: "sess-1".into(), attempt: 1, change: "chg-1".into(), pubkey: String::new(), sig: String::new() }) };
+        assert!(engine.send(commit).unwrap().is_none(), "commit accepted");
+        {
+            let state = engine.order_state("900");
+            state.stages.get_mut("s1").unwrap().said.push("deadbeef".into());
+            state.version += 1;
+        }
+        let refused = engine.done_stage("900", "s1").unwrap().expect("done with unclassified said must refuse");
+        assert!(refused.contains("還沒分類"), "said gate named: {refused}");
+        assert_eq!(engine.board("900")["s1"].state.as_str(), "taken", "stage stays taken");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     fn ratchet_engine_memory(tag: &str) -> Engine {
         let dir = tmpdir(tag);
         let mut engine = Engine::open_memory(&dir, 1_000_000_000).unwrap();

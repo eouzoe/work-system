@@ -383,18 +383,24 @@ impl Engine {
     }
 
     pub fn done_stage(&mut self, order: &str, stage: &str) -> Result<Option<String>, KernelError> {
-        let (session, attempt, change) = {
+        let (session, attempt, change, saids) = {
             let board = self.board(order);
             match board.get(stage) {
                 Some(t) => {
                     let Some(change) = t.changes.last().cloned() else {
                         return Ok(Some(Refusal::NoChanges { id: stage.to_string() }.render()));
                     };
-                    (t.owner.clone(), t.attempt, change)
+                    (t.owner.clone(), t.attempt, change, t.said.clone())
                 }
                 None => return Ok(Some(Refusal::StageMissing { stage: stage.to_string() }.render())),
             }
         };
+        // §3e 首列缺口：work_done 不得繞過 said gate 直接交件。
+        for said in &saids {
+            if !self.intent.classified.contains_key(said) {
+                return Ok(Some(Refusal::SaidUnclassified { stage: stage.to_string(), said: said.clone() }.render()));
+            }
+        }
         let command_id = Self::next_command_id();
         let mut command = Command::HandIn(HandInCmd {
             stage: stage.to_string(),

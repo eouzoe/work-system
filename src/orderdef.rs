@@ -441,6 +441,38 @@ pub fn decide_verdict_residual(stage: &str, format: &StageFormat) -> Option<crat
     }
 }
 
+pub struct GateRow {
+    pub tool: &'static str,
+    pub gates: &'static [&'static str],
+}
+
+/// 157 §3e gate 覆蓋枚舉表：每個 MCP 工具必過的閘。純讀工具標 `readonly` 豁免；
+/// 工具增刪/改名必須同 commit 更新本表並回答「過哪幾道閘」。
+pub const GATE_MATRIX: &[GateRow] = &[
+    GateRow { tool: "work_status", gates: &["readonly"] },
+    GateRow { tool: "work_next", gates: &["readonly"] },
+    GateRow { tool: "observe", gates: &["readonly"] },
+    GateRow { tool: "work_doctor", gates: &["readonly"] },
+    GateRow { tool: "work_intent_status", gates: &["readonly"] },
+    GateRow { tool: "micro_list", gates: &["readonly"] },
+    GateRow { tool: "work_init", gates: &["init"] },
+    GateRow { tool: "work_intent_classify", gates: &["intent"] },
+    GateRow { tool: "work_intent_import", gates: &["intent"] },
+    GateRow { tool: "work_plan", gates: &["signature", "said", "format"] },
+    GateRow { tool: "work_offer", gates: &["intent"] },
+    GateRow { tool: "work_take", gates: &["signature", "capability"] },
+    GateRow { tool: "work_prove", gates: &["capability", "evidence-floor", "verdict-residual", "gate-debt"] },
+    GateRow { tool: "work_done", gates: &["capability", "said"] },
+    GateRow { tool: "work_accept", gates: &["signature", "self-accept"] },
+    GateRow { tool: "work_archive", gates: &["replay"] },
+    GateRow { tool: "work_release", gates: &["signature", "capability"] },
+    GateRow { tool: "work_seal", gates: &["signature"] },
+    GateRow { tool: "work_settle", gates: &["signature", "capability", "said", "self-accept", "replay"] },
+    GateRow { tool: "work_checkpoint", gates: &["snapshot"] },
+    GateRow { tool: "micro_create", gates: &["signature", "format", "capability"] },
+    GateRow { tool: "micro_done", gates: &["capability", "evidence-floor"] },
+];
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EvidenceStamp {
     #[serde(default)]
