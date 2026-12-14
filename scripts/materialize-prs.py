@@ -9,7 +9,7 @@ import sys
 import tomllib
 from pathlib import Path
 
-PURGE = [".devenv", ".work-system-rust", "formal/_apalache-out", "target", "JJ-CONFLICT-README"]
+PURGE = [".devenv", ".work-system-rust", "formal/_apalache-out", "target", "JJ-CONFLICT-README", "scripts/__pycache__"]
 DEVPLUS = ("github.event_name == 'pull_request' || github.ref_name == 'dev' "
            "|| github.ref_name == 'nightly' || github.ref_name == 'main'")
 NIGHTLYPLUS = ("github.ref_name == 'nightly' || github.ref_name == 'main' || "
