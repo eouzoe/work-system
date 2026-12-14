@@ -1322,6 +1322,8 @@ mod tests {
                 change_defs: vec![crate::orderdef::ChangeDef { title: "對帳".into(), conditions: vec!["c1".into()] }],
                 stage_kind: Some("verdict".into()),
                 matrix: vec![crate::orderdef::MatrixCell { id: "m1".into(), env: "local".into(), scenario: "replay".into(), expect: "pass".into(), condition: Some("c1".into()) }],
+                verify_envs: vec![crate::orderdef::EnvDecl { cwd_rel: "elsewhere".into(), engine_dir_rel: "engine2".into(), binary: "just".into() }],
+                waivers: vec![crate::orderdef::Waiver { id: "w-env".into(), scope: "env".into(), reason: "同機 harness 無異環境指紋可達，聯署豁免 §3f".into(), signed_by: "accepter-1".into(), at: "2026-12-14".into() }],
                 touches_undeclared: true,
                 ..Default::default()
             }),
