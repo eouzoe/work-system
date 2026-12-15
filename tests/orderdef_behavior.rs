@@ -142,7 +142,7 @@ fn valid_definition_walks_full_lifecycle_and_survives_reopen() {
     let steps: Vec<(&str, Command)> = vec![
         ("p1", Command::Plan(plan)),
         ("o1", Command::Offer(OfferCmd { stage: "s1".into(), session: "sess-1".into(), intent: None , pubkey: String::new(), sig: String::new()})),
-        ("t1", Command::Take(TakeCmd { stage: "s1".into(), session: "sess-1".into(), attempt: 1 , pubkey: String::new(), sig: String::new()})),
+        ("t1", Command::Take(TakeCmd { role: String::new(), stage: "s1".into(), session: "sess-1".into(), attempt: 1 , pubkey: String::new(), sig: String::new()})),
         ("c1", Command::Commit(CommitCmd { stage: "s1".into(), session: "sess-1".into(), attempt: 1, change: "chg-1".into() , pubkey: String::new(), sig: String::new()})),
     ];
     for (id, cmd) in steps {
@@ -196,7 +196,7 @@ fn valid_definition_walks_full_lifecycle_and_survives_reopen() {
 fn offer_take(engine: &mut Engine, order: &str, stage: &str, session: &str, attempt: u32, tag: &str) {
     for (id, cmd) in [
         (format!("o{tag}"), Command::Offer(OfferCmd { stage: stage.into(), session: session.into(), intent: None , pubkey: String::new(), sig: String::new()})),
-        (format!("t{tag}"), Command::Take(TakeCmd { stage: stage.into(), session: session.into(), attempt , pubkey: String::new(), sig: String::new()})),
+        (format!("t{tag}"), Command::Take(TakeCmd { role: String::new(), stage: stage.into(), session: session.into(), attempt , pubkey: String::new(), sig: String::new()})),
     ] {
         let reply = engine.send(job(order, &id, cmd)).expect("step accepted");
         assert!(reply.is_none(), "step {id} accepted, refusal text must be empty: {reply:?}");

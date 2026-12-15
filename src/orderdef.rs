@@ -171,6 +171,10 @@ pub struct StageFormat {
     pub freeze: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub propositions: Vec<PropositionDecl>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty", rename = "orchestraRoles")]
+    pub orchestra_roles: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty", rename = "resourceNeeds")]
+    pub resource_needs: Vec<String>,
 }
 
 /// 命題密封宣告（seal v2）：by condition 宣告覆蓋域、證偽方式與殘餘風險（verdict 段必填）。

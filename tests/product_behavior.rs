@@ -47,7 +47,7 @@ fn planned_engine(dir: &Path) -> Engine {
         session: "sess-1".into(),
         intent: None,
     pubkey: String::new(), sig: String::new()};
-    let take = TakeCmd {
+    let take = TakeCmd { role: String::new(),
         stage: "s1".into(),
         session: "sess-1".into(),
         attempt: 1,
@@ -131,7 +131,7 @@ fn async_prove_hands_in_committed_changes() {
     send("o1", Command::Offer(OfferCmd { stage: "s1".into(), session: "sess-1".into(), intent: None , pubkey: String::new(), sig: String::new()}));
     send(
         "t1",
-        Command::Take(TakeCmd { stage: "s1".into(), session: "sess-1".into(), attempt: 1 , pubkey: String::new(), sig: String::new()}),
+        Command::Take(TakeCmd { role: String::new(), stage: "s1".into(), session: "sess-1".into(), attempt: 1 , pubkey: String::new(), sig: String::new()}),
     );
     send(
         "c1",
@@ -188,7 +188,7 @@ fn async_prove_failure_visible_and_retryable() {
         }),
     );
     send("o1", Command::Offer(OfferCmd { stage: "s1".into(), session: "sess-1".into(), intent: None , pubkey: String::new(), sig: String::new()}));
-    send("t1", Command::Take(TakeCmd { stage: "s1".into(), session: "sess-1".into(), attempt: 1 , pubkey: String::new(), sig: String::new()}));
+    send("t1", Command::Take(TakeCmd { role: String::new(), stage: "s1".into(), session: "sess-1".into(), attempt: 1 , pubkey: String::new(), sig: String::new()}));
     send(
         "c1",
         Command::Commit(CommitCmd {
@@ -256,7 +256,7 @@ fn async_prove_timeout_visible_and_stays_taken() {
         }),
     );
     send("o1", Command::Offer(OfferCmd { stage: "s1".into(), session: "sess-1".into(), intent: None , pubkey: String::new(), sig: String::new()}));
-    send("t1", Command::Take(TakeCmd { stage: "s1".into(), session: "sess-1".into(), attempt: 1 , pubkey: String::new(), sig: String::new()}));
+    send("t1", Command::Take(TakeCmd { role: String::new(), stage: "s1".into(), session: "sess-1".into(), attempt: 1 , pubkey: String::new(), sig: String::new()}));
 
     handle.set_prove_timeout(std::time::Duration::from_secs(1)).expect("set prove timeout");
     let ack = handle.prove_step("900", "s1").expect("prove_step accepted");

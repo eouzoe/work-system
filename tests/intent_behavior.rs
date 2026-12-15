@@ -172,7 +172,7 @@ fn self_hosting_full_loop_through_handle() {
 
     assert!(send("p1", Command::Plan(stage_plan("impl", "bbbb0002"))).is_none());
     assert!(send("o1", Command::Offer(OfferCmd { stage: "impl".into(), session: "worker-1".into(), intent: None , pubkey: String::new(), sig: String::new()})).is_none());
-    assert!(send("t1", Command::Take(TakeCmd { stage: "impl".into(), session: "worker-1".into(), attempt: 1 , pubkey: String::new(), sig: String::new()})).is_none());
+    assert!(send("t1", Command::Take(TakeCmd { role: String::new(), stage: "impl".into(), session: "worker-1".into(), attempt: 1 , pubkey: String::new(), sig: String::new()})).is_none());
     assert!(handle.prove_and_done("boot-1", "impl").expect("prove").is_none(), "prove runs the check and hands in");
     assert_eq!(handle.board("boot-1").expect("board")["impl"].state.as_str(), "handed_in");
     let mut accept_cmd = Command::Accept(AcceptCmd { stage: "impl".into(), session: "judge-1".into(), pubkey: String::new(), sig: String::new() , sealed: Vec::new()});

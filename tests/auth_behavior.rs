@@ -50,7 +50,7 @@ fn offer_cmd(stage: &str, session: &str) -> Command {
 }
 
 fn take_cmd(stage: &str, session: &str, attempt: u32) -> Command {
-    Command::Take(TakeCmd { stage: stage.to_string(), session: session.to_string(), attempt, pubkey: String::new(), sig: String::new() })
+    Command::Take(TakeCmd { role: String::new(), stage: stage.to_string(), session: session.to_string(), attempt, pubkey: String::new(), sig: String::new() })
 }
 
 fn commit_cmd(stage: &str, session: &str, change: &str) -> Command {

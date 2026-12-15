@@ -82,6 +82,12 @@ pub struct WireInput {
     pub expiry_seq: u64,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub propositions: Vec<crate::orderdef::PropositionDecl>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub role: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty", rename = "orchestraRoles")]
+    pub orchestra_roles: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty", rename = "resourceNeeds")]
+    pub resource_needs: Vec<String>,
 }
 
 fn is_zero_u64(v: &u64) -> bool {
@@ -121,6 +127,8 @@ pub struct PlanCmd {
     pub expedite: bool,
     pub freeze: bool,
     pub propositions: Vec<crate::orderdef::PropositionDecl>,
+    pub orchestra_roles: Vec<String>,
+    pub resource_needs: Vec<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -153,6 +161,7 @@ pub struct TakeCmd {
     pub attempt: u32,
     pub pubkey: String,
     pub sig: String,
+    pub role: String,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -403,6 +412,8 @@ impl Command {
                 wire.expedite = c.expedite;
                 wire.freeze = c.freeze;
                 wire.propositions = c.propositions.clone();
+                wire.orchestra_roles = c.orchestra_roles.clone();
+                wire.resource_needs = c.resource_needs.clone();
             }
             Command::Intent(c) => wire.intent_event = Some((*c.event).clone()),
             Command::Accept(c) => {
@@ -417,6 +428,7 @@ impl Command {
                 wire.session = c.session.clone();
                 wire.attempt = c.attempt;
                 wire.pubkey = c.pubkey.clone();
+                wire.role = c.role.clone();
             }
             Command::Refresh(c) => {
                 wire.session = c.session.clone();
@@ -502,10 +514,12 @@ impl Command {
                 expedite: wire.expedite,
                 freeze: wire.freeze,
                 propositions: wire.propositions,
+                orchestra_roles: wire.orchestra_roles,
+                resource_needs: wire.resource_needs,
             }),
             "IntentEvent" => Command::Intent(IntentCmd { event: Box::new(wire.intent_event?) }),
             "OfferStage" => Command::Offer(OfferCmd { stage: wire.stage, session: wire.session, pubkey: wire.pubkey, sig: String::new(), intent: None }),
-            "TakeStage" => Command::Take(TakeCmd { stage: wire.stage, session: wire.session, attempt: wire.attempt, pubkey: wire.pubkey, sig: String::new() }),
+            "TakeStage" => Command::Take(TakeCmd { role: wire.role, stage: wire.stage, session: wire.session, attempt: wire.attempt, pubkey: wire.pubkey, sig: String::new() }),
             "CommitChange" => Command::Commit(CommitCmd { stage: wire.stage, session: wire.session, attempt: wire.attempt, change: wire.change, pubkey: wire.pubkey, sig: String::new() }),
             "RefreshCredential" => Command::Refresh(RefreshCmd { stage: wire.stage, session: wire.session, attempt: wire.attempt, pubkey: wire.pubkey, sig: String::new() }),
             "HandIn" => Command::HandIn(HandInCmd {

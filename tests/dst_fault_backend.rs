@@ -201,7 +201,7 @@ fn issue(
             pubkey: String::new(),
             sig: String::new(),
         }),
-        Step::Take => Command::Take(TakeCmd {
+        Step::Take => Command::Take(TakeCmd { role: String::new(),
             stage: stage.clone(),
             session: SESSION.into(),
             attempt: 1,

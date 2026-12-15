@@ -97,7 +97,7 @@ fn run_seed(seed: u64) {
                     ..Default::default()
                 }),
                 1 => Command::Offer(OfferCmd { stage: stage.clone(), session: session.into(), intent: None , pubkey: String::new(), sig: String::new()}),
-                2 => Command::Take(TakeCmd { stage: stage.clone(), session: session.into(), attempt: 1 , pubkey: String::new(), sig: String::new()}),
+                2 => Command::Take(TakeCmd { role: String::new(), stage: stage.clone(), session: session.into(), attempt: 1 , pubkey: String::new(), sig: String::new()}),
                 3 => Command::Commit(CommitCmd {
                     stage: stage.clone(),
                     session: session.into(),

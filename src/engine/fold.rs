@@ -76,6 +76,8 @@ impl Engine {
             expedite: p.expedite,
             freeze: p.freeze,
             propositions: p.propositions.clone(),
+            orchestra_roles: p.orchestra_roles.clone(),
+            resource_needs: p.resource_needs.clone(),
         }
     }
 
@@ -175,6 +177,8 @@ impl Engine {
                 task.expedite = p.expedite;
                 task.freeze = p.freeze;
                 task.propositions = p.propositions.clone();
+                task.orchestra_roles = p.orchestra_roles.clone();
+                task.resource_needs = p.resource_needs.clone();
                 task.lane_id = crate::orderdef::assign_lane(&p.touches);
                 task.quality_epoch = p.quality_epoch.unwrap_or(0);
                 task.line = p.line.clone();

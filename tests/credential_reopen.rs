@@ -27,7 +27,7 @@ fn release_after_reopen_succeeds() {
     signed("900", "o1", &mut offer);
     let r = engine.send(job("900", "o1", offer)).expect("send");
     assert!(r.is_none(), "offer refused: {r:?}");
-    let mut take = Command::Take(TakeCmd { stage: "s1".into(), session: "sess-1".into(), attempt: 1, pubkey: String::new(), sig: String::new() });
+    let mut take = Command::Take(TakeCmd { role: String::new(), stage: "s1".into(), session: "sess-1".into(), attempt: 1, pubkey: String::new(), sig: String::new() });
     signed("900", "t1", &mut take);
     let r = engine.send(job("900", "t1", take)).expect("send");
     assert!(r.is_none(), "take refused: {r:?}");

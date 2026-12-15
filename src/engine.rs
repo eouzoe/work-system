@@ -719,7 +719,7 @@ mod tests {
         let jobs = vec![
             plan("s1", &[]),
             Job { command_id: "offer1".into(), command: Command::Offer(OfferCmd { stage: "s1".into(), session: "plan-opencode".into(), intent: None , pubkey: String::new(), sig: String::new()}), order: "900".into() },
-            Job { command_id: "take1".into(), command: Command::Take(TakeCmd { stage: "s1".into(), session: "plan-opencode".into(), attempt: 1 , pubkey: String::new(), sig: String::new()}), order: "900".into() },
+            Job { command_id: "take1".into(), command: Command::Take(TakeCmd { role: String::new(), stage: "s1".into(), session: "plan-opencode".into(), attempt: 1 , pubkey: String::new(), sig: String::new()}), order: "900".into() },
             Job { command_id: "commit1".into(), command: Command::Commit(CommitCmd { stage: "s1".into(), session: "plan-opencode".into(), attempt: 1, change: "change-1".into() , pubkey: String::new(), sig: String::new()}), order: "900".into() },
             Job { command_id: "handin1".into(), command: Command::HandIn(HandInCmd { stage: "s1".into(), session: "plan-opencode".into(), attempt: 1, changes: vec![Proven::from_proof("change-1".into())] , pubkey: String::new(), sig: String::new()}), order: "900".into() },
         ];
@@ -741,7 +741,7 @@ mod tests {
     fn dedup_offer_take(engine: &mut Engine, session: &str, attempt: u32, tag: &str) {
         let offer = Job { command_id: format!("o{tag}"), order: "900".into(), command: Command::Offer(OfferCmd { stage: "s1".into(), session: session.into(), intent: None, pubkey: String::new(), sig: String::new() }) };
         assert!(engine.send(offer).unwrap().is_none(), "offer accepted");
-        let take = Job { command_id: format!("t{tag}"), order: "900".into(), command: Command::Take(TakeCmd { stage: "s1".into(), session: session.into(), attempt, pubkey: String::new(), sig: String::new() }) };
+        let take = Job { command_id: format!("t{tag}"), order: "900".into(), command: Command::Take(TakeCmd { role: String::new(), stage: "s1".into(), session: session.into(), attempt, pubkey: String::new(), sig: String::new() }) };
         assert!(engine.send(take).unwrap().is_none(), "take accepted");
     }
 
@@ -1002,7 +1002,7 @@ mod tests {
         assert!(offer_reply.unwrap().is_none());
         let take_reply = handle.send(Job {
             command_id: "t1".into(),
-            command: Command::Take(TakeCmd { stage: "s1".into(), session: "w".into(), attempt: 1 ,
+            command: Command::Take(TakeCmd { role: String::new(), stage: "s1".into(), session: "w".into(), attempt: 1 ,
             pubkey: String::new(),
             sig: String::new(),}),
         
@@ -1057,7 +1057,7 @@ mod tests {
         assert!(engine.send(Job { command_id: "o1".into(), command: Command::Offer(OfferCmd { stage: "s1".into(), session: "w".into(), intent: None ,
             pubkey: String::new(),
             sig: String::new(),}), order: "900".into() }).unwrap().is_none());
-        assert!(engine.send(Job { command_id: "t1".into(), command: Command::Take(TakeCmd { stage: "s1".into(), session: "w".into(), attempt: 1 ,
+        assert!(engine.send(Job { command_id: "t1".into(), command: Command::Take(TakeCmd { role: String::new(), stage: "s1".into(), session: "w".into(), attempt: 1 ,
             pubkey: String::new(),
             sig: String::new(),}), order: "900".into() }).unwrap().is_none());
         let (tx, rx) = std::sync::mpsc::sync_channel(1);
@@ -1116,7 +1116,7 @@ mod tests {
         };
         assert!(engine.send(Job { command_id: "p1".into(), command: Command::Plan(plan), order: "900".into() }).unwrap().is_none());
         assert!(engine.send(Job { command_id: "o1".into(), command: Command::Offer(OfferCmd { stage: "s1".into(), session: "w".into(), intent: None , pubkey: String::new(), sig: String::new()}), order: "900".into() }).unwrap().is_none());
-        assert!(engine.send(Job { command_id: "t1".into(), command: Command::Take(TakeCmd { stage: "s1".into(), session: "w".into(), attempt: 1 , pubkey: String::new(), sig: String::new()}), order: "900".into() }).unwrap().is_none());
+        assert!(engine.send(Job { command_id: "t1".into(), command: Command::Take(TakeCmd { role: String::new(), stage: "s1".into(), session: "w".into(), attempt: 1 , pubkey: String::new(), sig: String::new()}), order: "900".into() }).unwrap().is_none());
         let degrades_before = Engine::landlock_degrade_count();
         let reply = engine.prove_and_done("900", "s1").unwrap();
         // 沙箱建立失敗時產品設計為降級無沙箱執行（degrade 計數增加）；此時阻擋性質不可測，跳過斷言而非誤報失敗。
@@ -1214,7 +1214,7 @@ mod tests {
         };
         assert!(src.send(Job { command_id: "p1".into(), command: Command::Plan(plan), order: "900".into() }).unwrap().is_none());
         assert!(src.send(Job { command_id: "o1".into(), command: Command::Offer(OfferCmd { stage: "s1".into(), session: "w".into(), intent: None , pubkey: String::new(), sig: String::new()}), order: "900".into() }).unwrap().is_none());
-        assert!(src.send(Job { command_id: "t1".into(), command: Command::Take(TakeCmd { stage: "s1".into(), session: "w".into(), attempt: 1 , pubkey: String::new(), sig: String::new()}), order: "900".into() }).unwrap().is_none());
+        assert!(src.send(Job { command_id: "t1".into(), command: Command::Take(TakeCmd { role: String::new(), stage: "s1".into(), session: "w".into(), attempt: 1 , pubkey: String::new(), sig: String::new()}), order: "900".into() }).unwrap().is_none());
         let text = src.journal.as_ref().unwrap().read_all();
         let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
         assert!(lines.len() >= 3, "need at least three chained records");
@@ -1438,7 +1438,7 @@ mod tests {
         assert!(engine.send(verdict_plan).unwrap().is_none(), "verdict plan admitted");
         for (cid, cmd) in [
             ("o-verdict".to_string(), Command::Offer(OfferCmd { stage: "verdict".into(), session: "sess-1".into(), pubkey: String::new(), sig: String::new(), intent: None })),
-            ("t-verdict".to_string(), Command::Take(TakeCmd { stage: "verdict".into(), session: "sess-1".into(), attempt: 1, pubkey: String::new(), sig: String::new() })),
+            ("t-verdict".to_string(), Command::Take(TakeCmd { role: String::new(), stage: "verdict".into(), session: "sess-1".into(), attempt: 1, pubkey: String::new(), sig: String::new() })),
         ] {
             let reply = engine.send(Job { command_id: cid.clone(), order: "900".into(), command: cmd }).unwrap();
             assert!(reply.is_none(), "step {cid} accepted: {reply:?}");
@@ -1473,7 +1473,7 @@ mod tests {
         assert!(engine.send(plan).unwrap().is_none());
         let offer = Job { command_id: "o1".into(), order: "900".into(), command: Command::Offer(OfferCmd { stage: "s1".into(), session: "sess-1".into(), pubkey: String::new(), sig: String::new(), intent: None }) };
         assert!(engine.send(offer).unwrap().is_none());
-        let take = Job { command_id: "t1".into(), order: "900".into(), command: Command::Take(TakeCmd { stage: "s1".into(), session: "sess-1".into(), attempt: 1, pubkey: String::new(), sig: String::new() }) };
+        let take = Job { command_id: "t1".into(), order: "900".into(), command: Command::Take(TakeCmd { role: String::new(), stage: "s1".into(), session: "sess-1".into(), attempt: 1, pubkey: String::new(), sig: String::new() }) };
         assert!(engine.send(take).unwrap().is_none());
         let commit = Job { command_id: "cmt1".into(), order: "900".into(), command: Command::Commit(CommitCmd { stage: "s1".into(), session: "sess-1".into(), attempt: 1, change: "chg-1".into(), pubkey: String::new(), sig: String::new() }) };
         assert!(engine.send(commit).unwrap().is_none(), "commit accepted");
@@ -1594,7 +1594,7 @@ mod tests {
         engine.intent.nodes.get_mut("n2").unwrap().disposition = None;
         for (cid, cmd) in [
             ("o-verdict".to_string(), Command::Offer(OfferCmd { stage: "verdict".into(), session: "sess-1".into(), pubkey: String::new(), sig: String::new(), intent: None })),
-            ("t-verdict".to_string(), Command::Take(TakeCmd { stage: "verdict".into(), session: "sess-1".into(), attempt: 1, pubkey: String::new(), sig: String::new() })),
+            ("t-verdict".to_string(), Command::Take(TakeCmd { role: String::new(), stage: "verdict".into(), session: "sess-1".into(), attempt: 1, pubkey: String::new(), sig: String::new() })),
         ] {
             let reply = engine.send(Job { command_id: cid.clone(), order: "900".into(), command: cmd }).unwrap();
             assert!(reply.is_none(), "step {cid} accepted: {reply:?}");
@@ -1715,7 +1715,7 @@ mod tests {
         assert_eq!(engine.board("900")["s1"].priority, crate::orderdef::PriorityClass::P0);
         for (cid, cmd) in [
             ("o1".to_string(), Command::Offer(OfferCmd { stage: "s1".into(), session: "sess-1".into(), pubkey: String::new(), sig: String::new(), intent: None })),
-            ("t1".to_string(), Command::Take(TakeCmd { stage: "s1".into(), session: "sess-1".into(), attempt: 1, pubkey: String::new(), sig: String::new() })),
+            ("t1".to_string(), Command::Take(TakeCmd { role: String::new(), stage: "s1".into(), session: "sess-1".into(), attempt: 1, pubkey: String::new(), sig: String::new() })),
         ] {
             assert!(engine.send(Job { command_id: cid, order: "900".into(), command: cmd }).unwrap().is_none());
         }
@@ -1775,7 +1775,7 @@ mod tests {
         // archive s1 -> quota frees -> s3 promoted.
         for (cid, cmd) in [
             ("o1".to_string(), Command::Offer(OfferCmd { stage: "s1".into(), session: "sess-1".into(), pubkey: String::new(), sig: String::new(), intent: None })),
-            ("t1".to_string(), Command::Take(TakeCmd { stage: "s1".into(), session: "sess-1".into(), attempt: 1, pubkey: String::new(), sig: String::new() })),
+            ("t1".to_string(), Command::Take(TakeCmd { role: String::new(), stage: "s1".into(), session: "sess-1".into(), attempt: 1, pubkey: String::new(), sig: String::new() })),
             ("cm1".to_string(), Command::Commit(CommitCmd { stage: "s1".into(), session: "sess-1".into(), attempt: 1, change: "chg-1".into(), pubkey: String::new(), sig: String::new() })),
         ] {
             let reply = engine.send(Job { command_id: cid.clone(), order: "900".into(), command: cmd }).unwrap();
@@ -1862,7 +1862,7 @@ mod tests {
             assert!(engine.send(plan).unwrap().is_none());
             for (suffix, cmd) in [
                 ("o", Command::Offer(OfferCmd { stage: stage.into(), session: "sess-1".into(), pubkey: String::new(), sig: String::new(), intent: None })),
-                ("t", Command::Take(TakeCmd { stage: stage.into(), session: "sess-1".into(), attempt: 1, pubkey: String::new(), sig: String::new() })),
+                ("t", Command::Take(TakeCmd { role: String::new(), stage: stage.into(), session: "sess-1".into(), attempt: 1, pubkey: String::new(), sig: String::new() })),
             ] {
                 let reply = engine.send(Job { command_id: format!("{cid}-{suffix}"), order: order.into(), command: cmd }).unwrap();
                 assert!(reply.is_none(), "{cid}-{suffix}: {reply:?}");
@@ -1938,7 +1938,7 @@ mod tests {
         assert!(engine.stats().3.contains("quality-exempt=1"), "exempt count visible in stats: {}", engine.stats().3);
         for (cid, cmd) in [
             ("o-v".to_string(), Command::Offer(OfferCmd { stage: "verdict".into(), session: "sess-1".into(), pubkey: String::new(), sig: String::new(), intent: None })),
-            ("t-v".to_string(), Command::Take(TakeCmd { stage: "verdict".into(), session: "sess-1".into(), attempt: 1, pubkey: String::new(), sig: String::new() })),
+            ("t-v".to_string(), Command::Take(TakeCmd { role: String::new(), stage: "verdict".into(), session: "sess-1".into(), attempt: 1, pubkey: String::new(), sig: String::new() })),
         ] {
             assert!(engine.send(Job { command_id: cid.clone(), order: "900".into(), command: cmd }).unwrap().is_none(), "{cid}");
         }
@@ -1980,7 +1980,7 @@ mod tests {
             }
             let offer = Job { command_id: format!("o-{order}"), order: order.into(), command: Command::Offer(OfferCmd { stage: "impl".into(), session: "sess-1".into(), pubkey: String::new(), sig: String::new(), intent: None }) };
             assert!(engine.send(offer).unwrap().is_none(), "offer {order}");
-            let take = Job { command_id: format!("t-{order}"), order: order.into(), command: Command::Take(TakeCmd { stage: "impl".into(), session: "sess-1".into(), attempt: 1, pubkey: String::new(), sig: String::new() }) };
+            let take = Job { command_id: format!("t-{order}"), order: order.into(), command: Command::Take(TakeCmd { role: String::new(), stage: "impl".into(), session: "sess-1".into(), attempt: 1, pubkey: String::new(), sig: String::new() }) };
             engine.send(take).unwrap()
         }
         let dir = tmpdir("contract-first");
@@ -2000,7 +2000,7 @@ mod tests {
             task.owner = String::new();
             state.version += 1;
         }
-        let take905 = Job { command_id: "t-905b".into(), order: "905".into(), command: Command::Take(TakeCmd { stage: "impl".into(), session: "sess-1".into(), attempt: 2, pubkey: String::new(), sig: String::new() }) };
+        let take905 = Job { command_id: "t-905b".into(), order: "905".into(), command: Command::Take(TakeCmd { role: String::new(), stage: "impl".into(), session: "sess-1".into(), attempt: 2, pubkey: String::new(), sig: String::new() }) };
         let refused905 = engine.send(take905).unwrap().expect("take gate must refuse when formal deliverable removed post-plan");
         assert!(refused905.contains("contract-first"), "take refusal names contract-first: {refused905}");
         let _ = std::fs::remove_dir_all(&dir);
@@ -2033,7 +2033,7 @@ mod tests {
         assert!(engine.send(plan_impl).unwrap().is_none(), "impl plan admitted");
         for (cid, cmd) in [
             ("o-impl".to_string(), Command::Offer(OfferCmd { stage: "impl".into(), session: "sess-1".into(), pubkey: String::new(), sig: String::new(), intent: None })),
-            ("t-impl".to_string(), Command::Take(TakeCmd { stage: "impl".into(), session: "sess-1".into(), attempt: 1, pubkey: String::new(), sig: String::new() })),
+            ("t-impl".to_string(), Command::Take(TakeCmd { role: String::new(), stage: "impl".into(), session: "sess-1".into(), attempt: 1, pubkey: String::new(), sig: String::new() })),
         ] {
             assert!(engine.send(Job { command_id: cid.clone(), order: "900".into(), command: cmd }).unwrap().is_none(), "{cid}");
         }
@@ -2065,11 +2065,11 @@ mod tests {
         let offer_v = Job { command_id: "o-v2".into(), order: "900".into(), command: Command::Offer(OfferCmd { stage: "verdict".into(), session: "sess-2".into(), pubkey: String::new(), sig: String::new(), intent: None }) };
         let offer_reply = engine.send(offer_v).unwrap();
         assert!(offer_reply.is_none(), "verdict offer: {offer_reply:?}");
-        let take_same = Job { command_id: "t-v-same".into(), order: "900".into(), command: Command::Take(TakeCmd { stage: "verdict".into(), session: "sess-1".into(), attempt: 1, pubkey: String::new(), sig: String::new() }) };
+        let take_same = Job { command_id: "t-v-same".into(), order: "900".into(), command: Command::Take(TakeCmd { role: String::new(), stage: "verdict".into(), session: "sess-1".into(), attempt: 1, pubkey: String::new(), sig: String::new() }) };
         let refused = engine.send(take_same).unwrap().expect("impl author must be refused at verdict take");
         assert!(refused.contains("impl 作者"), "judge independence named: {refused}");
         let judge_seed = engine.session_seed("sess-2").expect("derived seed for sess-2");
-        let mut take_other_cmd = Command::Take(TakeCmd { stage: "verdict".into(), session: "sess-2".into(), attempt: 1, pubkey: String::new(), sig: String::new() });
+        let mut take_other_cmd = Command::Take(TakeCmd { role: String::new(), stage: "verdict".into(), session: "sess-2".into(), attempt: 1, pubkey: String::new(), sig: String::new() });
         apply_command_signature(&judge_seed, "t-v-other", "900", &mut take_other_cmd);
         let take_other = Job { command_id: "t-v-other".into(), order: "900".into(), command: take_other_cmd };
         let take_other_reply = engine.send(take_other).unwrap();
@@ -2122,7 +2122,7 @@ mod tests {
         assert!(engine.send(plan).unwrap().is_none(), "plan admitted");
         for (cid, cmd) in [
             ("o-1".to_string(), Command::Offer(OfferCmd { stage: "impl".into(), session: "sess-1".into(), pubkey: String::new(), sig: String::new(), intent: None })),
-            ("t-1".to_string(), Command::Take(TakeCmd { stage: "impl".into(), session: "sess-1".into(), attempt: 1, pubkey: String::new(), sig: String::new() })),
+            ("t-1".to_string(), Command::Take(TakeCmd { role: String::new(), stage: "impl".into(), session: "sess-1".into(), attempt: 1, pubkey: String::new(), sig: String::new() })),
         ] {
             assert!(engine.send(Job { command_id: cid.clone(), order: "900".into(), command: cmd }).unwrap().is_none(), "{cid}");
         }
@@ -2289,7 +2289,7 @@ mod tests {
         let take = Job {
             command_id: format!("t{tag}"),
             order: "900".into(),
-            command: Command::Take(TakeCmd { stage: "s1".into(), session: "sess-1".into(), attempt, pubkey: String::new(), sig: String::new() }),
+            command: Command::Take(TakeCmd { role: String::new(), stage: "s1".into(), session: "sess-1".into(), attempt, pubkey: String::new(), sig: String::new() }),
         };
         assert!(engine.send(take).unwrap().is_none(), "take accepted");
     }
@@ -2348,7 +2348,7 @@ mod tests {
         let take2 = Job {
             command_id: "t2".into(),
             order: "900".into(),
-            command: Command::Take(TakeCmd { stage: "s1".into(), session: "sess-1".into(), attempt: 2, pubkey: String::new(), sig: String::new() }),
+            command: Command::Take(TakeCmd { role: String::new(), stage: "s1".into(), session: "sess-1".into(), attempt: 2, pubkey: String::new(), sig: String::new() }),
         };
         let reply = engine.send(take2).unwrap();
         assert!(reply.is_none(), "retake after release snapshots a fresh baseline, reply: {reply:?}");
@@ -2380,7 +2380,7 @@ mod tests {
         let take = Job {
             command_id: "t1".into(),
             order: "900".into(),
-            command: Command::Take(TakeCmd { stage: "s1".into(), session: "sess-1".into(), attempt: 1, pubkey: String::new(), sig: String::new() }),
+            command: Command::Take(TakeCmd { role: String::new(), stage: "s1".into(), session: "sess-1".into(), attempt: 1, pubkey: String::new(), sig: String::new() }),
         };
         let reply = engine.send(take).unwrap();
         std::fs::set_permissions(&ws, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -2592,7 +2592,7 @@ mod tests {
         let mut offer_cmd = Command::Offer(OfferCmd { stage: "s1".into(), session: "sess-1".into(), pubkey: pubkey.clone(), sig: String::new(), intent: None });
         engine.sign_with_session_seed("sess-1", "o1", "900", &mut offer_cmd);
         assert!(engine.send(Job { command_id: "o1".into(), order: "900".into(), command: offer_cmd }).unwrap().is_none(), "signed offer accepted");
-        let mut take_cmd = Command::Take(TakeCmd { stage: "s1".into(), session: "sess-1".into(), attempt: 1, pubkey: pubkey.clone(), sig: String::new() });
+        let mut take_cmd = Command::Take(TakeCmd { role: String::new(), stage: "s1".into(), session: "sess-1".into(), attempt: 1, pubkey: pubkey.clone(), sig: String::new() });
         engine.sign_with_session_seed("sess-1", "t1", "900", &mut take_cmd);
         assert!(engine.send(Job { command_id: "t1".into(), order: "900".into(), command: take_cmd }).unwrap().is_none(), "signed take accepted");
         engine.checkpoint().unwrap();
@@ -2777,7 +2777,7 @@ mod tests {
     fn gatekill_take(engine: &mut Engine, stage: &str, session: &str) {
         for (cid, cmd) in [
             (format!("o-{stage}"), Command::Offer(OfferCmd { stage: stage.into(), session: session.into(), pubkey: String::new(), sig: String::new(), intent: None })),
-            (format!("t-{stage}"), Command::Take(TakeCmd { stage: stage.into(), session: session.into(), attempt: 1, pubkey: String::new(), sig: String::new() })),
+            (format!("t-{stage}"), Command::Take(TakeCmd { role: String::new(), stage: stage.into(), session: session.into(), attempt: 1, pubkey: String::new(), sig: String::new() })),
         ] {
             let r = engine.send(Job { command_id: cid.clone(), order: "900".into(), command: cmd }).unwrap();
             assert!(r.is_none(), "{cid}: {r:?}");
@@ -2961,7 +2961,7 @@ mod tests {
             assert!(r.is_none(), "offer {stage}: {r:?}");
         };
         let take = |engine: &mut Engine, stage: &str| {
-            engine.send(Job { command_id: format!("t-{stage}"), order: "900".into(), command: Command::Take(TakeCmd { stage: stage.into(), session: "sess-a".into(), attempt: 1, pubkey: String::new(), sig: String::new() }) }).unwrap()
+            engine.send(Job { command_id: format!("t-{stage}"), order: "900".into(), command: Command::Take(TakeCmd { role: String::new(), stage: stage.into(), session: "sess-a".into(), attempt: 1, pubkey: String::new(), sig: String::new() }) }).unwrap()
         };
         offer(&mut engine, "e1");
         offer(&mut engine, "e2");
@@ -3121,7 +3121,7 @@ mod tests {
             let offer = Job { command_id: "o-v".into(), order: "900".into(), command: Command::Offer(OfferCmd { stage: "verdict".into(), session: "sess-2".into(), pubkey: String::new(), sig: String::new(), intent: None }) };
             assert!(engine.send(offer).unwrap().is_none());
             let seed = engine.session_seed("sess-2").expect("judge seed");
-            let mut take_cmd = Command::Take(TakeCmd { stage: "verdict".into(), session: "sess-2".into(), attempt: 1, pubkey: String::new(), sig: String::new() });
+            let mut take_cmd = Command::Take(TakeCmd { role: String::new(), stage: "verdict".into(), session: "sess-2".into(), attempt: 1, pubkey: String::new(), sig: String::new() });
             apply_command_signature(&seed, "t-v", "900", &mut take_cmd);
             let r = engine.send(Job { command_id: "t-v".into(), order: "900".into(), command: take_cmd }).unwrap();
             assert!(r.is_none(), "judge takes verdict: {r:?}");
@@ -3163,6 +3163,29 @@ mod tests {
         }
         let expired = engine.settle_as("900", "verdict", "sess-1").unwrap().expect("expired seal refused");
         assert!(expired.contains("已過期"), "expiry named: {expired}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn orchestra_role_gate_and_resource_stats() {
+        let dir = tmpdir("orchestra-roles");
+        let mut engine = Engine::open_memory(&dir, 1_000_000_000).unwrap();
+        let mut p = gatekill_plan("p1", "s1");
+        if let Command::Plan(pc) = &mut p.command {
+            pc.orchestra_roles = vec!["verifier".into(), "engineer".into()];
+            pc.resource_needs = vec!["gpu".into(), "net".into()];
+        }
+        assert!(engine.send(p).unwrap().is_none());
+        let offer = Job { command_id: "o1".into(), order: "900".into(), command: Command::Offer(OfferCmd { stage: "s1".into(), session: "sess-a".into(), pubkey: String::new(), sig: String::new(), intent: None }) };
+        assert!(engine.send(offer).unwrap().is_none());
+        let wrong_role = engine.send(Job { command_id: "t-wrong".into(), order: "900".into(), command: Command::Take(TakeCmd { role: "viewer".into(), stage: "s1".into(), session: "sess-a".into(), attempt: 1, pubkey: String::new(), sig: String::new() }) }).unwrap();
+        let refused = wrong_role.expect("undeclared role refused");
+        assert!(refused.contains("orchestra 角色未宣告"), "role named: {refused}");
+        let no_role = engine.send(Job { command_id: "t-none".into(), order: "900".into(), command: Command::Take(TakeCmd { role: String::new(), stage: "s1".into(), session: "sess-a".into(), attempt: 1, pubkey: String::new(), sig: String::new() }) }).unwrap();
+        assert!(no_role.expect("role claim required when roles declared").contains("orchestra"), "empty role refused");
+        let ok = engine.send(Job { command_id: "t-ok".into(), order: "900".into(), command: Command::Take(TakeCmd { role: "engineer".into(), stage: "s1".into(), session: "sess-a".into(), attempt: 1, pubkey: String::new(), sig: String::new() }) }).unwrap();
+        assert!(ok.is_none(), "declared role takes: {ok:?}");
+        assert!(engine.stats().3.contains("resources=gpu,net"), "taken resources registered in stats: {}", engine.stats().3);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

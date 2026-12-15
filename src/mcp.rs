@@ -24,6 +24,8 @@ struct OrderStageSession {
     order: String,
     stage: String,
     session: String,
+    #[serde(default)]
+    role: String,
 }
 #[derive(Deserialize, JsonSchema)]
 struct OfferParams {
@@ -867,6 +869,7 @@ impl WorkServer {
             p.project.as_deref(),
             &p.order,
             Command::Take(TakeCmd {
+                role: p.role.clone(),
                 stage: p.stage.clone(),
                 session: p.session.clone(),
                 attempt,
@@ -1115,6 +1118,7 @@ impl WorkServer {
             stage: p.slug.clone(),
             session,
             project: None,
+            role: String::new(),
         }));
         if taken.starts_with("taken") {
             format!("micro {} taken ({})", p.slug, p.said)

@@ -97,6 +97,19 @@ impl Engine {
         if let Some(reason) = self.gate_expedite_take(job)? {
             return Ok(Some(reason));
         }
+        if let Command::Take(c) = &job.command {
+            let board = self.board(&job.order);
+            if let Some(t) = board.get(&c.stage)
+                && !t.orchestra_roles.is_empty()
+                && !t.orchestra_roles.iter().any(|r| r == &c.role)
+            {
+                let refusal = Refusal::FormatInvalid { stage: c.stage.clone(), reasons: format!("orchestra 角色未宣告（宣告角色：{}），請以宣告角色接單", t.orchestra_roles.join(",")) };
+                let rendered = refusal.render();
+                let state = self.order_state(&job.order);
+                state.dedup.insert(job.command_id.clone(), DedupEntry { outcome: Some(rendered.clone()), stage: Some(job.command.stage().to_string()) });
+                return Ok(Some(rendered));
+            }
+        }
         if let Some(reason) = self.gate_plan_quality(job)? {
             return Ok(Some(reason));
         }
@@ -802,6 +815,19 @@ impl Engine {
         if expedite_active {
             let note = "expedite_active=1 main_paused=1";
             err = if err.is_empty() { note.to_string() } else { format!("{err} {note}") };
+        }
+        let mut taken_resources: Vec<String> = self
+            .orders
+            .values()
+            .flat_map(|s| s.stages.values())
+            .filter(|t| t.state == crate::transitions::TaskState::Taken)
+            .flat_map(|t| t.resource_needs.iter().cloned())
+            .collect();
+        taken_resources.sort();
+        taken_resources.dedup();
+        if !taken_resources.is_empty() {
+            let note = format!("resources={}", taken_resources.join(","));
+            err = if err.is_empty() { note } else { format!("{err} {note}") };
         }
         (self.seq, self.orders.len(), stages, err)
     }

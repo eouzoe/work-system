@@ -186,7 +186,7 @@ fn bench1000(base: &str) {
         let jobs = [
             Job { command_id: format!("p{i}"), command: Command::Plan(PlanCmd { stage: stage.clone(), line: "feature".into(), run: "cargo test".into(), outcome: "bench".into(), ..Default::default() }), order: "900".into() },
             Job { command_id: format!("o{i}"), command: Command::Offer(OfferCmd { stage: stage.clone(), session: session.clone(), intent: None , pubkey: String::new(), sig: String::new()}), order: "900".into() },
-            Job { command_id: format!("t{i}"), command: Command::Take(TakeCmd { stage: stage.clone(), session: session.clone(), attempt: 1 , pubkey: String::new(), sig: String::new()}), order: "900".into() },
+            Job { command_id: format!("t{i}"), command: Command::Take(TakeCmd { role: String::new(), stage: stage.clone(), session: session.clone(), attempt: 1 , pubkey: String::new(), sig: String::new()}), order: "900".into() },
             Job { command_id: format!("c{i}"), command: Command::Commit(CommitCmd { stage: stage.clone(), session: session.clone(), attempt: 1, change: "change-1".into() , pubkey: String::new(), sig: String::new()}), order: "900".into() },
             Job { command_id: format!("h{i}"), command: Command::HandIn(HandInCmd { stage: stage.clone(), session: session.clone(), attempt: 1, changes: vec![engine.mint_proven("change-1".into())] , pubkey: String::new(), sig: String::new()}), order: "900".into() },
         ];
@@ -362,7 +362,7 @@ fn perflong(dir: &str) {
     engine
         .send(Job {
             command_id: "t".into(),
-            command: Command::Take(TakeCmd { stage: "long".into(), session: "bench".into(), attempt: 1 , pubkey: String::new(), sig: String::new()}),
+            command: Command::Take(TakeCmd { role: String::new(), stage: "long".into(), session: "bench".into(), attempt: 1 , pubkey: String::new(), sig: String::new()}),
             order: "perf".into(),
         })
         .unwrap();

@@ -152,7 +152,7 @@ fn long_dependency_chain_walks_to_archive() {
         let stage = format!("s{i}");
         for (id, cmd) in [
             (format!("o{i}"), Command::Offer(OfferCmd { stage: stage.clone(), session: "w".into(), intent: None , pubkey: String::new(), sig: String::new()})),
-            (format!("t{i}"), Command::Take(TakeCmd { stage: stage.clone(), session: "w".into(), attempt: 1 , pubkey: String::new(), sig: String::new()})),
+            (format!("t{i}"), Command::Take(TakeCmd { role: String::new(), stage: stage.clone(), session: "w".into(), attempt: 1 , pubkey: String::new(), sig: String::new()})),
         ] {
             let reply = engine.send(job("900", &id, cmd)).expect("step accepted");
             assert!(reply.is_none(), "step {id} accepted, refusal text must be empty: {reply:?}");
