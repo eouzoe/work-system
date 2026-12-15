@@ -8,6 +8,8 @@ on:
       - "dev"
       - "nightly"
       - "main"
+    tags:
+      - "v*"
   pull_request:
     branches:
       - "dev"
@@ -41,8 +43,8 @@ jobs:
         with:
           components: clippy, rustfmt
       - uses: Swatinem/rust-cache@v2
-      - run: cargo test
-      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo test --locked
+      - run: cargo clippy --locked --all-targets -- -D warnings
 
   formal-check:
     runs-on: ubuntu-latest
@@ -433,3 +435,296 @@ jobs:
               -cf - . | tar -xf - -C "$COPY"
           test ! -e "$COPY/target"
           cargo test --manifest-path "$COPY/Cargo.toml"
+
+  supply-chain:
+    runs-on: ubuntu-latest
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
+        with:
+          toolchain: "1.100.0"
+      - name: Reproducible environment (SOURCE_DATE_EPOCH + path remap)
+        run: |
+          set -eu
+          SDE="$(git log -1 --format=%ct)"
+          echo "SOURCE_DATE_EPOCH=$SDE" >> "$GITHUB_ENV"
+          CARGO_HOME_DIR="${CARGO_HOME:-$HOME/.cargo}"
+          echo "RUSTFLAGS=--remap-path-prefix=$PWD=. --remap-path-prefix=$CARGO_HOME_DIR=." >> "$GITHUB_ENV"
+          echo "CARGO_INCREMENTAL=false" >> "$GITHUB_ENV"
+          echo "release sha=$(git rev-parse HEAD) source_date_epoch=$SDE"
+      - name: Build twice and compare digests
+        run: |
+          set -eu
+          cargo build --release --locked --bin work-system-rust
+          cp target/release/work-system-rust "$RUNNER_TEMP/build1.bin"
+          COPY="$RUNNER_TEMP/ws-repro-copy"
+          mkdir -p "$COPY"
+          tar --exclude='./target' -cf - . | tar -xf - -C "$COPY"
+          (
+            cd "$COPY"
+            CARGO_TARGET_DIR="$RUNNER_TEMP/build2-target" \
+            RUSTFLAGS="--remap-path-prefix=$COPY=. --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=." \
+            CARGO_INCREMENTAL=false \
+            cargo build --release --locked --bin work-system-rust
+          )
+          H1="$(sha256sum "$RUNNER_TEMP/build1.bin" | awk '{print $1}')"
+          H2="$(sha256sum "$RUNNER_TEMP/build2-target/release/work-system-rust" | awk '{print $1}')"
+          echo "build1 sha256=$H1"
+          echo "build2 sha256=$H2"
+          test "$H1" = "$H2"
+          mkdir -p dist
+          cp target/release/work-system-rust dist/work-system-rust
+      - name: Generate SBOM (SPDX + CycloneDX from Cargo.lock)
+        run: |
+          set -eu
+          mkdir -p dist
+          python3 - <<'PYEOF'
+          #!/usr/bin/env python3
+          # 172 impl SBOM generator: Cargo.lock -> SPDX 2.3 JSON + CycloneDX 1.6 JSON.
+          # Authority: Cargo.lock complete lockfile (incl. dev deps). Root package is the
+          # product itself (excluded from components, present as metadata/DESCRIBES).
+          # Deterministic: timestamps derive from SOURCE_DATE_EPOCH, output sorted.
+          import hashlib
+          import json
+          import os
+          import re
+          import sys
+          import uuid
+          from datetime import datetime, timezone
+
+
+          def parse_lock(path):
+              text = open(path, encoding="utf-8").read()
+              pkgs = []
+              for block in text.split("[[package]]")[1:]:
+                  def field(name):
+                      m = re.search(rf'^{name} = "(.*)"$', block, re.M)
+                      return m.group(1) if m else None
+                  deps = []
+                  m = re.search(r"^dependencies = \[(.*?)^\]", block, re.M | re.S)
+                  if m:
+                      deps = re.findall(r'"([^"]+)"', m.group(1))
+                  pkgs.append({
+                      "name": field("name"), "version": field("version"),
+                      "source": field("source"), "checksum": field("checksum"),
+                      "dependencies": deps,
+                  })
+              return pkgs
+
+
+          def root_name(cargo_toml_path):
+              section = ""
+              for line in open(cargo_toml_path, encoding="utf-8"):
+                  s = line.strip()
+                  if s.startswith("["):
+                      section = s.strip("[]").strip()
+                  elif section == "package" and s.startswith("name"):
+                      m = re.search(r'"([^"]+)"', s)
+                      if m:
+                          return m.group(1)
+              return None
+
+
+          def main():
+              lock_path = os.environ.get("SBOM_LOCK", "Cargo.lock")
+              spdx_out = os.environ.get("SBOM_SPDX_OUT", "dist/sbom.spdx.json")
+              cdx_out = os.environ.get("SBOM_CDX_OUT", "dist/sbom.cdx.json")
+              git_sha = os.environ.get("GITHUB_SHA", "unknown")
+              repo = os.environ.get("GITHUB_REPOSITORY", "local/work-system-rust")
+              sde = int(os.environ.get("SOURCE_DATE_EPOCH", "0") or 0)
+              created = datetime.fromtimestamp(sde, tz=timezone.utc).isoformat().replace("+00:00", "Z")
+
+              pkgs = parse_lock(lock_path)
+              root = root_name("Cargo.toml")
+              roots = [p for p in pkgs if p["name"] == root]
+              if not roots:
+                  print(f"root package {root!r} not in lockfile", file=sys.stderr)
+                  return 1
+              root_pkg = roots[0]
+              comps = sorted([p for p in pkgs if p["name"] != root],
+                             key=lambda p: (p["name"], p["version"]))
+
+              def purl(p):
+                  return f"pkg:cargo/{p['name'].lower()}@{p['version']}"
+
+              def spdx_id(p):
+                  clean = re.sub(r"[^A-Za-z0-9.\-]", "-", f"{p['name']}-{p['version']}")
+                  return f"SPDXRef-Package-{clean}"
+
+              def download_location(p):
+                  src = p["source"] or ""
+                  if src.startswith("registry+https://github.com/rust-lang/crates.io-index"):
+                      return f"https://crates.io/crates/{p['name']}/{p['version']}"
+                  return "NOASSERTION"
+
+              by_name_ver = {(p["name"], p["version"]): p for p in pkgs}
+              by_name = {}
+              for p in pkgs:
+                  by_name.setdefault(p["name"], []).append(p)
+              unresolved = []
+
+              def resolve(dep_entry):
+                  toks = dep_entry.split()
+                  name = toks[0]
+                  ver = toks[1] if len(toks) > 1 and re.match(r"^\d", toks[1]) else None
+                  if ver:
+                      hit = by_name_ver.get((name, ver))
+                      return [hit] if hit else []
+                  return list(by_name.get(name, []))
+
+              def dep_links(p):
+                  out = []
+                  for entry in p["dependencies"]:
+                      hits = resolve(entry)
+                      if not hits:
+                          unresolved.append(f"{p['name']}: {entry}")
+                      out.extend(hits)
+                  return out
+
+              # --- SPDX 2.3 ---
+              spdx_pkgs = []
+              root_id = "SPDXRef-RootPackage"
+              rp = {
+                  "name": root_pkg["name"], "SPDXID": root_id,
+                  "versionInfo": root_pkg["version"],
+                  "downloadLocation": "NOASSERTION", "filesAnalyzed": False,
+                  "externalRefs": [{
+                      "referenceCategory": "PACKAGE-MANAGER", "referenceType": "purl",
+                      "referenceLocator": purl(root_pkg),
+                  }],
+              }
+              if root_pkg["checksum"]:
+                  rp["checksums"] = [{"algorithm": "SHA256", "checksumValue": root_pkg["checksum"]}]
+              spdx_pkgs.append(rp)
+              rels = [{"spdxElementId": "SPDXRef-DOCUMENT", "relatedSpdxElement": root_id,
+                       "relationshipType": "DESCRIBES"}]
+              for tgt in dep_links(root_pkg):
+                  if tgt["name"] != root:
+                      rels.append({"spdxElementId": root_id, "relatedSpdxElement": spdx_id(tgt),
+                                   "relationshipType": "DEPENDS_ON"})
+              for p in comps:
+                  entry = {
+                      "name": p["name"], "SPDXID": spdx_id(p), "versionInfo": p["version"],
+                      "downloadLocation": download_location(p), "filesAnalyzed": False,
+                      "externalRefs": [{
+                          "referenceCategory": "PACKAGE-MANAGER", "referenceType": "purl",
+                          "referenceLocator": purl(p),
+                      }],
+                  }
+                  if p["checksum"]:
+                      entry["checksums"] = [{"algorithm": "SHA256", "checksumValue": p["checksum"]}]
+                  spdx_pkgs.append(entry)
+                  for tgt in dep_links(p):
+                      if tgt["name"] != root:
+                          rels.append({"spdxElementId": spdx_id(p),
+                                       "relatedSpdxElement": spdx_id(tgt),
+                                       "relationshipType": "DEPENDS_ON"})
+              lock_digest = hashlib.sha256(open(lock_path, "rb").read()).hexdigest()
+              spdx_doc = {
+                  "spdxVersion": "SPDX-2.3", "dataLicense": "CC0-1.0",
+                  "SPDXID": "SPDXRef-DOCUMENT",
+                  "name": f"{root}-{git_sha[:12]}",
+                  "documentNamespace": f"https://github.com/{repo}/sbom/{lock_digest[:16]}",
+                  "creationInfo": {
+                      "created": created,
+                      "creators": ["Tool: cargo-lock-sbom (172 impl inline generator)"],
+                  },
+                  "documentComment": "Authority: Cargo.lock (complete lockfile incl. dev dependencies). "
+                                     "Root package is the product itself. Deterministic from SOURCE_DATE_EPOCH.",
+                  "packages": spdx_pkgs,
+                  "relationships": rels,
+              }
+
+              # --- CycloneDX 1.6 ---
+              cdx_comps = []
+              for p in comps:
+                  c = {"type": "library", "name": p["name"], "version": p["version"],
+                       "bom-ref": purl(p), "purl": purl(p)}
+                  if p["checksum"]:
+                      c["hashes"] = [{"alg": "SHA-256", "content": p["checksum"]}]
+                  cdx_comps.append(c)
+              cdx_deps = []
+              root_link = [purl(t) for t in dep_links(root_pkg) if t["name"] != root]
+              if root_link:
+                  cdx_deps.append({"ref": purl(root_pkg), "dependsOn": sorted(set(root_link))})
+              for p in comps:
+                  links = sorted({purl(t) for t in dep_links(p) if t["name"] != root})
+                  if links:
+                      cdx_deps.append({"ref": purl(p), "dependsOn": links})
+              cdx_doc = {
+                  "bomFormat": "CycloneDX", "specVersion": "1.6",
+                  "serialNumber": "urn:uuid:" + str(uuid.uuid5(
+                      uuid.NAMESPACE_URL, f"{git_sha}:{lock_digest}")),
+                  "version": 1,
+                  "metadata": {
+                      "timestamp": created,
+                      "tools": [{"vendor": "work-system-rust", "name": "cargo-lock-sbom", "version": "1.0.0"}],
+                      "component": {
+                          "type": "application", "name": root_pkg["name"],
+                          "version": root_pkg["version"], "bom-ref": purl(root_pkg),
+                          "purl": purl(root_pkg),
+                      },
+                  },
+                  "components": cdx_comps,
+                  "dependencies": cdx_deps,
+              }
+
+              # --- reconciliation vs lockfile ---
+              errors = []
+              if len({purl(p) for p in comps}) != len(comps):
+                  errors.append("duplicate component purls")
+              if len(spdx_pkgs) != len(pkgs):
+                  errors.append(f"spdx packages {len(spdx_pkgs)} != lock packages {len(pkgs)}")
+              if len(cdx_comps) != len(comps):
+                  errors.append(f"cdx components {len(cdx_comps)} != lock non-root {len(comps)}")
+              if unresolved:
+                  errors.append(f"unresolved dependencies: {unresolved[:5]}")
+              if errors:
+                  for e in errors:
+                      print(f"SBOM reconciliation failed: {e}", file=sys.stderr)
+                  return 1
+
+              for path, doc in ((spdx_out, spdx_doc), (cdx_out, cdx_doc)):
+                  parent = os.path.dirname(path)
+                  if parent:
+                      os.makedirs(parent, exist_ok=True)
+                  with open(path, "w", encoding="utf-8") as f:
+                      f.write(json.dumps(doc, indent=2, ensure_ascii=False) + "\n")
+              print(f"lock_packages={len(pkgs)} root={root}@{root_pkg['version']} components={len(comps)}")
+              print(f"wrote {spdx_out} and {cdx_out} (created={created})")
+              return 0
+
+
+          if __name__ == "__main__":
+              sys.exit(main())
+          PYEOF
+      - name: Trivy scan (release phase)
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          format: json
+          output: dist/trivy-results.json
+          severity: HIGH,CRITICAL
+          ignore-unfixed: "true"
+          exit-code: "0"
+      - name: Attest build provenance (SLSA L2, workflow-bound)
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: |
+            dist/work-system-rust
+            dist/sbom.spdx.json
+            dist/sbom.cdx.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-supply-chain-${{ github.ref_name }}
+          path: dist/
+          if-no-files-found: error
