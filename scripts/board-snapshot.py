@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
 import argparse
 import json
+import os
 import sqlite3
+import subprocess
 import sys
 from collections import Counter
+from datetime import datetime, timezone
 from pathlib import Path
 
 STATE_DB = Path.home() / ".local/state/opencode/work-system/said/work-system-rust-47668915d087.db"
@@ -42,6 +45,58 @@ def said_counts(classified: set[str]) -> dict:
     }
 
 
+def checks_presence(repo: Path, out_path: Path) -> dict:
+    # Presence of each recurring check (169 impl-fix; report 205 S1 failure
+    # mode: a check silently stops running while snapshots stay green).
+    # Missing checks are reported explicitly as status=absent, never omitted.
+    def iso(ts: float) -> str:
+        return datetime.fromtimestamp(ts, tz=timezone.utc).isoformat().replace("+00:00", "Z")
+
+    def file_check(path: Path) -> dict:
+        if path.exists():
+            try:
+                mtime = iso(path.stat().st_mtime)
+            except OSError:
+                mtime = None
+            return {"status": "present", "present": True, "mtime": mtime}
+        return {"status": "absent", "present": False, "mtime": None}
+
+    state_base = Path(os.environ.get("XDG_STATE_HOME") or (Path.home() / ".local/state"))
+    sdir = state_base / "opencode" / "work-system"
+
+    timer_check = {"status": "absent", "present": False, "last_trigger": None, "source": None}
+    try:
+        r = subprocess.run(
+            ["systemctl", "--user", "show", "board-snapshot.timer",
+             "--property=LastTriggerUSec"],
+            capture_output=True, text=True, timeout=10,
+        )
+        if r.returncode == 0:
+            for line in r.stdout.splitlines():
+                if line.startswith("LastTriggerUSec="):
+                    val = line.split("=", 1)[1].strip()
+                    if val and val not in ("never", "n/a", "-"):
+                        timer_check = {"status": "present", "present": True,
+                                       "last_trigger": val, "source": "systemctl"}
+                    break
+    except (OSError, subprocess.SubprocessError):
+        pass
+    if not timer_check["present"] and out_path.exists():
+        try:
+            timer_check = {"status": "present", "present": True,
+                           "last_trigger": iso(out_path.stat().st_mtime),
+                           "source": "snapshot_mtime"}
+        except OSError:
+            pass
+
+    return {
+        "loop_triggers": {**file_check(sdir / "loop-triggers.json"), "path": "loop-triggers.json"},
+        "ci_green_check": {**file_check(repo / "scripts" / "ci-green-check.py"), "path": "scripts/ci-green-check.py"},
+        "board_snapshot_timer": timer_check,
+        "rotation_state": {**file_check(sdir / "rotation-state.json"), "path": "rotation-state.json"},
+    }
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="Read-only board snapshot (never writes board state)")
     ap.add_argument("--repo", default=str(Path(__file__).resolve().parent.parent))
@@ -70,8 +125,11 @@ def main() -> int:
         except (ValueError, TypeError):
             prev_seq = None
 
+    presence = checks_presence(repo, out_path)
     snapshot = {
         "seq": seq,
+        "checks_presence": presence,
+        "checks_present_count": sum(1 for c in presence.values() if c.get("present")),
         "orders_count": len(orders) if isinstance(orders, (dict, list)) else None,
         "gate_debts_open": len([d for d in ckpt.get("gate_debts", []) if isinstance(d, dict) and not d.get("settled")]) if isinstance(ckpt.get("gate_debts"), list) else None,
         "gate_debts_total": len(ckpt.get("gate_debts", [])) if isinstance(ckpt.get("gate_debts"), list) else None,
