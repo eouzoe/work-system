@@ -51,6 +51,14 @@ for f in (ROOT / "src").rglob("*.rs"):
 for f in (ROOT / "tests").rglob("*.rs"):
     test_count += f.read_text(errors="ignore").count("#[test]")
 out["test_attr_count"] = test_count
+
+# 抑制普查（201 §5）：#[allow( 出現次數計入趨勢列；新增抑制須附理由（181 附記）
+allow_by_file = {}
+for f in sorted((ROOT / "src").rglob("*.rs")) + sorted((ROOT / "tests").rglob("*.rs")):
+    n = f.read_text(errors="ignore").count("#[allow(")
+    if n:
+        allow_by_file[str(f.relative_to(ROOT))] = n
+out["allow_suppressions"] = {"total": sum(allow_by_file.values()), "by_file": allow_by_file}
 out["tests_files"] = sorted(str(f.relative_to(ROOT)) for f in (ROOT / "tests").rglob("*.rs"))
 
 # formal specs + CI jobs

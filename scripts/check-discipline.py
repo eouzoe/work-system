@@ -64,6 +64,25 @@ try:
 except (OSError, subprocess.SubprocessError, RuntimeError) as e:
     print(f"SKIP ancestor chain (jj unavailable or not a jj tree: {e})")
 
+try:
+    tree = subprocess.run(
+        ["cargo", "tree", "--locked", "--prefix", "none", "--format", "{p}"],
+        cwd=root, capture_output=True, text=True, timeout=300,
+    )
+    if tree.returncode != 0:
+        raise RuntimeError((tree.stderr or "cargo tree failed").strip()[:300])
+    surface = sorted({ln.strip() for ln in tree.stdout.splitlines() if ln.strip()})
+    baseline_path = root / "baselines" / "cargo-tree-baseline.txt"
+    baseline = [ln.strip() for ln in baseline_path.read_text(encoding="utf-8").splitlines() if ln.strip() and not ln.strip().startswith("#")]
+    new_deps = [s for s in surface if s not in set(baseline)]
+    removed_deps = [b for b in baseline if b not in set(surface)]
+    if new_deps or removed_deps:
+        failures.append(f"cargo tree surface drift: new={new_deps[:10]} removed={removed_deps[:10]} (update baselines/cargo-tree-baseline.txt deliberately)")
+    else:
+        print(f"PASS cargo tree surface ({len(surface)} crates)")
+except (OSError, subprocess.SubprocessError, RuntimeError) as e:
+    failures.append(f"cargo tree surface check failed: {e}")
+
 if failures:
     for f in failures:
         print("FAIL", f)
