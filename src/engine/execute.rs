@@ -192,8 +192,9 @@ impl Engine {
             .and_then(|s| s.stages.get(job.command.stage()))
             .map(|t| t.state);
         let fold_result = {
+            let fold_seq = self.seq;
             let state = self.order_state(&job.order);
-            Self::apply_fold(state, &job.command, &at)
+            Self::apply_fold(state, &job.command, &at, fold_seq)
         };
         if let Err(refusal) = fold_result {
             let rendered = refusal.render();
@@ -752,8 +753,16 @@ impl Engine {
         rows.iter().map(|r| r.text.clone()).collect()
     }
 
+    pub(crate) fn effective_declared(&self, task: &Task) -> crate::orderdef::PriorityClass {
+        if crate::orderdef::boost_expired(task.boost_expiry_seq, self.seq) {
+            task.boost_from.unwrap_or(task.priority)
+        } else {
+            task.priority
+        }
+    }
+
     pub(crate) fn effective_priority(&self, task: &Task) -> crate::orderdef::PriorityClass {
-        crate::orderdef::effective_priority(task.priority, task.ready_since_seq, self.seq)
+        crate::orderdef::effective_priority(self.effective_declared(task), task.ready_since_seq, self.seq)
     }
 
     pub fn stats(&self) -> (u64, usize, usize, String) {
@@ -917,10 +926,21 @@ impl Engine {
             let refusal = Refusal::PriorityBoostRefused { stage: stage.clone(), reason: "缺少升級理由".to_string() };
             return refuse(self, job, refusal);
         }
+        if c.expiry_seq > 0 && c.expiry_seq <= self.seq {
+            let refusal = Refusal::PriorityBoostRefused { stage: stage.clone(), reason: "expiry 已過（須為未來 seq 或 0 表示不過期）".to_string() };
+            return refuse(self, job, refusal);
+        }
         let (state_name, current) = {
             let board = self.board(&job.order);
             match board.get(&stage) {
-                Some(t) => (Some(t.state), t.priority),
+                Some(t) => {
+                    let declared = if crate::orderdef::boost_expired(t.boost_expiry_seq, self.seq) {
+                        t.boost_from.unwrap_or(t.priority)
+                    } else {
+                        t.priority
+                    };
+                    (Some(t.state), declared)
+                }
                 None => (None, crate::orderdef::PriorityClass::P1),
             }
         };

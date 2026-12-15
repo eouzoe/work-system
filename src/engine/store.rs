@@ -424,7 +424,7 @@ impl Engine {
                     let plan_saids: Option<Vec<String>> = if let Command::Plan(pc) = &command { Some(pc.said.clone()) } else { None };
                     let pre_ready = self.orders.get(&order).and_then(|s| s.stages.get(command.stage())).map(|t| t.state);
                     let state = self.order_state(&order);
-                    Self::apply_fold(state, &command, &at).map_err(KernelError::Refusal)?;
+                    Self::apply_fold(state, &command, &at, seq).map_err(KernelError::Refusal)?;
                     state.version += 1;
                     state.dedup.insert(command_id, DedupEntry { outcome: None, stage: Some(command.stage().to_string()) });
                     if let Some(saids) = plan_saids {
@@ -555,7 +555,7 @@ impl Engine {
                 let plan_saids: Option<Vec<String>> = if let Command::Plan(pc) = &command { Some(pc.said.clone()) } else { None };
                 let pre_ready = self.orders.get(&record.order).and_then(|s| s.stages.get(command.stage())).map(|t| t.state);
                 let state = self.order_state(&record.order);
-                Self::apply_fold(state, &command, &record.at).map_err(KernelError::Refusal)?;
+                Self::apply_fold(state, &command, &record.at, record.seq).map_err(KernelError::Refusal)?;
                 state.version += 1;
                 let replay_stage = command.stage().to_string();
                 state.dedup.insert(record.command_id.clone(), DedupEntry { outcome: None, stage: Some(replay_stage) });

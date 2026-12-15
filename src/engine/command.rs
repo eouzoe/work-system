@@ -78,6 +78,12 @@ pub struct WireInput {
     pub expedite: bool,
     #[serde(default, skip_serializing_if = "crate::orderdef::is_false")]
     pub freeze: bool,
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub expiry_seq: u64,
+}
+
+fn is_zero_u64(v: &u64) -> bool {
+    *v == 0
 }
 
 #[derive(Clone, Debug, Default)]
@@ -120,6 +126,7 @@ pub struct PriorityBoostCmd {
     pub to_class: crate::orderdef::PriorityClass,
     pub said: Vec<String>,
     pub reason: String,
+    pub expiry_seq: u64,
 }
 
 #[derive(Clone, Debug)]
@@ -449,6 +456,7 @@ impl Command {
                 wire.priority = Some(c.to_class);
                 wire.said = c.said.clone();
                 wire.reason = c.reason.clone();
+                wire.expiry_seq = c.expiry_seq;
             }
             Command::FailMerge(c) => wire.reason = c.reason.clone(),
             _ => {}
@@ -522,6 +530,7 @@ impl Command {
                 to_class: wire.priority.unwrap_or_default(),
                 said: wire.said,
                 reason: wire.reason,
+                expiry_seq: wire.expiry_seq,
             }),
             _ => return None,
         })

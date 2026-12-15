@@ -456,6 +456,11 @@ pub fn effective_params(rows: &[ParamRow]) -> BTreeMap<String, (u8, u8, usize)> 
     out
 }
 
+/// Boost expiry 惰性失效：expiry_seq=0 永不過期；seq 超過 expiry 時席位失效（196 §2）。
+pub fn boost_expired(expiry_seq: u64, seq: u64) -> bool {
+    expiry_seq > 0 && seq > expiry_seq
+}
+
 /// 196 §2 score：I*4 + U*2 + min(blocking,5) + min(age_windows,2)*2。
 pub fn task_score(eff_i: u8, eff_u: u8, blocking: usize, age_windows: u64) -> i64 {
     eff_i as i64 * 4 + eff_u as i64 * 2 + (blocking.min(5) as i64) + (age_windows.min(2) as i64) * 2

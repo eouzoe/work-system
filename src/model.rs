@@ -100,6 +100,10 @@ pub struct Task {
     pub expedite: bool,
     #[serde(default, skip_serializing_if = "is_false")]
     pub freeze: bool,
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub boost_expiry_seq: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub boost_from: Option<crate::orderdef::PriorityClass>,
 }
 
 impl Task {
@@ -147,6 +151,8 @@ impl Task {
             flaky: false,
             expedite: false,
             freeze: false,
+            boost_expiry_seq: 0,
+            boost_from: None,
         }
     }
     pub fn tries(&self) -> u32 {

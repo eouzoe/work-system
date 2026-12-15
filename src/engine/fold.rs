@@ -97,7 +97,7 @@ impl Engine {
         }
     }
 
-    pub(crate) fn apply_fold(state: &mut OrderState, command: &Command, at: &str) -> Result<(), Refusal> {
+    pub(crate) fn apply_fold(state: &mut OrderState, command: &Command, at: &str, seq: u64) -> Result<(), Refusal> {
         let stage = command.stage().to_string();
         macro_rules! move_task {
             ($f:expr) => {{
@@ -240,13 +240,19 @@ impl Engine {
                         suffix: "優先級升級只適用 ready 段（不搶佔運行中段）".to_string(),
                     });
                 }
-                if c.to_class.index() >= t.priority.index() {
+                let expired = crate::orderdef::boost_expired(t.boost_expiry_seq, seq);
+                let current = if expired { t.boost_from.unwrap_or(t.priority) } else { t.priority };
+                if c.to_class.index() >= current.index() {
                     return Err(Refusal::PriorityBoostRefused {
                         stage: t.id.clone(),
                         reason: "目標類未高於現行有效類（降級請走 release/重 plan）".to_string(),
                     });
                 }
+                if t.boost_from.is_none() || expired {
+                    t.boost_from = Some(current);
+                }
                 t.priority = c.to_class;
+                t.boost_expiry_seq = c.expiry_seq;
                 Ok(())
             }),
             Command::Intent(_) => Err(Refusal::UnknownCommand { kind: "IntentEvent".to_string() }),

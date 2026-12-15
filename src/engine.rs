@@ -1696,7 +1696,7 @@ mod tests {
                 .send(Job {
                     command_id: cid.into(),
                     order: "900".into(),
-                    command: Command::PriorityBoost(PriorityBoostCmd { stage: "s1".into(), to_class: to, said, reason: reason.into() }),
+                    command: Command::PriorityBoost(PriorityBoostCmd { stage: "s1".into(), to_class: to, said, reason: reason.into(), expiry_seq: 0 }),
                 })
                 .unwrap()
         };
@@ -1760,7 +1760,7 @@ mod tests {
             let boost = Job {
                 command_id: cid.into(),
                 order: "900".into(),
-                command: Command::PriorityBoost(PriorityBoostCmd { stage: stage.into(), to_class: crate::orderdef::PriorityClass::P0, said: vec!["aaaa0001".into()], reason: "加急".into() }),
+                command: Command::PriorityBoost(PriorityBoostCmd { stage: stage.into(), to_class: crate::orderdef::PriorityClass::P0, said: vec!["aaaa0001".into()], reason: "加急".into(), expiry_seq: 0 }),
             };
             assert!(engine.send(boost).unwrap().is_none(), "boost {stage} accepted (pending allowed)");
         }
@@ -2998,6 +2998,9 @@ mod tests {
         let texts = |rows: &Vec<crate::orderdef::ReadyRow>| rows.iter().map(|r| r.text.clone()).collect::<Vec<_>>();
         assert_eq!(texts(&a), texts(&b), "permuted input sorts identically");
         assert_eq!(texts(&a)[0], "900:p0 ready", "P0 seat beats higher score");
+        assert!(crate::orderdef::boost_expired(4, 5));
+        assert!(!crate::orderdef::boost_expired(4, 4));
+        assert!(!crate::orderdef::boost_expired(0, 99));
         // engine 層：P0 宣告低參數仍排在高參數非 P0 之前。
         let (mut engine, dir) = gatekill_setup("params-seat");
         let mut jp = gatekill_plan("p-p0", "s1");
@@ -3016,6 +3019,57 @@ mod tests {
         assert!(engine.send(jh).unwrap().is_none());
         let lines = engine.ready_lines("");
         assert!(lines[0].starts_with("900:s1"), "seat first at engine level: {lines:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn boost_expiry_seat_and_reboost() {
+        let dir = tmpdir("boost-expiry");
+        let mut engine = Engine::open_memory(&dir, 1_000_000_000).unwrap();
+        engine.intent.nodes.insert("n1".into(), crate::intent::Node {
+            id: "n1".into(),
+            kind: crate::intent::Kind::Requirement,
+            state: "open".into(),
+            needs: Vec::new(),
+            said: vec!["aaaa0001".into()],
+            changed: String::new(),
+            history: Vec::new(),
+            disposition: None,
+            disposition_reason: None,
+        });
+        engine.intent.classified.insert("aaaa0001".into(), vec!["n1".into()]);
+        let plan = |cid: &str, order: &str, imp: u8, prio: Option<crate::orderdef::PriorityClass>| {
+            let mut j = gatekill_plan(cid, "s1");
+            j.order = order.into();
+            if let Command::Plan(p) = &mut j.command {
+                p.importance = imp;
+                p.priority = prio;
+            }
+            j
+        };
+        assert!(engine.send(plan("p1", "900", 1, Some(crate::orderdef::PriorityClass::P2))).unwrap().is_none());
+        assert!(engine.send(plan("p2", "901", 5, None)).unwrap().is_none());
+        let boost = |engine: &mut Engine, cid: &str, order: &str, expiry: u64| {
+            engine.send(Job { command_id: cid.into(), order: order.into(), command: Command::PriorityBoost(PriorityBoostCmd { stage: "s1".into(), to_class: crate::orderdef::PriorityClass::P0, said: vec!["aaaa0001".into()], reason: "加急".into(), expiry_seq: expiry }) }).unwrap()
+        };
+        let stale = boost(&mut engine, "b-stale", "900", 1).expect("expired-at-mint boost refuses");
+        assert!(stale.contains("expiry 已過"), "stale expiry named: {stale}");
+        let expiry = engine.seq + 2;
+        assert!(boost(&mut engine, "b1", "900", expiry).is_none(), "boost with future expiry passes");
+        assert_eq!(engine.board("900")["s1"].priority, crate::orderdef::PriorityClass::P0);
+        let lines = engine.ready_lines("");
+        assert!(lines[0].starts_with("900:s1"), "active boost seat first: {lines:?}");
+        for i in 0..3 {
+            let mut d = gatekill_plan(&format!("d{i}"), &format!("x{i}"));
+            d.order = "902".into();
+            assert!(engine.send(d).unwrap().is_none());
+        }
+        assert!(engine.seq > expiry, "seq advanced past expiry");
+        let lines = engine.ready_lines("");
+        assert!(lines[0].starts_with("901:s1"), "expired seat yields to score: {lines:?}");
+        assert!(boost(&mut engine, "b2", "900", 0).is_none(), "re-boost after expiry allowed");
+        let lines = engine.ready_lines("");
+        assert!(lines[0].starts_with("900:s1"), "re-boosted seat first again: {lines:?}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
