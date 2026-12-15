@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -10,18 +11,47 @@ from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 
-def state_db_for(repo: Path) -> Path:
-    override = os.environ.get("WS_SAID_DB_PATH") or os.environ.get("WS_SAID_DB")
-    if override:
-        return Path(override)
-    import hashlib
-
-    base = re.sub(r"[^a-zA-Z0-9_-]", "-", repo.name)
-    key = hashlib.sha256(str(repo).encode()).hexdigest()[:12]
-    return Path.home() / ".local/state/opencode/work-system/said" / f"{base}-{key}.db"
+def opencode_db_for() -> Path:
+    return Path(os.environ.get("WS_OPENCODE_DB") or (Path.home() / ".local/share/opencode/opencode.db"))
 
 
-STATE_DB = None  # resolved in said_counts(repo) to avoid import-time path binding
+def direct_said_rows(repo: Path) -> list[tuple[str, str]]:
+    # Plugin parity (177 impl-fix): root sessions for this repo directory,
+    # user messages with text (data.text or a text part), sid8 derivation.
+    db_path = opencode_db_for()
+    if not db_path.exists():
+        return []
+    con = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+    try:
+        roots = [r[0] for r in con.execute(
+            "select id from session_v2 where directory = ? and parent_id is null "
+            "and fork_session_id is null", (str(repo),))]
+        out: list[tuple[str, str]] = []
+        seen: set[str] = set()
+        for sid in roots:
+            for mid, data in con.execute(
+                    "select id, data from session_message where session_id = ? and type = 'user'",
+                    (sid,)):
+                has_text = False
+                try:
+                    has_text = bool(str(json.loads(data or "{}").get("text") or "").strip())
+                except ValueError:
+                    has_text = False
+                if not has_text:
+                    n = con.execute(
+                        "select count(*) from session_part where message_id = ? and type = 'text'",
+                        (mid,)).fetchone()[0]
+                    has_text = n > 0
+                if not has_text:
+                    continue
+                sid8 = hashlib.sha256(mid.encode()).hexdigest()[:8]
+                if sid8 in seen:
+                    continue
+                seen.add(sid8)
+                out.append((sid8, sid))
+        return out
+    finally:
+        con.close()
 
 
 def legacy_db_for(repo: Path) -> Path:
@@ -31,24 +61,23 @@ STALE_SEQ_DELTA = 500
 
 
 def said_counts(repo: Path, classified: set[str]) -> dict:
-    # Isolation parity with plugin doctor_counts (169 impl-fix): state DB is
-    # per-project (count all); legacy DB is shared across projects (count only
-    # sids already classified into this board). Dedup by substr(id,1,8).
-    import os
-
+    # Isolation parity with plugin doctor_counts (177 impl-fix): direct
+    # opencode.db root user saids in full; legacy DB is shared across
+    # projects (count only sids already classified into this board).
+    # Dedup by sid8, direct rows first.
     ids: set[str] = set()
     sessions: Counter = Counter()
-    env_override = os.environ.get("WS_SAID_DB_PATH") or os.environ.get("WS_SAID_DB")
-    for db, is_state in ((state_db_for(repo), True), (legacy_db_for(repo), False)):
-        path = Path(env_override) if (is_state and env_override) else db
-        if not Path(path).exists():
+    for sid8, sess in direct_said_rows(repo):
+        if sid8 in ids:
             continue
-        con = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+        ids.add(sid8)
+        sessions[sess or ""] += 1
+    legacy_path = legacy_db_for(repo)
+    if legacy_path.exists():
+        con = sqlite3.connect(f"file:{legacy_path}?mode=ro", uri=True)
         try:
             for sid, sess in con.execute("select substr(id,1,8), session from said"):
-                if not is_state and sid not in classified:
-                    continue
-                if sid in ids:
+                if sid not in classified or sid in ids:
                     continue
                 ids.add(sid)
                 sessions[sess or ""] += 1

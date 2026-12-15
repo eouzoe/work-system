@@ -17,6 +17,7 @@ All gh access is stubbed; fixture DBs/checkpoints only; no cargo, no network.
 """
 import contextlib
 import importlib.util
+import hashlib
 import io
 import json
 import os
@@ -56,6 +57,32 @@ def make_db(path: Path, rows) -> Path:
     return path
 
 
+def sid8_of(mid: str) -> str:
+    return hashlib.sha256(mid.encode()).hexdigest()[:8]
+
+
+def make_oc_db(path: Path, sessions, messages, parts=()) -> Path:
+    # sessions: [(id, directory, parent_id, fork_session_id)]
+    # messages: [(id, session_id, type, text_or_None, time_ms)]
+    # parts: [(message_id, session_id, ordinal, text)]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    con = sqlite3.connect(str(path))
+    con.execute("create table session_v2 (id text, parent_id text, fork_session_id text, directory text, time_created integer, time_updated integer)")
+    con.execute("create table session_message (id text, session_id text, type text, seq integer, time_created integer, data text)")
+    con.execute("create table session_part (message_id text, session_id text, ordinal integer, type text, time_created integer, data text)")
+    for sid, directory, parent, fork in sessions:
+        con.execute("insert into session_v2 values (?, ?, ?, ?, 1000, 2000)", (sid, parent, fork, directory))
+    for i, (mid, sess, typ, txt, tc) in enumerate(messages):
+        data = json.dumps({"text": txt} if txt is not None else {})
+        con.execute("insert into session_message values (?, ?, ?, ?, ?, ?)", (mid, sess, typ, i, tc, data))
+    for mid, sess, ordinal, txt in parts:
+        con.execute("insert into session_part values (?, ?, ?, 'text', ?, ?)",
+                    (mid, sess, ordinal, 1000, json.dumps({"text": txt})))
+    con.commit()
+    con.close()
+    return path
+
+
 def write_checkpoint(repo: Path, classified: dict, debts_open: int = 0) -> Path:
     ck = repo / ".work-system-rust"
     ck.mkdir(parents=True, exist_ok=True)
@@ -69,7 +96,7 @@ def write_checkpoint(repo: Path, classified: dict, debts_open: int = 0) -> Path:
     return repo
 
 
-def run_loop_triggers(tmp: Path, repo: Path, baseline, query_result, debts_baseline=0, recent_result=None):
+def run_loop_triggers(tmp: Path, repo: Path, baseline, query_result, debts_baseline=0, recent_result=None, oc_db=None):
     """Run LT.main() against fixture state; returns (triggers, baseline_after, stdout).
 
     baseline=None leaves any existing baseline file in place (sequential-run
@@ -85,7 +112,7 @@ def run_loop_triggers(tmp: Path, repo: Path, baseline, query_result, debts_basel
         recent_result = ([latest], "") if latest is not None else (None, reason)
     out = io.StringIO()
     with mock.patch.dict(os.environ, {"XDG_STATE_HOME": str(state_home)}), \
-            mock.patch.object(LT, "STATE_DB", tmp / "no-state.db"), \
+            mock.patch.object(LT, "OC_DB", oc_db or (tmp / "no-oc.db")), \
             mock.patch.object(LT, "LEGACY_DB", tmp / "no-legacy.db"), \
             mock.patch.object(LT, "query_latest_completed_nightly", lambda: query_result), \
             mock.patch.object(LT, "query_recent_completed_nightly", lambda limit=10: recent_result), \
@@ -154,6 +181,28 @@ class LoopTriggersCiTest(unittest.TestCase):
         self.assertEqual(event["ci_nightly"]["conclusion"], "timed_out")
         self.assertEqual(after["ci_nightly_baseline"]["conclusion"], "timed_out")
 
+    def test_direct_unclassified_counts_in_product_domain(self):
+        # Direct caliber (177 impl-fix): root-session user msgs from oc.db;
+        # 1 classified + 2 unclassified -> product/state unclassified == 2.
+        mid_c = "msg-direct-classified"
+        p = self.repo / ".work-system-rust" / "checkpoint.json"
+        d = json.loads(p.read_text(encoding="utf-8"))
+        d["intent"]["classified"] = {sid8_of(mid_c): ["intent-model"]}
+        p.write_text(json.dumps(d), encoding="utf-8")
+        oc = make_oc_db(self.tmp / "oc.db",
+                        [("ses-rootdirect", str(self.repo), None, None)],
+                        [(mid_c, "ses-rootdirect", "user", "classified prompt", 1735689600000),
+                         ("msg-direct-free-1", "ses-rootdirect", "user", "free one", 1735689601000),
+                         ("msg-direct-free-2", "ses-rootdirect", "user", "free two", 1735689602000)])
+        triggers, _, _ = run_loop_triggers(
+            self.tmp, self.repo, base_baseline(classified_count=1),
+            (None, "gh unavailable: stub"), oc_db=oc)
+        event = triggers["triggers"]["event"]
+        self.assertEqual(event["product_unclassified"], 2)
+        self.assertEqual(event["state_unclassified"], 2)
+        self.assertEqual(event["isolated_total"], 3)  # 1 classified + 2 direct-unclassified
+        self.assertFalse(event["hit"])
+
     def test_ci_same_run_no_trigger_baseline_unchanged(self):
         ci = {"sha": "b" * 40, "conclusion": "failure", "run_id": 2}
         baseline = base_baseline(ci=ci)
@@ -192,7 +241,7 @@ class LoopTriggersCiTest(unittest.TestCase):
             return orig(path, payload)
 
         with mock.patch.dict(os.environ, {"XDG_STATE_HOME": str(state_home)}), \
-                mock.patch.object(LT, "STATE_DB", self.tmp / "no-state.db"), \
+                mock.patch.object(LT, "OC_DB", self.tmp / "no-oc.db"), \
                 mock.patch.object(LT, "LEGACY_DB", self.tmp / "no-legacy.db"), \
                 mock.patch.object(LT, "query_latest_completed_nightly", lambda: (ci_run(2, "failure"), "")), \
                 mock.patch.object(LT, "query_recent_completed_nightly", lambda limit=10: ([ci_run(2, "failure")], "")), \
@@ -466,26 +515,28 @@ class WhitelistTest(unittest.TestCase):
 class RotationWhitelistIntegrationTest(unittest.TestCase):
     def test_rotation_population_whitelist(self):
         tmp = Path(tempfile.mkdtemp())
+        mids = {"spec": "msg-spec-1", "era": "msg-era-1", "empty": "msg-empty-1", "mixed": "msg-mixed-1"}
+        s = {k: sid8_of(v) for k, v in mids.items()}
         classified = {
-            "spec0001": ["intent-model"],
-            "era00001": ["era-archived-2026-11"],
-            "empty001": [],
-            "mixed001": ["era-archived-2026-11", "intent-model"],
+            s["spec"]: ["intent-model"],
+            s["era"]: ["era-archived-2026-11"],
+            s["empty"]: [],
+            s["mixed"]: ["era-archived-2026-11", "intent-model"],
         }
         repo = write_checkpoint(tmp / "repo", classified)
-        state_db = make_db(tmp / "state.db", [
-            ("spec0001", "s1", "2026-01-01T00:00:00Z", "驗證流程"),
-            ("era00001", "s1", "2026-01-02T00:00:00Z", "驗證"),
-            ("empty001", "s1", "2026-01-03T00:00:00Z", "驗證"),
-            ("mixed001", "s1", "2026-01-04T00:00:00Z", "驗收"),
-        ])
+        oc_db = make_oc_db(tmp / "oc.db",
+                           [("ses-rootfix", str(repo), None, None)],
+                           [(mids["spec"], "ses-rootfix", "user", "驗證流程", 1735689600000),
+                            (mids["era"], "ses-rootfix", "user", "驗證", 1735689601000),
+                            (mids["empty"], "ses-rootfix", "user", "驗證", 1735689602000),
+                            (mids["mixed"], "ses-rootfix", "user", "驗收", 1735689603000)])
         legacy_db = make_db(tmp / "legacy.db", [
-            ("spec0001legacy", "legacy", "2026-01-05T00:00:00Z", "驗證"),
+            (s["spec"] + "legacy", "legacy", "2026-01-05T00:00:00Z", "驗證"),
             ("legacy01", "legacy", "2026-01-06T00:00:00Z", "驗證"),
         ])
         state_home = tmp / "statehome"
         with mock.patch.dict(os.environ, {"XDG_STATE_HOME": str(state_home)}), \
-                mock.patch.object(RL, "STATE_DB", state_db), \
+                mock.patch.object(RL, "OC_DB", oc_db), \
                 mock.patch.object(RL, "LEGACY_DB", legacy_db), \
                 mock.patch.object(sys, "argv", ["rotation-list.py", "--repo", str(repo)]):
             os.environ.pop("WS_SAID_DB_PATH", None)
@@ -495,7 +546,7 @@ class RotationWhitelistIntegrationTest(unittest.TestCase):
         self.assertEqual(rc, 0)
         payload = json.loads((state_home / "opencode" / "work-system" / "rotation-next.json").read_text(encoding="utf-8"))
         ids = {i["id"] for i in payload["items"]}
-        self.assertEqual(ids, {"spec0001", "mixed001"})  # era-only + empty excluded, mixed admitted
+        self.assertEqual(ids, {sid8_of("msg-spec-1"), sid8_of("msg-mixed-1")})  # era-only + empty excluded, mixed admitted
         self.assertEqual(payload["subset_total"], 2)
         self.assertEqual(payload["era_excluded"], 1)
         self.assertEqual(payload["whitelisted_total"], 2)
@@ -506,20 +557,20 @@ class RotationWhitelistIntegrationTest(unittest.TestCase):
 
 class RotationJudgmentFilterTest(unittest.TestCase):
     def _run(self, tmp, judgments):
-        classified = {sid: ["intent-model"] for sid in ("sist0001", "smal0001", "prod0001")}
+        mids = {"sister-sess": "msg-sist-1", "small-sess": "msg-smal-1", "prod-sess": "msg-prod-1"}
+        classified = {sid8_of(m): ["intent-model"] for m in mids.values()}
         repo = write_checkpoint(tmp / "repo", classified)
-        state_db = make_db(tmp / "state.db", [
-            ("sist0001", "sister-sess", "2026-01-01T00:00:00Z", "驗證"),
-            ("smal0001", "small-sess", "2026-01-02T00:00:00Z", "驗證"),
-            ("prod0001", "prod-sess", "2026-01-03T00:00:00Z", "驗證"),
-        ])
+        oc_db = make_oc_db(tmp / "oc.db",
+                           [(sess, str(repo), None, None) for sess in mids],
+                           [(mid, sess, "user", "驗證", 1735689600000 + i * 1000)
+                            for i, (sess, mid) in enumerate(mids.items())])
         state_home = tmp / "statehome"
         if judgments is not None:
             jd = state_home / "opencode" / "work-system"
             jd.mkdir(parents=True, exist_ok=True)
             (jd / "rotation-judgments.json").write_text(json.dumps(judgments), encoding="utf-8")
         with mock.patch.dict(os.environ, {"XDG_STATE_HOME": str(state_home)}), \
-                mock.patch.object(RL, "STATE_DB", state_db), \
+                mock.patch.object(RL, "OC_DB", oc_db), \
                 mock.patch.object(RL, "LEGACY_DB", tmp / "no-legacy.db"), \
                 mock.patch.object(sys, "argv", ["rotation-list.py", "--repo", str(repo)]):
             os.environ.pop("WS_SAID_DB_PATH", None)
@@ -538,7 +589,7 @@ class RotationJudgmentFilterTest(unittest.TestCase):
                      "prod-sess": {"product": 9, "sister": 1}}
         rc, payload, state, out = self._run(Path(tempfile.mkdtemp()), judgments)
         self.assertEqual(rc, 0)
-        self.assertEqual({i["id"] for i in payload["items"]}, {"smal0001", "prod0001"})
+        self.assertEqual({i["id"] for i in payload["items"]}, {sid8_of("msg-smal-1"), sid8_of("msg-prod-1")})
         self.assertEqual(payload["excluded_sessions"], ["sister-sess"])
         self.assertEqual(payload["excluded_by_judgments"], 1)
         self.assertEqual(state["excluded_sessions"], ["sister-sess"])
@@ -547,7 +598,7 @@ class RotationJudgmentFilterTest(unittest.TestCase):
     def test_no_judgments_file_behavior_unchanged(self):
         rc, payload, state, _ = self._run(Path(tempfile.mkdtemp()), None)
         self.assertEqual(rc, 0)
-        self.assertEqual({i["id"] for i in payload["items"]}, {"sist0001", "smal0001", "prod0001"})
+        self.assertEqual({i["id"] for i in payload["items"]}, {sid8_of("msg-sist-1"), sid8_of("msg-smal-1"), sid8_of("msg-prod-1")})
         self.assertEqual(payload["excluded_sessions"], [])
         self.assertEqual(payload["excluded_by_judgments"], 0)
         self.assertEqual(state["excluded_sessions"], [])
@@ -565,32 +616,46 @@ class BoardSnapshotIsolationTest(unittest.TestCase):
     def _fixtures(self, tmp: Path):
         repo = tmp / "proj" / "repo"
         repo.mkdir(parents=True)
-        state_db = make_db(tmp / "state.db", [
-            ("aaaa1111statex", "state-sess", "2026-01-01T00:00:00Z", "x"),
-            ("dddd4444statex", "state-sess", "2026-01-02T00:00:00Z", "x"),
+        root = "ses-rootfix9"
+        mid1, mid2 = "msg-board-1", "msg-board-2"
+        oc_db = make_oc_db(tmp / "oc.db", [
+            (root, str(repo), None, None),
+            ("ses-childfix9", str(repo), root, None),
+            ("ses-forkfix9", str(repo), None, root),
+        ], [
+            (mid1, root, "user", "hello world", 1735689600000),
+            (mid2, root, "user", "second prompt", 1735689601000),
+            ("msg-child-1", "ses-childfix9", "user", "child prompt", 1735689602000),
+            ("msg-fork-1", "ses-forkfix9", "user", "fork prompt", 1735689603000),
         ])
+        s1 = sid8_of(mid1)
         legacy_db = make_db(tmp / "proj" / "cp-lab" / "docs" / "said" / "said.db", [
-            ("aaaa1111legacy", "legacy-sess", "2026-01-01T00:00:00Z", "x"),
+            (s1 + "legacy", "legacy-sess", "2026-01-01T00:00:00Z", "x"),
             ("bbbb2222legacy", "legacy-sess", "2026-01-02T00:00:00Z", "x"),
             ("cccc3333legacy", "intruder-sess", "2026-01-03T00:00:00Z", "x"),
         ])
-        return repo, state_db, legacy_db
+        return repo, oc_db, legacy_db, s1
 
     def test_said_counts_isolation_and_dedup(self):
         tmp = Path(tempfile.mkdtemp())
-        repo, state_db, _ = self._fixtures(tmp)
-        with mock.patch.dict(os.environ, {"WS_SAID_DB_PATH": str(state_db)}):
-            counts = BS.said_counts(repo, {"aaaa1111", "bbbb2222"})
-        self.assertEqual(counts["said_distinct_total"], 3)  # aaaa(state winner)+bbbb+dddd; cccc excluded
-        self.assertEqual(dict(counts["said_top_sessions"]), {"state-sess": 2, "legacy-sess": 1})
+        repo, oc_db, _, s1 = self._fixtures(tmp)
+        with mock.patch.dict(os.environ, {"WS_OPENCODE_DB": str(oc_db)}):
+            os.environ.pop("WS_SAID_DB_PATH", None)
+            os.environ.pop("WS_SAID_DB", None)
+            counts = BS.said_counts(repo, {s1, "bbbb2222"})
+        # direct root msgs (2) + legacy classified bbbb (1); child/fork excluded, cccc excluded, s1 legacy dup deduped
+        self.assertEqual(counts["said_distinct_total"], 3)
+        self.assertEqual(dict(counts["said_top_sessions"]), {"ses-rootfix9": 2, "legacy-sess": 1})
 
     def test_said_counts_empty_classified_excludes_legacy(self):
         tmp = Path(tempfile.mkdtemp())
-        repo, state_db, _ = self._fixtures(tmp)
-        with mock.patch.dict(os.environ, {"WS_SAID_DB_PATH": str(state_db)}):
+        repo, oc_db, _, _s1 = self._fixtures(tmp)
+        with mock.patch.dict(os.environ, {"WS_OPENCODE_DB": str(oc_db)}):
+            os.environ.pop("WS_SAID_DB_PATH", None)
+            os.environ.pop("WS_SAID_DB", None)
             counts = BS.said_counts(repo, set())
-        self.assertEqual(counts["said_distinct_total"], 2)  # state only, fail-closed for legacy
-        self.assertEqual(dict(counts["said_top_sessions"]), {"state-sess": 2})
+        self.assertEqual(counts["said_distinct_total"], 2)  # direct only, fail-closed for legacy
+        self.assertEqual(dict(counts["said_top_sessions"]), {"ses-rootfix9": 2})
 
 
 if __name__ == "__main__":

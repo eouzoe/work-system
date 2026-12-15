@@ -2,10 +2,11 @@
 """Keyword-subset rotation sampler (169 impl, Phase A; isolation fix 169 impl-fix;
 G1 whitelist fix 169 impl-fix2).
 
-Extracts saids matching the explicit keyword list from dual said.db (mode=ro)
-under per-project isolation parity with plugin doctor_counts: state DB counted
-in full; legacy (shared) DB counted only for sids already classified into this
-board (checkpoint intent.classified). G1 whitelist (report 199): a sid enters
+Extracts saids matching the explicit keyword list under per-project isolation
+parity with plugin doctor_counts: direct opencode.db root-session user
+messages (sid8=sha256(msg_id)[:8]) plus legacy rows whose substr8 is already
+classified into this board (checkpoint intent.classified). G1 whitelist
+(report 199): a sid enters
 the population only if its classified node attribution contains at least one
 non-era node (see ERA_NODE_PREFIX); era-bucket-only and empty-[] attributions
 are excluded (historical classifications are kept, never deleted).
@@ -13,6 +14,9 @@ Session sister filter (169 impl-fix): sessions judged >=80% sister with
 >=5 samples in state rotation-judgments.json are excluded wholesale
 (excluded_sessions/excluded_by_judgments reported in payload and state);
 an absent or malformed registry leaves behavior unchanged.
+Population source (177 impl-fix): direct opencode.db root-session user
+messages (sid8=sha256(msg_id)[:8], plugin parity) plus legacy rows whose
+substr8 is checkpoint-classified; the state said DB is no longer read.
 Ordered by (at, id), emits the next batch of N (default 39) to
 state/rotation-next.json, advancing the rotation index in
 state/rotation-state.json (wraps with epoch+1). Read-only re board.
@@ -20,6 +24,7 @@ state/rotation-state.json (wraps with epoch+1). Read-only re board.
 and emits nothing.
 """
 import argparse
+import hashlib
 import json
 import os
 import sqlite3
@@ -27,7 +32,7 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-STATE_DB = Path.home() / ".local/state/opencode/work-system/said/work-system-rust-47668915d087.db"
+OC_DB = Path(os.environ.get("WS_OPENCODE_DB") or (Path.home() / ".local/share/opencode/opencode.db"))
 LEGACY_DB = Path("/home/eouzoe/src/active/cp-lab/docs/said/said.db")
 KEYWORDS = ["形式化", "驗證", "契約", "流程", "工單", "驗收", "掃描", "重構", "優先級", "自動化"]
 # G1 whitelist maintenance point (report 199): era-bucket nodes sealed in bulk
@@ -93,6 +98,51 @@ def load_excluded_sessions(sdir: Path) -> set[str]:
     return excluded_sessions_from_judgments(data)
 
 
+def direct_said_rows(repo: Path, db_path: Path) -> list[tuple[str, str, str, str]]:
+    # Plugin parity (177 impl-fix): root sessions for this repo directory,
+    # user messages with text (data.text or a text part), sid8 derivation.
+    if not Path(db_path).exists():
+        return []
+    con = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+    try:
+        roots = [r[0] for r in con.execute(
+            "select id from session_v2 where directory = ? and parent_id is null "
+            "and fork_session_id is null", (str(repo),))]
+        out: list[tuple[str, str, str, str]] = []
+        seen: set[str] = set()
+        for sid in roots:
+            for mid, data, tc in con.execute(
+                    "select id, data, time_created from session_message "
+                    "where session_id = ? and type = 'user' order by time_created, id", (sid,)):
+                text = ""
+                try:
+                    text = str(json.loads(data or "{}").get("text") or "")
+                except ValueError:
+                    text = ""
+                part_texts = []
+                for (pd,) in con.execute(
+                        "select data from session_part where message_id = ? and type = 'text' order by ordinal",
+                        (mid,)):
+                    try:
+                        pt = str(json.loads(pd).get("text") or "")
+                        if pt:
+                            part_texts.append(pt)
+                    except ValueError:
+                        pass
+                if not text.strip() and not part_texts:
+                    continue
+                sid8 = hashlib.sha256(mid.encode()).hexdigest()[:8]
+                if sid8 in seen:
+                    continue
+                seen.add(sid8)
+                at = datetime.fromtimestamp(tc / 1000, tz=timezone.utc).isoformat().replace("+00:00", "Z") \
+                    if isinstance(tc, (int, float)) else ""
+                out.append((sid8, sid, at, text.strip() or "\n".join(part_texts)))
+        return out
+    finally:
+        con.close()
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="Emit next rotation batch from keyword subset (read-only)")
     ap.add_argument("--count", type=int, default=39)
@@ -116,31 +166,34 @@ def main() -> int:
     whitelisted_total = 0
     era_excluded = 0
     excluded_by_judgments = 0
-    env_override = os.environ.get("WS_SAID_DB_PATH") or os.environ.get("WS_SAID_DB")
-    for db, is_state in ((STATE_DB, True), (LEGACY_DB, False)):
-        path = Path(env_override) if (is_state and env_override) else db
-        if not Path(path).exists():
-            continue
-        con = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+
+    def consider(sid, sess, at, txt):
+        nonlocal isolated_total, whitelisted_total, era_excluded, excluded_by_judgments
+        if sid in seen:
+            return
+        seen.add(sid)
+        isolated_total += 1
+        if (sess or "") in excluded_sessions:
+            excluded_by_judgments += 1
+            return
+        if is_era_only(classified_map, sid):
+            era_excluded += 1
+            return
+        if not is_whitelisted(classified_map, sid):
+            return
+        whitelisted_total += 1
+        if any(kw in (txt or "") for kw in KEYWORDS):
+            rows.setdefault(sid, (sess or "", at or "", txt or ""))
+
+    for sid, sess, at, txt in direct_said_rows(Path(args.repo).resolve(), OC_DB):
+        consider(sid, sess, at, txt)
+    if Path(LEGACY_DB).exists():
+        con = sqlite3.connect(f"file:{LEGACY_DB}?mode=ro", uri=True)
         try:
             for sid, sess, at, txt in con.execute("select substr(id,1,8), session, at, text from said"):
-                if not is_state and sid not in classified_set:
+                if sid not in classified_set:
                     continue
-                if sid in seen:
-                    continue
-                seen.add(sid)
-                isolated_total += 1
-                if (sess or "") in excluded_sessions:
-                    excluded_by_judgments += 1
-                    continue
-                if is_era_only(classified_map, sid):
-                    era_excluded += 1
-                    continue
-                if not is_whitelisted(classified_map, sid):
-                    continue
-                whitelisted_total += 1
-                if any(kw in (txt or "") for kw in KEYWORDS):
-                    rows.setdefault(sid, (sess or "", at or "", txt or ""))
+                consider(sid, sess, at, txt)
         finally:
             con.close()
     subset = sorted(rows.items(), key=lambda kv: (kv[1][1], kv[0]))

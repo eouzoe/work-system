@@ -2,14 +2,16 @@
 """Read-only ops-loop trigger evaluation (169 impl, Phase A; isolation fix 169 impl-fix;
 G1 whitelist fix 169 impl-fix2).
 
-Reads checkpoint.json + board-snapshot-independent state + dual said.db (mode=ro).
-Said population uses per-project isolation parity with plugin doctor_counts:
-state DB counted in full; legacy (shared) DB counted only for sids already
-classified into this board. Classified-population counts (legacy included)
-additionally apply the G1 whitelist (report 199): attributed nodes must
-contain at least one non-era node (see ERA_NODE_PREFIX); era-only counts are
-reported separately as era_excluded. Trigger judgments are unchanged: the
-product-unclassified term stays on the state-DB isolation caliber.
+Reads checkpoint.json + board-snapshot-independent state + opencode.db and
+legacy said.db (mode=ro). Said population uses per-project isolation parity
+with plugin doctor_counts (177 impl-fix): direct opencode.db root-session
+user saids (sid8=sha256(msg_id)[:8] via the rotation-list helper); legacy
+(shared) DB counted only for sids already classified into this board.
+Classified-population counts (legacy included) additionally apply the G1
+whitelist (report 199): attributed nodes must contain at least one non-era
+node (see ERA_NODE_PREFIX); era-only counts are reported separately as
+era_excluded. The state_unclassified output key is retained for shape
+compatibility; its value is the direct-unclassified count.
 CI surface (169 impl-fix): latest completed nightly run of CI_NIGHTLY_REPO is
 queried read-only via `gh api` and compared against ci_nightly_baseline in
 loop-baseline.json; a new completed run with conclusion=failure joins the
@@ -46,7 +48,7 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-STATE_DB = Path.home() / ".local/state/opencode/work-system/said/work-system-rust-47668915d087.db"
+OC_DB = Path(os.environ.get("WS_OPENCODE_DB") or (Path.home() / ".local/share/opencode/opencode.db"))
 LEGACY_DB = Path("/home/eouzoe/src/active/cp-lab/docs/said/said.db")
 SAID_INCREMENT_THRESHOLD = 50
 TIMEOUT_DAYS = 7
@@ -140,26 +142,22 @@ def state_dir() -> Path:
     return base / "opencode" / "work-system"
 
 
-def said_population(classified: set[str]) -> dict[str, set[str]]:
-    # Isolation parity with plugin doctor_counts / board-snapshot.py: state DB
-    # is per-project (count all); legacy DB is shared across projects (count
-    # only sids already classified into this board). Dedup by substr(id,1,8).
-    env_override = os.environ.get("WS_SAID_DB_PATH") or os.environ.get("WS_SAID_DB")
-    state_ids: set[str] = set()
+def said_population(repo: Path, classified: set[str]) -> dict[str, set[str]]:
+    # Isolation parity with plugin doctor_counts (177 impl-fix): direct
+    # opencode.db root-session user saids (sid8=sha256(msg_id)[:8] via the
+    # rotation-list single-source helper); legacy DB is shared across
+    # projects (count only sids already classified into this board).
+    direct_ids = {sid for sid, _sess, _at, _txt in rotation_list.direct_said_rows(Path(repo).resolve(), OC_DB)}
     legacy_ids: set[str] = set()
-    for db, is_state in ((STATE_DB, True), (LEGACY_DB, False)):
-        path = Path(env_override) if (is_state and env_override) else db
-        if not Path(path).exists():
-            continue
-        con = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    if Path(LEGACY_DB).exists():
+        con = sqlite3.connect(f"file:{LEGACY_DB}?mode=ro", uri=True)
         try:
             for (sid,) in con.execute("select substr(id,1,8) from said"):
-                if not is_state and sid not in classified:
-                    continue
-                (state_ids if is_state else legacy_ids).add(sid)
+                if sid in classified:
+                    legacy_ids.add(sid)
         finally:
             con.close()
-    return {"union": state_ids | legacy_ids, "state": state_ids, "legacy_included": legacy_ids}
+    return {"union": direct_ids | legacy_ids, "direct": direct_ids, "legacy_included": legacy_ids}
 
 
 def query_recent_completed_nightly(limit: int = 10) -> tuple[list[dict] | None, str]:
@@ -219,18 +217,16 @@ def main() -> int:
     publish_state = (((ckpt.get("orders") or {}).get("141") or {}).get("stages") or {}).get("publish", {}).get("state")
 
     classified_set = set(classified_map.keys())
-    pop = said_population(classified_set)
+    pop = said_population(repo, classified_set)
 
     # Product-domain unclassified under isolation: sids in the isolated
-    # population (state DB in full + legacy DB classified-only) that are not
-    # classified into this board. Legacy contributes 0 by construction; the
-    # legacy term is kept explicit as a consistency check below. This caliber
-    # is unchanged by the G1 whitelist (state-DB caliber untouched), so the
-    # existing judgment terms below are unaffected (the CI surface joins the
-    # event trigger separately). The whitelist applies to the
-    # classified-population (legacy) counts reported alongside.
+    # population (direct opencode.db root user saids + legacy DB
+    # classified-only) that are not classified into this board. Legacy
+    # contributes 0 by construction; the legacy term is kept explicit as a
+    # consistency check below. Output key state_unclassified is retained for
+    # shape compatibility; its value is now the direct-unclassified count.
     product_unclassified = len(pop["union"] - classified_set)
-    state_unclassified = len(pop["state"] - classified_set)
+    state_unclassified = len(pop["direct"] - classified_set)
     legacy_consistent = pop["legacy_included"] <= classified_set
     era_excluded = sum(1 for sid in pop["union"] if is_era_only(classified_map, sid))
     legacy_whitelisted_included = sum(1 for sid in pop["legacy_included"] if is_whitelisted(classified_map, sid))
