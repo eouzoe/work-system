@@ -988,7 +988,9 @@ mod tests {
     fn handle_queue_full_refuses_instead_of_hanging() {
         let dir = tmpdir("queuefull");
         let mut handle = EngineHandle::open_no_sync(&dir, 1_000_000_000).unwrap();
-        let plan = PlanCmd { stage: "s1".into(), line: "feature".into(), run: "sleep 10".into(), outcome: "slow".into(), ..Default::default() };
+        let marker = std::env::temp_dir().join(format!("wsrust-queuefull-prove-{}-{}.marker", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0)));
+        let _ = std::fs::remove_file(&marker);
+        let plan = PlanCmd { stage: "s1".into(), line: "feature".into(), run: format!("touch '{}' && sleep 10", marker.display()), outcome: "slow".into(), ..Default::default() };
         assert!(handle.send(Job { command_id: "p1".into(), command: Command::Plan(plan), order: "900".into() }).unwrap().is_none());
         let offer_reply = handle.send(Job {
             command_id: "o1".into(),
@@ -1011,10 +1013,23 @@ mod tests {
             .sender
             .send(Envelope::ProveAndDone { order: "900".into(), stage: "s1".into(), reply: tx })
             .unwrap();
-        for _ in 0..QUEUE_CAPACITY {
-            let (btx, _brx) = std::sync::mpsc::channel();
-            handle.sender.try_send(Envelope::Board("900".into(), btx)).expect("queue has room");
+        // 同步點：marker 出現即演員已進入 prove 並停在 sleep，不再 drain 佇列。
+        // 原測試假設送出 ProveAndDone 後佇列即被 prove 阻塞，實際演員先 drain 一批（含 prove 與部分 Board），固定送 QUEUE_CAPACITY 格永遠差數格滿不了。
+        let prove_started = std::time::Instant::now();
+        while !marker.exists() {
+            assert!(prove_started.elapsed() < std::time::Duration::from_secs(10), "prove did not start: marker never appeared");
+            std::thread::sleep(std::time::Duration::from_millis(10));
         }
+        let mut queue_full = false;
+        for _ in 0..(QUEUE_CAPACITY * 2) {
+            let (btx, _brx) = std::sync::mpsc::channel();
+            match handle.sender.try_send(Envelope::Board("900".into(), btx)) {
+                Ok(()) => {}
+                Err(std::sync::mpsc::TrySendError::Full(_)) => { queue_full = true; break; }
+                Err(std::sync::mpsc::TrySendError::Disconnected(_)) => panic!("actor disconnected while filling mailbox"),
+            }
+        }
+        assert!(queue_full, "mailbox must actually fill while actor is blocked in prove");
         let err = handle
             .send(Job {
                 command_id: "overflow".into(),
@@ -1027,6 +1042,9 @@ mod tests {
         assert!(matches!(err, KernelError::QueueFull(_)), "full mailbox refuses typed: {err:?}");
         let proved = rx.recv_timeout(std::time::Duration::from_secs(30)).expect("actor finishes prove");
         assert!(proved.unwrap().is_none(), "queued prove still completes after drain");
+        // 同步點：board 回覆在所有先前 Board 之後，確保 drain 完畢再 close（close 為單次 try_send，撞滿佇列會 QueueFull）。
+        handle.board("900").expect("actor drains queued boards");
+        let _ = std::fs::remove_file(&marker);
         handle.close().unwrap();
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -1075,8 +1093,16 @@ mod tests {
         }
         let dir = tmpdir("sandbox");
         let mut engine = Engine::open_no_sync(&dir, 1_000_000_000).unwrap();
-        let escape = "/home/eouzoe/landlock-escape-marker";
-        let _ = std::fs::remove_file(escape);
+        // 路徑環境無關：沙箱放行 cwd 與 /tmp（landlock_prove_sandbox），escape 須在其外才測得到阻擋；tempdir 本身在放行範圍內，只借 pid+時間戳作唯一命名，根目錄依序取 HOME、cwd 父層、tempdir 父層中第一個不在 cwd/temp 內者。
+        let cwd = std::env::current_dir().unwrap_or_default();
+        let temp = std::env::temp_dir();
+        let mut roots: Vec<PathBuf> = Vec::new();
+        if let Some(home) = std::env::var_os("HOME").filter(|h| !h.is_empty() && PathBuf::from(h).is_absolute()) { roots.push(PathBuf::from(home)); }
+        if let Some(parent) = cwd.parent() { roots.push(parent.to_path_buf()); }
+        if let Some(parent) = temp.parent() { roots.push(parent.to_path_buf()); }
+        let escape_root = roots.into_iter().find(|r| !r.starts_with(&cwd) && !r.starts_with(&temp)).unwrap_or_else(|| temp.clone());
+        let escape = escape_root.join(format!("wsrust-landlock-escape-{}-{}.marker", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0)));
+        let _ = std::fs::remove_file(&escape);
         let plan = PlanCmd {
             stage: "s1".into(),
             line: "feature".into(),
@@ -1084,16 +1110,24 @@ mod tests {
             outcome: "x".into(),
             conditions: vec![crate::orderdef::ConditionDef {
                 id: "c-escape".into(),
-                kind: crate::orderdef::ConditionKind::Example { run: format!("touch {escape}") },
+                kind: crate::orderdef::ConditionKind::Example { run: format!("touch '{}'", escape.display()) },
             }],
             ..Default::default()
         };
         assert!(engine.send(Job { command_id: "p1".into(), command: Command::Plan(plan), order: "900".into() }).unwrap().is_none());
         assert!(engine.send(Job { command_id: "o1".into(), command: Command::Offer(OfferCmd { stage: "s1".into(), session: "w".into(), intent: None , pubkey: String::new(), sig: String::new()}), order: "900".into() }).unwrap().is_none());
         assert!(engine.send(Job { command_id: "t1".into(), command: Command::Take(TakeCmd { stage: "s1".into(), session: "w".into(), attempt: 1 , pubkey: String::new(), sig: String::new()}), order: "900".into() }).unwrap().is_none());
+        let degrades_before = Engine::landlock_degrade_count();
         let reply = engine.prove_and_done("900", "s1").unwrap();
+        // 沙箱建立失敗時產品設計為降級無沙箱執行（degrade 計數增加）；此時阻擋性質不可測，跳過斷言而非誤報失敗。
+        if Engine::landlock_degrade_count() > degrades_before {
+            let _ = std::fs::remove_file(&escape);
+            let _ = std::fs::remove_dir_all(&dir);
+            return;
+        }
         assert!(reply.is_some(), "escape write refused by sandbox");
-        assert!(!std::path::Path::new(escape).exists());
+        assert!(!escape.exists());
+        let _ = std::fs::remove_file(&escape);
         let _ = std::fs::remove_dir_all(&dir);
     }
     #[test]
