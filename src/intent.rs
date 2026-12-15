@@ -796,6 +796,23 @@ mod tests {
     }
 
     #[test]
+    fn artifact_done_decision_recorded_equality_both_ways() {
+        assert_eq!(artifact_done(Kind::Decision, "recorded"), Some(true), "decision 已 recorded 視為完成");
+        assert_eq!(artifact_done(Kind::Decision, "open"), Some(false), "decision 未 recorded 不得視為完成");
+        assert_eq!(artifact_done(Kind::Decision, "learned"), Some(false), "decision 在其他狀態不得視為完成");
+        let mut state = State::default();
+        apply(&mut state, &classify_open("aaaa0010", "dec-one", Kind::Decision)).unwrap();
+        let spoken = vec!["aaaa0010".to_string()];
+        let m = missing(&state, &spoken);
+        assert_eq!(m.loose.len(), 1, "open 的 decision 被聽見後應列入未完成");
+        assert_eq!(m.loose[0].node, "dec-one");
+        apply(&mut state, &advance("dec-one", Step::Recorded { where_ref: Reference::File { path: "docs/dec.md".into() } })).unwrap();
+        assert_eq!(state.nodes["dec-one"].state, "recorded");
+        let m2 = missing(&state, &spoken);
+        assert!(m2.loose.is_empty(), "recorded 的 decision 不得再列入未完成，got {:?}", m2.loose);
+    }
+
+    #[test]
     fn historical_json_shapes_decode() {
         let classified: Event = serde_json::from_str(
             r#"{"_tag":"classified","at":"2026-11-28T01:10:00.095Z","by":"plan","reading":"x","said":"fcca48f0","verdict":{"_tag":"links","items":[{"_tag":"opens","kind":"requirement","node":"intent-model"}]}}"#,

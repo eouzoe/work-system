@@ -163,6 +163,48 @@ mod tests {
     }
 
     #[test]
+    fn register_project_via_child_returns_and_persists_entry() {
+        let dir = std::env::temp_dir().join(format!("ws-register-project-{}-{:?}", std::process::id(), std::time::SystemTime::now()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let registry_path = dir.join("projects.json");
+        let exe = std::env::current_exe().unwrap();
+        let output = std::process::Command::new(exe)
+            .args(["--exact", "projects::tests::register_project_child_entry", "--nocapture", "--test-threads=1"])
+            .env(PROJECTS_FILE_ENV, &registry_path)
+            .env("WS_MUTKILL_REGISTER_CHILD", "1")
+            .output()
+            .expect("spawn child test binary");
+        assert!(
+            output.status.success(),
+            "register_project child assertions failed: stdout={} stderr={}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let loaded = ProjectRegistry::load(&registry_path).unwrap();
+        assert_eq!(loaded.projects.len(), 1, "register_project 必須把 entry 存回註冊表");
+        assert_eq!(loaded.projects[0].name, "alpha-mutkill");
+        assert_eq!(loaded.projects[0].dir, "/work/alpha-mutkill");
+        assert_eq!(loaded.projects[0].board_dir, "/work/alpha-mutkill/.work-system-rust");
+        assert_eq!(loaded.projects[0].key, project_key(Path::new("/work/alpha-mutkill")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn register_project_child_entry() {
+        if std::env::var("WS_MUTKILL_REGISTER_CHILD").is_err() {
+            return;
+        }
+        let entry = register_project("alpha-mutkill", Path::new("/work/alpha-mutkill"), Path::new("/work/alpha-mutkill/.work-system-rust")).unwrap();
+        assert_eq!(entry.name, "alpha-mutkill", "register_project 回傳 entry 必須是登記的專案，不得是預設空值");
+        assert_eq!(entry.dir, "/work/alpha-mutkill");
+        assert_eq!(entry.board_dir, "/work/alpha-mutkill/.work-system-rust");
+        assert_eq!(entry.key, project_key(Path::new("/work/alpha-mutkill")));
+        assert_eq!(entry.key.len(), 8);
+        assert!(entry.last_seen > 0, "last_seen 必須寫入登記時刻");
+    }
+
+    #[test]
     fn project_key_stable_for_same_root() {
         assert_eq!(project_key(Path::new("/work/alpha")), project_key(Path::new("/work/alpha")));
         assert_ne!(project_key(Path::new("/work/alpha")), project_key(Path::new("/work/beta")));

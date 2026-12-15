@@ -568,6 +568,33 @@ mod tests {
     }
 
     #[test]
+    fn mmaplog_open_segment_retries_transient_lock_then_succeeds() {
+        let dir = tmpdir("transient-lock");
+        std::fs::create_dir_all(&dir).unwrap();
+        let seg = segment_path(&dir, 0);
+        let cpath = CString::new(seg.as_os_str().as_encoded_bytes()).unwrap();
+        let hold_fd = unsafe { libc::open(cpath.as_ptr(), libc::O_RDWR | libc::O_CREAT | libc::O_CLOEXEC, 0o644) };
+        assert!(hold_fd >= 0, "holder open failed: {}", std::io::Error::last_os_error());
+        let rc = unsafe { libc::flock(hold_fd, libc::LOCK_EX | libc::LOCK_NB) };
+        assert_eq!(rc, 0, "holder flock failed: {}", std::io::Error::last_os_error());
+        let releaser = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            unsafe {
+                libc::flock(hold_fd, libc::LOCK_UN);
+                libc::close(hold_fd);
+            }
+        });
+        let opened = MmapLog::open_segment(&dir, 0);
+        let _ = releaser.join();
+        let (base, fd) = opened.expect("瞬態持鎖在有界重試期內釋放時，open_segment 應重試成功而非立即 Locked");
+        unsafe {
+            libc::munmap(base as *mut libc::c_void, SEG_LEN);
+            libc::close(fd);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn mmaplog_rotate_recycles_segment() {
         let dir = tmpdir("rotate");
         let mut log = MmapLog::open(&dir).unwrap();

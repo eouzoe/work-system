@@ -182,13 +182,10 @@ src/engine/command.rs:415:13: delete match arm Command::Reject(c) in Command::to
 src/engine/command.rs:416:13: delete match arm Command::Repair(c) in Command::to_wire
 src/engine/command.rs:417:13: delete match arm Command::Release(c) in Command::to_wire
 src/engine/command.rs:423:13: delete match arm Command::Expire(c) in Command::to_wire
-src/engine/command.rs:429:13: delete match arm Command::FailMerge(c) in Command::to_wire
-src/engine/command.rs:463:13: delete match arm "IntentEvent" in Command::from_kind_str
 src/engine/command.rs:467:13: delete match arm "RefreshCredential" in Command::from_kind_str
 src/engine/command.rs:481:13: delete match arm "SealCondition" in Command::from_kind_str
 src/engine/command.rs:484:13: delete match arm "RejectStage" in Command::from_kind_str
 src/engine/command.rs:487:13: delete match arm "ExpireStage" in Command::from_kind_str
-src/engine/command.rs:488:13: delete match arm "FailMerge" in Command::from_kind_str
 src/engine/command.rs:489:13: delete match arm "RetractStage" in Command::from_kind_str
 src/engine/crypto.rs:150:5: replace command_signing_bytes -> Vec<u8> with vec![0]
 src/engine/crypto.rs:150:5: replace command_signing_bytes -> Vec<u8> with vec![]
@@ -376,8 +373,6 @@ src/engine/prove.rs:159:37: replace << with >> in Engine::landlock_prove_sandbox
 src/engine/prove.rs:161:33: replace << with >> in Engine::landlock_prove_sandbox
 src/engine/prove.rs:162:36: replace << with >> in Engine::landlock_prove_sandbox
 src/engine/prove.rs:163:35: replace << with >> in Engine::landlock_prove_sandbox
-src/engine/prove.rs:164:105: replace | with & in Engine::landlock_prove_sandbox
-src/engine/prove.rs:164:105: replace | with ^ in Engine::landlock_prove_sandbox
 src/engine/prove.rs:164:119: replace | with & in Engine::landlock_prove_sandbox
 src/engine/prove.rs:164:119: replace | with ^ in Engine::landlock_prove_sandbox
 src/engine/prove.rs:164:133: replace | with & in Engine::landlock_prove_sandbox
@@ -531,8 +526,6 @@ src/intent.rs:18:9: replace && with || in is_valid_node_id
 src/intent.rs:192:5: replace is_terminal -> bool with true
 src/intent.rs:331:50: replace == with != in evolve
 src/intent.rs:388:5: replace fold -> Result<State, (usize, Refusal)> with Ok(Default::default())
-src/intent.rs:416:38: replace == with != in artifact_done
-src/intent.rs:416:9: delete match arm Kind::Decision in artifact_done
 src/intent.rs:423:54: delete ! in missing
 src/intent.rs:423:5: replace missing -> Missing with Default::default()
 src/intent.rs:429:43: replace && with || in missing
@@ -717,7 +710,6 @@ src/mmaplog.rs:106:15: replace < with <= in MmapLog::open_segment
 src/mmaplog.rs:106:15: replace < with == in MmapLog::open_segment
 src/mmaplog.rs:109:66: replace | with & in MmapLog::open_segment
 src/mmaplog.rs:109:66: replace | with ^ in MmapLog::open_segment
-src/mmaplog.rs:110:20: replace != with == in MmapLog::open_segment
 src/mmaplog.rs:112:54: replace + with - in MmapLog::open_segment
 src/mmaplog.rs:113:45: replace < with <= in MmapLog::open_segment
 src/mmaplog.rs:113:45: replace < with == in MmapLog::open_segment
@@ -851,7 +843,6 @@ src/orderdef.rs:68:13: delete match arm 1 in PriorityClass::from_index
 src/orderdef.rs:710:58: replace < with > in ratchet_check
 src/orderdef.rs:73:9: replace PriorityClass::as_str -> &'static str with ""
 src/projects.rs:10:12: delete ! in projects_registry_path
-src/projects.rs:119:5: replace register_project -> Result<ProjectEntry, String> with Ok(Default::default())
 src/projects.rs:17:21: delete ! in projects_registry_path
 src/projects.rs:35:5: replace now_secs -> u64 with 0
 src/projects.rs:35:5: replace now_secs -> u64 with 1

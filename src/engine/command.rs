@@ -512,3 +512,47 @@ impl<T: Serialize> Serialize for Proven<T> {
         self.0.serialize(serializer)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fail_merge_wire_roundtrip_preserves_reason_and_stage() {
+        let cmd = Command::FailMerge(FailMergeCmd { stage: "s1".into(), reason: "合併衝突：src/lib.rs".into() });
+        assert_eq!(cmd.kind(), "FailMerge");
+        let wire = cmd.to_wire();
+        assert_eq!(wire.stage, "s1");
+        assert_eq!(wire.reason, "合併衝突：src/lib.rs", "FailMerge 的 reason 必須進 wire，重放時才不遺失");
+        let back = Command::from_kind_str(cmd.kind(), wire).expect("FailMerge kind 必須能重建");
+        match back {
+            Command::FailMerge(c) => {
+                assert_eq!(c.stage, "s1");
+                assert_eq!(c.reason, "合併衝突：src/lib.rs");
+            }
+            other => panic!("expected FailMerge, got {}", other.kind()),
+        }
+    }
+
+    #[test]
+    fn intent_event_kind_str_roundtrip() {
+        let event = crate::intent::Event::Classified {
+            at: "2026-12-13T00:00:00.000Z".into(),
+            by: "test".into(),
+            reading: "讀法".into(),
+            said: "aaaa0001".into(),
+            verdict: crate::intent::Verdict::Links { items: vec![] },
+        };
+        let cmd = Command::Intent(IntentCmd { event: Box::new(event.clone()) });
+        assert_eq!(cmd.kind(), "IntentEvent");
+        let wire = cmd.to_wire();
+        assert_eq!(wire.intent_event, Some(event.clone()));
+        let back = Command::from_kind_str("IntentEvent", wire).expect("IntentEvent kind 必須能重建，v1 重放與 CLI 路徑靠它");
+        match back {
+            Command::Intent(c) => assert_eq!(*c.event, event),
+            other => panic!("expected Intent, got {}", other.kind()),
+        }
+        let missing = Command::from_kind_str("IntentEvent", WireInput::default());
+        assert!(missing.is_none(), "IntentEvent 缺 intent_event 時不可偽造重建");
+    }
+}
