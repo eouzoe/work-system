@@ -51,8 +51,8 @@ futures-sink v0.3.34
 futures-task v0.3.34
 futures-util v0.3.34
 futures-util v0.3.34 (*)
-getrandom v0.3.4
 getrandom v0.4.4
+getrandom v0.4.4 (*)
 globset v0.4.22
 hashbrown v0.17.2
 heck v0.5.0
@@ -86,8 +86,8 @@ regex v1.13.2
 regex-automata v0.4.19
 regex-automata v0.4.19 (*)
 regex-syntax v0.8.12
-rmcp v3.14.0
-rmcp-macros v3.14.0 (proc-macro)
+rmcp v3.15.0
+rmcp-macros v3.15.0 (proc-macro)
 rustc_version v0.4.1
 same-file v1.0.6
 schemars v1.2.3
