@@ -1106,7 +1106,32 @@ impl WorkServer {
         }
     }
 
-    #[tool(name = "work_init", description = "在指定根目錄產生專案設定與原話庫（init）")]
+    fn ensure_vcs(base: &std::path::Path) -> Result<String, String> {
+        if base.join(".jj").is_dir() {
+            return Ok("vcs=skipped-existing-jj".to_string());
+        }
+        let has_git = base.join(".git").exists();
+        let args: Vec<&str> = if has_git { vec!["git", "init", "--colocate"] } else { vec!["git", "init"] };
+        let out = std::process::Command::new("jj")
+            .args(&args)
+            .current_dir(base)
+            .output()
+            .map_err(|e| format!("找不到 jj（{e}），無法啟用版本控制"))?;
+        if !out.status.success() {
+            return Err(format!("jj {} 失敗：{}", args.join(" "), String::from_utf8_lossy(&out.stderr).trim()));
+        }
+        let probe = std::process::Command::new("jj")
+            .args(["log", "--no-graph", "-r", "::@", "-T", "1"])
+            .current_dir(base)
+            .output()
+            .map_err(|e| format!("jj log 驗證失敗（{e}）"))?;
+        if !probe.status.success() {
+            return Err(format!("jj log 無法讀取歷史：{}", String::from_utf8_lossy(&probe.stderr).trim()));
+        }
+        Ok(if has_git { "vcs=jj-colocated".to_string() } else { "vcs=jj-init".to_string() })
+    }
+
+    #[tool(name = "work_init", description = "在指定根目錄產生專案設定與原話庫（init；確保 jj 版本控制：無倉則 jj git init，既有 git 倉 colocate）")]
     fn work_init(&self, Parameters(p): Parameters<InitParams>) -> String {
         let base = std::path::Path::new(&p.root);
         let cfg_dir = base.join(".work-system");
@@ -1119,14 +1144,17 @@ impl WorkServer {
             body.push_str(&format!("micro_order = \"{micro_order}\"\n"));
         }
         match std::fs::write(cfg_dir.join("config.toml"), body) {
-            Ok(()) => {
-                let root_canon = std::fs::canonicalize(base).unwrap_or_else(|_| base.to_path_buf());
-                let eng_canon = std::fs::canonicalize(&eng_dir).unwrap_or_else(|_| eng_dir.clone());
-                match crate::projects::register_project(&p.name, &root_canon, &eng_canon) {
-                    Ok(entry) => format!("initialized {} project={}", p.root, entry.key),
-                    Err(e) => format!("initialized {} （專案登記失敗：{e}）", p.root),
+            Ok(()) => match Self::ensure_vcs(base) {
+                Ok(vcs_note) => {
+                    let root_canon = std::fs::canonicalize(base).unwrap_or_else(|_| base.to_path_buf());
+                    let eng_canon = std::fs::canonicalize(&eng_dir).unwrap_or_else(|_| eng_dir.clone());
+                    match crate::projects::register_project(&p.name, &root_canon, &eng_canon) {
+                        Ok(entry) => format!("initialized {} project={} {vcs_note}", p.root, entry.key),
+                        Err(e) => format!("initialized {} （專案登記失敗：{e}）{vcs_note}", p.root),
+                    }
                 }
-            }
+                Err(e) => format!("init 失敗：{e}"),
+            },
             Err(e) => format!("init 失敗：{e}"),
         }
     }

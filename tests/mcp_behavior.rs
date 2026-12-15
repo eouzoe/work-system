@@ -588,3 +588,35 @@ fn roster_tools_genesis_register_and_post_genesis_refusals() {
     assert!(late_genesis.contains("權限"), "genesis-admin bootstrap does not persist as admin: {late_genesis}");
     mcp.shutdown();
 }
+
+#[test]
+fn work_init_ensures_jj_colocate_and_idempotent() {
+    if std::process::Command::new("jj").arg("--version").output().is_err() {
+        return; // jj 不在 PATH 時跳過（CI 已釘版安裝，此為本機缺失保護）
+    }
+    let base = tempdir("init-vcs");
+    let engine_dir = base.join("engine");
+    let work_cwd = base.join("cwd");
+    std::fs::create_dir_all(&work_cwd).unwrap();
+    let mut mcp = Mcp::spawn(&engine_dir, &work_cwd);
+    let fresh = base.join("fresh-proj");
+    let first = mcp.call_text("work_init", serde_json::json!({"root": fresh.display().to_string(), "name": "fresh", "lines": ["一則原話"]}));
+    assert!(first.contains("initialized"), "init fresh project: {first}");
+    assert!(first.contains("vcs=jj-init"), "jj initialized noted: {first}");
+    assert!(fresh.join(".jj").is_dir(), ".jj exists after init");
+    let again = mcp.call_text("work_init", serde_json::json!({"root": fresh.display().to_string(), "name": "fresh", "lines": ["一則原話"]}));
+    assert!(again.contains("initialized") && again.contains("skipped-existing"), "repeat init idempotent: {again}");
+    // 既有 git 倉：colocate 後 jj log 可見歷史。
+    let repo = base.join("git-proj");
+    std::fs::create_dir_all(&repo).unwrap();
+    assert!(std::process::Command::new("git").arg("-C").arg(&repo).args(["init", "-q"]).status().expect("git init").success());
+    std::fs::write(repo.join("a.txt"), "x").unwrap();
+    assert!(std::process::Command::new("git").arg("-C").arg(&repo).args(["-c", "user.email=t@t", "-c", "user.name=t", "add", "."]).status().expect("git add").success());
+    assert!(std::process::Command::new("git").arg("-C").arg(&repo).args(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "init"]).status().expect("git commit").success());
+    let colo = mcp.call_text("work_init", serde_json::json!({"root": repo.display().to_string(), "name": "colo", "lines": ["一則原話"]}));
+    assert!(colo.contains("vcs=jj-colocated"), "colocated: {colo}");
+    assert!(repo.join(".jj").is_dir(), ".jj colocated");
+    let log = std::process::Command::new("jj").arg("-R").arg(&repo).args(["log", "--no-graph", "-r", "::@", "-T", "1"]).output().expect("jj log");
+    assert!(log.status.success(), "jj log sees colocated history");
+    mcp.shutdown();
+}
