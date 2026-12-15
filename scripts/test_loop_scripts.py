@@ -354,6 +354,49 @@ class EscalationTest(unittest.TestCase):
         self.assertEqual(after["ci_recurrence_count"], 3)
 
 
+class IdleMainTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.repo = write_checkpoint(self.tmp / "repo", {"spec0001": ["intent-model"]})
+        self.skip_query = (None, "gh unavailable: stub")
+
+    def _rewrite(self, seq, extra_orders=None):
+        p = self.repo / ".work-system-rust" / "checkpoint.json"
+        d = json.loads(p.read_text(encoding="utf-8"))
+        d["seq"] = seq
+        if extra_orders:
+            d["orders"].update(extra_orders)
+        p.write_text(json.dumps(d), encoding="utf-8")
+
+    def test_idle_main_taken_present_no_trigger(self):
+        self._rewrite(5000, {"162": {"stages": {"impl": {"state": "taken", "owner": "plan-rebuild-141"}}}})
+        triggers, after, _ = run_loop_triggers(self.tmp, self.repo, base_baseline(), self.skip_query)
+        self.assertNotIn("idle-main", {e["class"] for e in triggers.get("escalations", [])})
+        self.assertNotIn("idle_main_first_seen_seq", after)
+
+    def test_idle_main_within_window_no_trigger(self):
+        triggers, after, _ = run_loop_triggers(self.tmp, self.repo, base_baseline(), self.skip_query)
+        self.assertNotIn("idle-main", {e["class"] for e in triggers.get("escalations", [])})
+        self.assertEqual(after["idle_main_first_seen_seq"], 7)  # first seen recorded, seq diff 0
+
+    def test_idle_main_beyond_window_triggers_then_recovers(self):
+        run_loop_triggers(self.tmp, self.repo, base_baseline(), self.skip_query)  # first_seen=7
+        self._rewrite(601)  # seq diff 594 > 500, still ready + no main taken
+        triggers, _, stdout = run_loop_triggers(self.tmp, self.repo, None, self.skip_query)
+        esc = {e["class"]: e for e in triggers.get("escalations", [])}
+        self.assertEqual(esc["idle-main"]["severity"], 2)
+        self.assertEqual(esc["idle-main"]["level"], "critical")  # history [T,T]: short 2/3, long 2/10 (sev2 page)
+        self.assertEqual(esc["idle-main"]["first_seen_seq"], 7)
+        self.assertGreaterEqual(esc["idle-main"]["ready_count"], 1)
+        self.assertIn("ESCALATION", stdout)
+        # main session takes a stage -> resets to zero
+        self._rewrite(2000, {"162": {"stages": {"impl": {"state": "taken", "owner": "plan-rebuild-141"}}}})
+        triggers2, after2, _ = run_loop_triggers(self.tmp, self.repo, None, self.skip_query)
+        self.assertNotIn("idle-main", {e["class"] for e in triggers2.get("escalations", [])})
+        self.assertNotIn("idle_main_first_seen_seq", after2)
+        self.assertEqual(after2["idle_main_history"][-1], False)
+
+
 class BurnRateTest(unittest.TestCase):
     def test_severity_table(self):
         self.assertEqual(LT.severity_for_class("ci-recurrence"), 3)
@@ -364,6 +407,7 @@ class BurnRateTest(unittest.TestCase):
         self.assertEqual(LT.severity_for_class("recurring-unhandled:timeout"), 2)
         self.assertEqual(LT.severity_for_class("recurring-unhandled:event"), 1)
         self.assertEqual(LT.severity_for_class("recurring-unhandled:ci"), 1)
+        self.assertEqual(LT.severity_for_class("idle-main"), 2)
 
     def test_burn_level_boundaries(self):
         # sev2 base: page needs short>=2/3 AND long>=2/10; ticket long>=3/10 or short>=1/3

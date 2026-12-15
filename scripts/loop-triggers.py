@@ -30,7 +30,10 @@ long>=6/10 or short>=2/3 (timeout surface sev2, other recurring sev1).
 Level-triggered: burns recompute from persisted windows/counts each run,
 so entries persist until successes slide the windows down; ci_recurrence_
 count persists the long-window failure count (gh skip leaves it untouched).
-Successes entering the short window decay the level naturally.
+Successes entering the short window decay the level naturally. Idle-main
+surface: ready work present while plan-rebuild-141 holds no taken stage for
+>500 seq (first_seen seq persisted in baseline) escalates at severity 2
+through the same dual-window shape; any main-session take resets it.
 Writes ONLY state-dir files (loop-baseline.json / loop-triggers.json).
 Never opens orders, never writes board state.
 """
@@ -75,6 +78,7 @@ SEVERITY_BY_CLASS = {
     "claim-without-evidence": 2,
     "purify-collision": 2,
     "recurring-unhandled": 1,
+    "idle-main": 2,
 }
 
 
@@ -431,6 +435,26 @@ def main() -> int:
         if entry is not None:
             escalations.append(entry)
 
+    all_stages = [s for o in (ckpt.get("orders") or {}).values() if isinstance(o, dict)
+                  for s in ((o.get("stages") or {}).values()) if isinstance(s, dict)]
+    ready_count = sum(1 for s in all_stages if s.get("state") == "ready")
+    main_taken = any(s.get("state") == "taken" and s.get("owner") == "plan-rebuild-141" for s in all_stages)
+    idle_now = ready_count > 0 and not main_taken
+    idle_first_seen = baseline.get("idle_main_first_seen_seq") if isinstance(baseline.get("idle_main_first_seen_seq"), int) else None
+    if idle_now and idle_first_seen is None:
+        idle_first_seen = seq
+    if not idle_now:
+        idle_first_seen = None
+    idle_hist = list(baseline.get("idle_main_history") or [])[-9:] + [bool(idle_now)]
+    if idle_now and idle_first_seen is not None and (seq - idle_first_seen) > 500:
+        idle_entry = _escalation_entry(
+            "idle-main", sum(1 for h in idle_hist if h),
+            sum(1 for h in idle_hist[-3:] if h) / 3, sum(1 for h in idle_hist if h) / 10,
+            {"first_seen_run": None, "first_seen_seq": idle_first_seen,
+             "ready_count": ready_count})
+        if idle_entry is not None:
+            escalations.append(idle_entry)
+
     result = {
         "evaluated_at": now.isoformat().replace("+00:00", "Z"),
         "seq": seq,
@@ -453,6 +477,11 @@ def main() -> int:
     baseline["trigger_hit_streaks"] = new_streaks
     baseline["trigger_streak_since_seq"] = new_since
     baseline["trigger_hit_history"] = new_history
+    if idle_first_seen is None:
+        baseline.pop("idle_main_first_seen_seq", None)
+    else:
+        baseline["idle_main_first_seen_seq"] = idle_first_seen
+    baseline["idle_main_history"] = idle_hist
     _write_json_fsync(baseline_path, baseline)
     for name, t in triggers.items():
         print(f"{name}: {'TRIGGERED' if t['hit'] else 'ok'} {t}")
