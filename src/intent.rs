@@ -131,7 +131,7 @@ pub enum Verdict {
 #[serde(tag = "_tag", rename_all = "lowercase")]
 pub enum Event {
     Advanced { at: String, by: String, node: String, step: Step },
-    Classified { at: String, by: String, reading: String, said: String, verdict: Verdict },
+    Classified { at: String, by: String, reading: String, said: String, verdict: Verdict, #[serde(default, skip_serializing_if = "Option::is_none")] session: Option<String> },
     Needs { at: String, by: String, node: String, on: String },
     DispositionSet { at: String, by: String, node: String, disposition: Disposition, reason: String },
 }
@@ -158,6 +158,8 @@ pub struct Node {
     pub disposition: Option<Disposition>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub disposition_reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_session: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -341,7 +343,7 @@ pub fn evolve(state: &mut State, event: &Event) {
                 found.changed = at.clone();
             }
         }
-        Event::Classified { at, said, verdict, .. } => {
+        Event::Classified { at, said, verdict, session, .. } => {
             let mut linked = Vec::new();
             if let Verdict::Links { items } = verdict {
                 for link in items {
@@ -351,6 +353,9 @@ pub fn evolve(state: &mut State, event: &Event) {
                             if let Some(found) = state.nodes.get_mut(node) {
                                 found.said.push(said.clone());
                                 found.changed = at.clone();
+                                if session.is_some() {
+                                    found.last_session = session.clone();
+                                }
                             }
                         }
                         Link::Opens { kind, node } => {
@@ -367,6 +372,7 @@ pub fn evolve(state: &mut State, event: &Event) {
                                     history: Vec::new(),
                                     disposition: None,
                                     disposition_reason: None,
+                                    last_session: session.clone(),
                                 },
                             );
                         }
@@ -376,6 +382,12 @@ pub fn evolve(state: &mut State, event: &Event) {
             state.classified.insert(said.clone(), linked);
         }
     }
+}
+
+/// session 覆蓋計數：(帶 last_session 節點數, 節點總數)，供 doctor/覆蓋率量測（219 §4）。
+pub fn session_coverage(state: &State) -> (usize, usize) {
+    let with = state.nodes.values().filter(|n| n.last_session.is_some()).count();
+    (with, state.nodes.len())
 }
 
 pub fn apply(state: &mut State, event: &Event) -> Result<(), Refusal> {
@@ -727,6 +739,7 @@ mod tests {
             reading: "r".into(),
             said: said.into(),
             verdict: Verdict::Links { items: vec![Link::Opens { kind, node: node.into() }] },
+            session: None,
         }
     }
     fn advance(node: &str, step: Step) -> Event {
@@ -750,6 +763,23 @@ mod tests {
     }
 
     #[test]
+    fn classified_session_baggage_and_legacy_replay() {
+        let mut state = State::default();
+        let mut ev = classify_open("aaaa0010", "sess-node", Kind::Requirement);
+        if let Event::Classified { session, .. } = &mut ev {
+            *session = Some("sess-x".into());
+        }
+        apply(&mut state, &ev).unwrap();
+        assert_eq!(state.nodes["sess-node"].last_session.as_deref(), Some("sess-x"));
+        assert_eq!(session_coverage(&state), (1, 1));
+        // 舊事件 JSON（無 session 欄）照樣解碼重播，last_session 維持 None。
+        let legacy: Event = serde_json::from_str(r#"{"_tag":"classified","at":"2026-12-13T00:00:00.000Z","by":"plan","reading":"r","said":"aaaa0011","verdict":{"_tag":"links","items":[{"_tag":"opens","kind":"requirement","node":"legacy-node"}]}}"#).expect("legacy event decodes");
+        apply(&mut state, &legacy).unwrap();
+        assert_eq!(state.nodes["legacy-node"].last_session, None);
+        assert_eq!(session_coverage(&state), (1, 2));
+    }
+
+    #[test]
     fn classify_refusals() {
         let mut state = State::default();
         apply(&mut state, &classify_open("aaaa0001", "req-one", Kind::Requirement)).unwrap();
@@ -758,6 +788,7 @@ mod tests {
         let join_missing = Event::Classified {
             at: at(), by: "plan".into(), reading: "r".into(), said: "aaaa0003".into(),
             verdict: Verdict::Links { items: vec![Link::Joins { node: "ghost-node".into() }] },
+            session: None,
         };
         assert!(matches!(apply(&mut state, &join_missing), Err(Refusal::NoSuchNode { .. })));
         assert!(matches!(apply(&mut state, &classify_open("ZZZ", "req-two", Kind::Idea)), Err(Refusal::InvalidId { .. })));

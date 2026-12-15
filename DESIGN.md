@@ -13,36 +13,36 @@
 | src/adapter/mod.rs | 9 |
 | src/adapter/scan.rs | 23 |
 | src/engine/actor.rs | 470 |
-| src/engine/auth.rs | 414 |
-| src/engine/command.rs | 685 |
+| src/engine/auth.rs | 412 |
+| src/engine/command.rs | 686 |
 | src/engine/crypto.rs | 250 |
 | src/engine/execute.rs | 1190 |
 | src/engine/fold.rs | 300 |
 | src/engine/prove.rs | 1130 |
-| src/engine/store.rs | 1052 |
-| src/engine.rs | 3248 |
+| src/engine/store.rs | 1063 |
+| src/engine.rs | 3293 |
 | src/errors.rs | 105 |
-| src/intent.rs | 996 |
+| src/intent.rs | 1027 |
 | src/journal.rs | 170 |
 | src/lib.rs | 15 |
 | src/main.rs | 532 |
-| src/mcp.rs | 1445 |
+| src/mcp.rs | 1477 |
 | src/mmaplog.rs | 791 |
 | src/model.rs | 560 |
-| src/orderdef.rs | 1352 |
+| src/orderdef.rs | 1353 |
 | src/projects.rs | 213 |
 | src/router.rs | 232 |
 | src/ship.rs | 124 |
 | src/snapshot.rs | 311 |
 | src/transitions.rs | 80 |
-| 合計 | 15713 |
+| 合計 | 15832 |
 
 ## 表面
 
 - MCP 工具（src/mcp.rs 字串集）：24 個 — work_accept, work_archive, work_checkpoint, work_disposition, work_doctor, work_done, work_init, work_intent_classify, work_intent_import, work_intent_status, work_member_register, work_member_revoke, work_member_role, work_next, work_offer, work_plan, work_priority_boost, work_prove, work_release, work_retract, work_seal, work_settle, work_status, work_take
 - formal 規格檔：11 — formal/capability.qnt, formal/condstrength.qnt, formal/dispatch.qnt, formal/eventchain.qnt, formal/increq.qnt, formal/intent.qnt, formal/intentgate.qnt, formal/mmaplog2.qnt, formal/shipdiff.qnt, formal/stepflow.qnt, formal/transitions.json
 - CI jobs（.github/workflows）：19 — audit, copy-build, formal-capability, formal-check, formal-condstrength, formal-eventchain, formal-increq, formal-intent, formal-intentgate, formal-mmaplog2, formal-shipdiff, formal-stepflow, kani, miri, mutants, rust, supply-chain, title, verus
-- 測試總數：產品倉測試共 231 條（逐檔見 TESTING.md）
+- 測試總數：產品倉測試共 235 條（逐檔見 TESTING.md）
 
 ## 信任模型（授權 roster）
 

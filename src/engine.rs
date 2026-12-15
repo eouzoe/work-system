@@ -1555,6 +1555,7 @@ mod tests {
                 history: Vec::new(),
                 disposition: None,
                 disposition_reason: None,
+                last_session: None,
             });
             engine.intent.classified.insert(said.into(), vec![node.into()]);
         }
@@ -1679,6 +1680,7 @@ mod tests {
             history: Vec::new(),
             disposition: None,
             disposition_reason: None,
+            last_session: None,
         });
         engine.intent.classified.insert("aaaa0001".into(), vec!["n1".into()]);
         let plan = Job {
@@ -1742,6 +1744,7 @@ mod tests {
             history: Vec::new(),
             disposition: None,
             disposition_reason: None,
+            last_session: None,
         });
         engine.intent.classified.insert("aaaa0001".into(), vec!["n1".into()]);
         for (cid, stage) in [("p1", "s1"), ("p2", "s2"), ("p3", "s3")] {
@@ -3042,6 +3045,7 @@ mod tests {
             history: Vec::new(),
             disposition: None,
             disposition_reason: None,
+            last_session: None,
         });
         engine.intent.classified.insert("aaaa0001".into(), vec!["n1".into()]);
         let plan = |cid: &str, order: &str, imp: u8, prio: Option<crate::orderdef::PriorityClass>| {

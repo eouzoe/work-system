@@ -669,6 +669,7 @@ mod tests {
             reading: "讀法".into(),
             said: "aaaa0001".into(),
             verdict: crate::intent::Verdict::Links { items: vec![] },
+            session: None,
         };
         let cmd = Command::Intent(IntentCmd { event: Box::new(event.clone()) });
         assert_eq!(cmd.kind(), "IntentEvent");

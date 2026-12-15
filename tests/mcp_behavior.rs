@@ -590,6 +590,27 @@ fn roster_tools_genesis_register_and_post_genesis_refusals() {
 }
 
 #[test]
+fn classify_carries_session_into_coverage() {
+    let base = tempdir("classify-session");
+    let engine_dir = base.join("engine");
+    let work_cwd = base.join("cwd");
+    std::fs::create_dir_all(&work_cwd).unwrap();
+    let mut mcp = Mcp::spawn(&engine_dir, &work_cwd);
+    assert_eq!(
+        mcp.call_text("work_intent_classify", serde_json::json!({
+            "said": "dddd0005",
+            "reading": "session baggage 測試",
+            "session": "sess-alpha",
+            "verdict": {"_tag": "links", "items": [{"_tag": "opens", "kind": "requirement", "node": "sess-req"}]}
+        })),
+        "ok"
+    );
+    let status = mcp.call_text("work_intent_status", serde_json::json!({"spoken": []}));
+    assert!(status.contains("session_cov=1/1"), "session coverage visible: {status}");
+    mcp.shutdown();
+}
+
+#[test]
 fn work_init_ensures_jj_colocate_and_idempotent() {
     if std::process::Command::new("jj").arg("--version").output().is_err() {
         return; // jj 不在 PATH 時跳過（CI 已釘版安裝，此為本機缺失保護）

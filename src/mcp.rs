@@ -185,6 +185,8 @@ struct IntentClassifyParams {
     said: String,
     reading: String,
     verdict: crate::intent::Verdict,
+    #[serde(default)]
+    session: Option<String>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -687,6 +689,7 @@ impl WorkServer {
             reading: p.reading,
             said: p.said,
             verdict: p.verdict,
+            session: p.session.filter(|s| !s.trim().is_empty()),
         };
         let engine = match self.eng() {
             Ok(e) => e,
@@ -717,8 +720,9 @@ impl WorkServer {
             }
         };
         let missing = crate::intent::missing(&state, &p.spoken);
+        let (sess_with, sess_total) = crate::intent::session_coverage(&state);
         let mut out = format!(
-            "classified={} nodes={} open={}",
+            "classified={} nodes={} open={} session_cov={sess_with}/{sess_total}",
             state.classified.len(),
             state.nodes.len(),
             crate::intent::open_nodes(&state).len()

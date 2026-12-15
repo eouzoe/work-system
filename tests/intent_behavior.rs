@@ -18,6 +18,7 @@ fn classify(said: &str, node: &str, kind: Kind) -> Event {
         reading: "r".into(),
         said: said.into(),
         verdict: Verdict::Links { items: vec![Link::Opens { kind, node: node.into() }] },
+        session: None,
     }
 }
 
