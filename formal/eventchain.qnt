@@ -43,6 +43,16 @@ module eventchain {
   //   and trusts the checkpoint values it reads. This spec's VerifyStep
   //   instead binds tip and fold over the whole chain. Aligning the
   //   production restore path is a separate follow-up, not this spec.
+  // - Durability frontier (162 crash spec): appends land in a pending
+  //   batch; a batch is synced (synced := length) and only then acked
+  //   (acked := length), matching the production send_batch order after
+  //   the F1 ruling (whole-batch sync before any ack). acked <= synced
+  //   is therefore an invariant, not an assumption. An OS crash loses
+  //   exactly the unsynced tail (CrashLoseUnsynced); a torn sync loses
+  //   only records at or after the acked frontier (CrashTornSync). A
+  //   checkpoint taken over unsynced records fails verification after
+  //   truncation (checkpointMatches is false when seq > length), which
+  //   is the honest signal, not a silent heal.
   // - Credential/session journal lines share this payload domain
   //   (gen7 sync): kinds SessionRegistered (production
   //   session_registered sparse line) and SealedCommit (production
@@ -172,6 +182,8 @@ module eventchain {
   var migrated: bool
   var migrateEpoch: int
   var migrateLen: int
+  var acked: int
+  var synced: int
 
   action init = all {
     payloads' = [],
@@ -192,6 +204,8 @@ module eventchain {
     migrated' = false,
     migrateEpoch' = -1,
     migrateLen' = 0,
+    acked' = 0,
+    synced' = 0,
   }
 
   action AppendV2Step = {
@@ -224,6 +238,8 @@ module eventchain {
       migrated' = migrated,
       migrateEpoch' = migrateEpoch,
       migrateLen' = migrateLen,
+      acked' = acked,
+      synced' = synced,
     }
   }
 
@@ -257,6 +273,8 @@ module eventchain {
       migrated' = migrated,
       migrateEpoch' = migrateEpoch,
       migrateLen' = migrateLen,
+      acked' = acked,
+      synced' = synced,
     }
   }
 
@@ -283,6 +301,8 @@ module eventchain {
     migrated' = migrated,
     migrateEpoch' = migrateEpoch,
     migrateLen' = migrateLen,
+    acked' = acked,
+    synced' = synced,
   }
 
   // An honest re-checkpoint recomputes from the payloads, so a tamper
@@ -311,6 +331,8 @@ module eventchain {
     migrated' = migrated,
     migrateEpoch' = migrateEpoch,
     migrateLen' = migrateLen,
+    acked' = acked,
+    synced' = synced,
   }
 
   action TamperPayloadStep = {
@@ -339,6 +361,8 @@ module eventchain {
       migrated' = migrated,
       migrateEpoch' = migrateEpoch,
       migrateLen' = migrateLen,
+      acked' = acked,
+      synced' = synced,
     }
   }
 
@@ -366,6 +390,8 @@ module eventchain {
       migrated' = migrated,
       migrateEpoch' = migrateEpoch,
       migrateLen' = migrateLen,
+      acked' = acked,
+      synced' = synced,
     }
   }
 
@@ -393,6 +419,8 @@ module eventchain {
       migrated' = migrated,
       migrateEpoch' = migrateEpoch,
       migrateLen' = migrateLen,
+      acked' = acked,
+      synced' = synced,
     }
   }
 
@@ -423,6 +451,8 @@ module eventchain {
       migrated' = migrated,
       migrateEpoch' = migrateEpoch,
       migrateLen' = migrateLen,
+      acked' = acked,
+      synced' = synced,
     }
   }
 
@@ -456,6 +486,8 @@ module eventchain {
     verifyOk' = verifyOk,
     firstBad' = firstBad,
     done' = done,
+    acked' = acked,
+    synced' = synced,
   }
 
   action VerifyStep = {
@@ -482,6 +514,8 @@ module eventchain {
       migrated' = migrated,
       migrateEpoch' = migrateEpoch,
       migrateLen' = migrateLen,
+      acked' = acked,
+      synced' = synced,
     }
   }
 
@@ -505,6 +539,111 @@ module eventchain {
     migrated' = migrated,
     migrateEpoch' = migrateEpoch,
     migrateLen' = migrateLen,
+    acked' = acked,
+    synced' = synced,
+  }
+
+  action SyncStep = all {
+    not(done),
+    payloads' = payloads,
+    stored' = stored,
+    versions' = versions,
+    epochs' = epochs,
+      curEpoch' = curEpoch,
+      anchorEpoch' = anchorEpoch,
+      checkpointSeq' = checkpointSeq,
+      checkpointTip' = checkpointTip,
+      checkpointFold' = checkpointFold,
+      tampered' = tampered,
+      tamperKind' = tamperKind,
+      tamperIndex' = tamperIndex,
+      verifyOk' = verifyOk,
+      firstBad' = firstBad,
+      done' = done,
+      migrated' = migrated,
+      migrateEpoch' = migrateEpoch,
+      migrateLen' = migrateLen,
+      acked' = acked,
+      synced' = payloads.length(),
+  }
+
+  action AckStep = all {
+    not(done),
+    synced == payloads.length(),
+    payloads' = payloads,
+    stored' = stored,
+    versions' = versions,
+    epochs' = epochs,
+      curEpoch' = curEpoch,
+      anchorEpoch' = anchorEpoch,
+      checkpointSeq' = checkpointSeq,
+      checkpointTip' = checkpointTip,
+      checkpointFold' = checkpointFold,
+      tampered' = tampered,
+      tamperKind' = tamperKind,
+      tamperIndex' = tamperIndex,
+      verifyOk' = verifyOk,
+      firstBad' = firstBad,
+      done' = done,
+      migrated' = migrated,
+      migrateEpoch' = migrateEpoch,
+      migrateLen' = migrateLen,
+      acked' = payloads.length(),
+      synced' = synced,
+  }
+
+  action CrashLoseUnsyncedStep = all {
+    not(done),
+    not(tampered),
+    payloads' = payloads.slice(0, synced),
+    stored' = stored.slice(0, synced),
+    versions' = versions.slice(0, synced),
+    epochs' = epochs.slice(0, synced),
+      curEpoch' = curEpoch,
+      anchorEpoch' = anchorEpoch,
+      checkpointSeq' = checkpointSeq,
+      checkpointTip' = checkpointTip,
+      checkpointFold' = checkpointFold,
+      tampered' = tampered,
+      tamperKind' = tamperKind,
+      tamperIndex' = tamperIndex,
+      verifyOk' = verifyOk,
+      firstBad' = firstBad,
+      done' = done,
+      migrated' = migrated,
+      migrateEpoch' = migrateEpoch,
+      migrateLen' = migrateLen,
+      acked' = acked,
+      synced' = synced,
+  }
+
+  action CrashTornSyncStep = {
+    nondet k = oneOf(Set(acked, acked + 1, acked + 2))
+    all {
+      not(done),
+      not(tampered),
+      k <= synced,
+      payloads' = payloads.slice(0, k),
+      stored' = stored.slice(0, k),
+      versions' = versions.slice(0, k),
+      epochs' = epochs.slice(0, k),
+      curEpoch' = curEpoch,
+      anchorEpoch' = anchorEpoch,
+      checkpointSeq' = checkpointSeq,
+      checkpointTip' = checkpointTip,
+      checkpointFold' = checkpointFold,
+      tampered' = tampered,
+      tamperKind' = tamperKind,
+      tamperIndex' = tamperIndex,
+      verifyOk' = verifyOk,
+      firstBad' = firstBad,
+      done' = done,
+      migrated' = migrated,
+      migrateEpoch' = migrateEpoch,
+      migrateLen' = migrateLen,
+      acked' = acked,
+      synced' = k,
+    }
   }
 
   action step = any {
@@ -518,6 +657,10 @@ module eventchain {
     TamperCheckpointStep,
     MigrateStep,
     VerifyStep,
+    SyncStep,
+    AckStep,
+    CrashLoseUnsyncedStep,
+    CrashTornSyncStep,
     StutterStep,
   }
 
@@ -566,6 +709,16 @@ module eventchain {
       versions.indices().forall(i => versions[i] == 3) and epochs.indices().forall(i => epochs[i] == migrateEpoch)
       and stored == recomputeAll3(payloads, migrateEpoch))
 
+  // F1 durability: an ack is only issued after its batch is synced, so
+  // the acked frontier never passes the synced frontier, and no crash
+  // truncation (unsynced-tail loss or torn sync) can drop an acked
+  // record: both crash actions truncate at or above acked.
+  invariant ackedNeverExceedsSynced = acked <= synced
+
+  invariant ackedSurvivesCrash = acked <= payloads.length()
+
+  invariant syncedWithinChain = synced <= payloads.length()
+
   run rotateWithoutCheckpointFailsTest = {
     init
       .then(AppendV3Step)
@@ -595,6 +748,8 @@ module eventchain {
         migrated' = migrated,
         migrateEpoch' = migrateEpoch,
         migrateLen' = migrateLen,
+        acked' = acked,
+        synced' = synced,
       })
   }
 
@@ -622,6 +777,75 @@ module eventchain {
         migrated' = migrated,
         migrateEpoch' = migrateEpoch,
         migrateLen' = migrateLen,
+        acked' = acked,
+        synced' = synced,
+      })
+  }
+
+  run crashKeepsAckedTest = {
+    init
+      .then(AppendV2Step)
+      .then(AppendV2Step)
+      .then(SyncStep)
+      .then(AckStep)
+      .then(AppendV2Step)
+      .then(CrashLoseUnsyncedStep)
+      .then(VerifyStep)
+      .then(all {
+        assert(done and verifyOk and acked == 2 and synced == 2 and payloads.length() == 2),
+        payloads' = payloads,
+        stored' = stored,
+        versions' = versions,
+        epochs' = epochs,
+        curEpoch' = curEpoch,
+        anchorEpoch' = anchorEpoch,
+        checkpointSeq' = checkpointSeq,
+        checkpointTip' = checkpointTip,
+        checkpointFold' = checkpointFold,
+        tampered' = tampered,
+        tamperKind' = tamperKind,
+        tamperIndex' = tamperIndex,
+        verifyOk' = verifyOk,
+        firstBad' = firstBad,
+        done' = done,
+        migrated' = migrated,
+        migrateEpoch' = migrateEpoch,
+        migrateLen' = migrateLen,
+        acked' = acked,
+        synced' = synced,
+      })
+  }
+
+  run tornSyncKeepsAckedTest = {
+    init
+      .then(AppendV2Step)
+      .then(SyncStep)
+      .then(AckStep)
+      .then(AppendV2Step)
+      .then(CrashTornSyncStep)
+      .then(VerifyStep)
+      .then(all {
+        assert(done and verifyOk and acked == 1 and synced == acked and payloads.length() >= acked),
+        payloads' = payloads,
+        stored' = stored,
+        versions' = versions,
+        epochs' = epochs,
+        curEpoch' = curEpoch,
+        anchorEpoch' = anchorEpoch,
+        checkpointSeq' = checkpointSeq,
+        checkpointTip' = checkpointTip,
+        checkpointFold' = checkpointFold,
+        tampered' = tampered,
+        tamperKind' = tamperKind,
+        tamperIndex' = tamperIndex,
+        verifyOk' = verifyOk,
+        firstBad' = firstBad,
+        done' = done,
+        migrated' = migrated,
+        migrateEpoch' = migrateEpoch,
+        migrateLen' = migrateLen,
+        acked' = acked,
+        synced' = synced,
       })
   }
 }
