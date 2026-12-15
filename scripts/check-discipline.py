@@ -71,9 +71,13 @@ try:
     )
     if tree.returncode != 0:
         raise RuntimeError((tree.stderr or "cargo tree failed").strip()[:300])
-    surface = sorted({ln.strip() for ln in tree.stdout.splitlines() if ln.strip()})
+    def norm_surface(s: str) -> str:
+        # 根 crate 的 path 後綴含機器絕對路徑，僅比對 name+version（其餘套件無路徑後綴）。
+        return re.sub(r" \([^)]*\)$", "", s)
+
+    surface = sorted({norm_surface(ln.strip()) for ln in tree.stdout.splitlines() if ln.strip()})
     baseline_path = root / "baselines" / "cargo-tree-baseline.txt"
-    baseline = [ln.strip() for ln in baseline_path.read_text(encoding="utf-8").splitlines() if ln.strip() and not ln.strip().startswith("#")]
+    baseline = [norm_surface(ln.strip()) for ln in baseline_path.read_text(encoding="utf-8").splitlines() if ln.strip() and not ln.strip().startswith("#")]
     new_deps = [s for s in surface if s not in set(baseline)]
     removed_deps = [b for b in baseline if b not in set(surface)]
     if new_deps or removed_deps:

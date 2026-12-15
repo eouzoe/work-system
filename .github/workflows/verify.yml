@@ -54,7 +54,7 @@ jobs:
           echo "8b9f6a597d9c06a6e12cc4462438ce0b19c8bf493344423f8d66a099601ffd2e  $RUNNER_TEMP/jj.tar.gz" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/jj.tar.gz" -C "$RUNNER_TEMP/bin" ./jj
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
-          jj --version
+          "$RUNNER_TEMP/bin/jj" --version
       - run: cargo test --locked
       - run: cargo clippy --locked --all-targets -- -D warnings
 
@@ -437,6 +437,14 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
+      - name: Install jj (pinned, work_init VCS tests)
+        run: |
+          mkdir -p "$RUNNER_TEMP/bin"
+          curl -fsSL -o "$RUNNER_TEMP/jj.tar.gz" "https://github.com/jj-vcs/jj/releases/download/v0.48.0/jj-v0.48.0-x86_64-unknown-linux-musl.tar.gz"
+          echo "8b9f6a597d9c06a6e12cc4462438ce0b19c8bf493344423f8d66a099601ffd2e  $RUNNER_TEMP/jj.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/jj.tar.gz" -C "$RUNNER_TEMP/bin" ./jj
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/bin/jj" --version
       - name: Build and test a clean copy in its own target dir
         run: |
           set -eu

@@ -735,9 +735,11 @@ def resolve_marker_conflicts(path: Path):
             for l in ours + theirs:
                 stripped = l.strip()
                 field = re.match(r"^([A-Za-z_][A-Za-z0-9_]*)\s*:", stripped)
-                if field and stripped in seen:
-                    continue
-                if field:
+                # 去重僅限 struct 宣告列（pub 欄位）：字面量內的同形欄位列（如重複的
+                # `role: String::new(),`）在多個構造點合法存在，誤刪會產生缺欄編譯錯誤。
+                if field and stripped.startswith("pub "):
+                    if stripped in seen:
+                        continue
                     seen.add(stripped)
                 out.append(l)
         elif any("#[test]" in l for l in ours) and any("#[test]" in l for l in theirs):
@@ -1675,12 +1677,23 @@ def fix_security2_fields(work: Path):
             original = body
             body = _ensure_literal_fields(body, r"\bJob \{", ['order: "900".into()'])
             if command_fields:
-                for marker in [r"\bOfferCmd \{", r"\bTakeCmd \{", r"\bCommitCmd \{", r"\bHandInCmd \{", r"\bReleaseCmd \{"]:
+                for marker in [r"\bOfferCmd \{", r"\bCommitCmd \{", r"\bHandInCmd \{", r"\bReleaseCmd \{"]:
                     body = _ensure_literal_fields(body, marker, command_fields)
+                take_required = list(command_fields)
+                if "role" in _struct_field_names(union, "TakeCmd"):
+                    take_required.append("role: String::new()")
+                body = _ensure_literal_fields(body, r"\bTakeCmd \{", take_required)
             if accept_required:
                 body = _ensure_literal_fields(body, r"\bAcceptCmd \{", accept_required)
             if plan_required:
                 body = _ensure_literal_fields(body, r"\bPlanCmd \{", plan_required)
+            if rs_path.name == "mcp.rs" and "p.role" in body:
+                m = re.search(r"struct OrderStageSession \{[^}]*\}", body, re.S)
+                if m and "role" not in m.group(0):
+                    body = body[:m.end() - 1] + "    #[serde(default)]\n    role: String,\n" + body[m.end() - 1:]
+                    m = re.search(r"struct OrderStageSession \{[^}]*\}", body, re.S)
+                if m and "role" in m.group(0):
+                    body = _ensure_literal_fields(body, r"\bOrderStageSession \{", ["role: String::new()"])
             if body != original:
                 rs_path.write_text(body, encoding="utf-8")
 
