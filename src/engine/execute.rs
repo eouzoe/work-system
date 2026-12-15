@@ -111,6 +111,21 @@ impl Engine {
                     None => (Vec::new(), None),
                 }
             };
+            {
+                let board = self.board(&job.order);
+                if let Some(t) = board.get(&take_stage_name)
+                    && t.quality_epoch >= 1
+                    && crate::orderdef::effective_stage_kind(&take_stage_name, &crate::orderdef::StageFormat { stage_kind: t.stage_kind.clone(), ..Default::default() }).is_some()
+                    && crate::orderdef::kernel_touches(&t.touches)
+                    && !crate::orderdef::has_formal_deliverable(&t.deliverables)
+                    && !crate::orderdef::waiver_covers(&t.waivers, "contract")
+                {
+                    let reason = format!("段 {take_stage_name} contract-first 拒絕接單：內核路徑 {} 無 formal deliverable 且無 contract 聯署豁免", t.touches.join(","));
+                    let state = self.order_state(&job.order);
+                    state.dedup.insert(job.command_id.clone(), DedupEntry { outcome: Some(reason.clone()), stage: Some(job.command.stage().to_string()) });
+                    return Ok(Some(reason));
+                }
+            }
             if !touches.is_empty() {
                 let root = self.workspace_root();
                 match crate::snapshot::scan_fenced(&root, &BTreeMap::new(), &self.dir.join("blobs")) {

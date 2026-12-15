@@ -385,7 +385,7 @@ pub fn default_min_execution(kind: Option<&str>) -> f64 {
     }
 }
 
-fn waiver_covers(waivers: &[Waiver], scope: &str) -> bool {
+pub(crate) fn waiver_covers(waivers: &[Waiver], scope: &str) -> bool {
     waivers.iter().any(|w| {
         (w.scope == scope || w.scope == "all")
             && !w.reason.trim().is_empty()
@@ -397,6 +397,31 @@ fn path_intersects(a: &str, b: &str) -> bool {
     let a = a.trim_end_matches('/');
     let b = b.trim_end_matches('/');
     a == b || a.starts_with(&format!("{b}/")) || b.starts_with(&format!("{a}/"))
+}
+
+pub const KERNEL_PATHS: &[&str] = &[
+    "src/engine/",
+    "src/journal.rs",
+    "src/mmaplog.rs",
+    "src/snapshot.rs",
+    "src/orderdef.rs",
+    "src/transitions.rs",
+    "formal/",
+    "src/engine.rs",
+    "src/intent.rs",
+    "src/model.rs",
+    "src/router.rs",
+    "src/errors.rs",
+];
+
+pub const ADAPTER_PATHS: &[&str] = &["src/main.rs", "src/mcp.rs", "src/ship.rs", "src/projects.rs", "src/lib.rs"];
+
+pub fn kernel_touches(touches: &[String]) -> bool {
+    touches.iter().any(|t| KERNEL_PATHS.iter().any(|k| path_intersects(t, k)))
+}
+
+pub fn has_formal_deliverable(deliverables: &[Deliverable]) -> bool {
+    deliverables.iter().any(|d| d.path == "formal" || d.path.starts_with("formal/"))
 }
 
 /// 157 §3a 純判定：矩陣宣告、條件/產物覆蓋、touches 覆蓋。
@@ -771,6 +796,41 @@ mod tests {
         let roundtrip = serde_json::to_string(&format).expect("serialize StageFormat");
         let back: StageFormat = serde_json::from_str(&roundtrip).expect("roundtrip StageFormat");
         assert_eq!(back, format);
+    }
+
+    #[test]
+    fn kernel_paths_enumeration_covers_source_tree() {
+        fn collect(dir: &std::path::Path, root: &std::path::Path, out: &mut Vec<String>) {
+            for entry in std::fs::read_dir(dir).expect("read src dir") {
+                let entry = entry.expect("dir entry");
+                let path = entry.path();
+                if path.is_dir() {
+                    collect(&path, root, out);
+                } else if path.extension().is_some_and(|e| e == "rs") {
+                    out.push(path.strip_prefix(root).expect("strip root").to_string_lossy().replace('\\', "/"));
+                }
+            }
+        }
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let mut files = Vec::new();
+        collect(&root.join("src"), root, &mut files);
+        assert!(!files.is_empty());
+        let listed = |p: &str| {
+            KERNEL_PATHS.iter().chain(ADAPTER_PATHS.iter()).any(|e| {
+                if let Some(prefix) = e.strip_suffix('/') { p.starts_with(prefix) } else { p == *e }
+            })
+        };
+        for f in &files {
+            assert!(listed(f), "source file not classified kernel/adapter: {f}");
+        }
+        for entry in KERNEL_PATHS.iter().chain(ADAPTER_PATHS.iter()) {
+            let target = root.join(entry.trim_end_matches('/'));
+            assert!(target.exists(), "listed path missing: {entry}");
+        }
+        assert!(kernel_touches(&["src/engine/store.rs".to_string()]));
+        assert!(kernel_touches(&["formal/dispatch.qnt".to_string()]));
+        assert!(!kernel_touches(&["src/mcp.rs".to_string()]));
+        assert!(!kernel_touches(&["README.md".to_string()]));
     }
 
     fn quality_format(kind: &str) -> StageFormat {
