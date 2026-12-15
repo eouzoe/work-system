@@ -1629,3 +1629,246 @@ slug = "gen27-plan-entries"
 title = "chore: add gen19 plan entries pr-163/pr-166"
 mode = "cherry"
 source = "msunzmsxknroswmplqozxrqsmywurwsz"
+
+[[pr]]
+n = 212
+allow_empty = true
+slug = "regenerate-tables-after-mutant-kill"
+title = "docs(status): regenerate tables after mutant-kill tests (222 tests)"
+mode = "cherry"
+source = "pssknomunslnluksnwyulrmrxyvttkpu"
+
+[[pr]]
+n = 213
+slug = "idle-main-escalation-when-main"
+title = "feat(scripts): idle-main escalation when main lane holds no taken stage (169 impl-fix)"
+mode = "cherry"
+source = "sxmkluqmvpkyllnszqylwxpvvlllqxuw"
+
+[[pr]]
+n = 214
+slug = "session-level-sister-filter-from"
+title = "feat(scripts): session-level sister filter from rotation judgments (169 impl-fix)"
+mode = "cherry"
+source = "tpsotvomlyvtpyovqoqpruzkmtuyqsrz"
+
+[[pr]]
+n = 215
+slug = "task-level-i-u-cost"
+title = "feat(params): task-level I/U/cost/flaky/expedite/freeze, inherited score ordering (176 merged)"
+mode = "cherry"
+source = "rpwswyzxwurwlkorzszuususkwysoyrx"
+exception = "Exception: task-level-i-u-cost lands as one unit (over the 200-line guide)."
+
+[[pr]]
+n = 216
+slug = "work-plan-params-carry-i"
+title = "feat(mcp): work_plan params carry I/U/cost/flaky/expedite/freeze (176 merged)"
+mode = "cherry"
+source = "psszttrznwzukxsltukvupoynryuwnpm"
+
+[[pr]]
+n = 217
+slug = "priorityboost-expiry-seq-with-lazy"
+title = "feat(params): priority boost expiry_seq with lazy seat lapse (176 merged)"
+mode = "cherry"
+source = "psunxmxuplwmsoulvullnlylpyutwmmm"
+
+[[pr]]
+n = 218
+slug = "work-priority-boost-expiryseq-param"
+title = "feat(mcp): work_priority_boost expirySeq param (176 merged)"
+mode = "cherry"
+source = "orplynrrtyylnloxltyyzpotnpknkuuk"
+
+[[pr]]
+n = 219
+slug = "work-disposition-tool-for-intent"
+title = "feat(mcp): work_disposition tool for intent node disposition (176 merged)"
+mode = "cherry"
+source = "srrnnzyxlqvtsvmwuzkxvpltvzqrrymq"
+
+[[pr]]
+n = 220
+slug = "allow-suppression-census-and-cargo"
+title = "feat(scripts): allow-suppression census and cargo tree surface gate (176 merged)"
+mode = "cherry"
+source = "tkwoxvzpxyqltzxwtzvnnrtlkxzntrot"
+
+[[pr]]
+n = 221
+slug = "crash-frontier-actions-and-ack"
+title = "formal(eventchain): crash frontier actions and ack invariants (162 crash spec)"
+mode = "cherry"
+source = "nmrosknuzvzoznvrlqtrzzrmsytwxlko"
+exception = "Exception: crash-frontier-actions-and-ack lands as one unit (over the 200-line guide)."
+
+[[pr]]
+n = 222
+slug = "proposition-seals-on-verdict-evidence"
+title = "feat(seal): proposition seals on verdict evidence stamps (162 seal v2)"
+mode = "cherry"
+source = "okrvzwkmxlqntynlupxvlzqktqpkvtuo"
+
+[[pr]]
+n = 223
+slug = "work-plan-propositions-param-and"
+title = "feat(mcp): work_plan propositions param and doctor seal lines (162 seal v2)"
+mode = "cherry"
+source = "vqpsonvozrkpznwlznmypykxtvrknxlp"
+
+[[pr]]
+n = 224
+slug = "session-digest-generator-from-opencode"
+title = "feat(scripts): session digest generator from opencode.db (177 impl)"
+mode = "cherry"
+source = "zprxmmmrkoqysxutkmspzrwxquvslpvk"
+
+[[pr]]
+n = 225
+slug = "workspacescan-gitmaterializer-trait-seams-kernel"
+title = "feat(adapter): workspace-scan/git-materializer trait seams, kernel-only feature (162 boundary 1)"
+mode = "cherry"
+source = "qkkpoxkrkmxquwvrpkxqqnvlwpqnrtno"
+
+[[pr]]
+n = 226
+slug = "role-declaration-gate-and-resource"
+title = "feat(orchestra): role declaration gate and resource_needs registration (162 simplified)"
+mode = "cherry"
+source = "kzrlmrvllyymkunokkwptwokpzywqnwo"
+exception = "Exception: role-declaration-gate-and-resource lands as one unit (over the 200-line guide)."
+
+[[pr]]
+n = 227
+slug = "plan-orchestraroles-resourceneeds-params-and"
+title = "feat(mcp): plan orchestraRoles/resourceNeeds params and take role claim (162 simplified)"
+mode = "cherry"
+source = "onkskknsuroorwoqnzwmmpzumxmnvmnz"
+
+[[pr]]
+n = 228
+slug = "direct-opencode-db-said-source"
+title = "feat(scripts): direct opencode.db said source for loop/snapshot/rotation (177 impl-fix)"
+mode = "cherry"
+source = "wrunrpuyvzymrunquqopsunotpynzwzr"
+exception = "Exception: direct-opencode-db-said-source lands as one unit (over the 200-line guide)."
+
+[[pr]]
+n = 229
+slug = "member-registry-journal-events-role"
+title = "feat(roster): member registry journal events, role matrix gate, revocation epoch (162 auth)"
+mode = "cherry"
+source = "yyrplwyqnwqrwlrqpyupolotwvwnysun"
+exception = "Exception: member-registry-journal-events-role lands as one unit (over the 200-line guide)."
+
+[[pr]]
+n = 230
+slug = "member-register-revoke-role-tools"
+title = "feat(mcp): member register/revoke/role tools (162 auth)"
+mode = "cherry"
+source = "zrtxuspzquyzutlvyssptrksnyqvyrsr"
+
+[[pr]]
+n = 231
+slug = "journal-injection-seam-with-per"
+title = "feat(engine): journal injection seam with per-batch sync regression test (162 crash seam)"
+mode = "cherry"
+source = "rnkytowpwpylokxpzkpktskyyonxlrvs"
+
+[[pr]]
+n = 232
+slug = "work-init-ensures-jj-version"
+title = "feat(mcp): work_init ensures jj version control (141 freeze25 micro)"
+mode = "cherry"
+source = "lymrlzpozlttykkppupuzpywusokylnz"
+
+[[pr]]
+n = 233
+slug = "classified-session-baggage-with-node"
+title = "feat(intent): classified session baggage with node last_session coverage (162 impl)"
+mode = "cherry"
+source = "rzszpqwwrxylouxwmrmspsonronkpyku"
+
+[[pr]]
+n = 234
+slug = "rmcp-3-15-getrandom-0"
+title = "build(deps): rmcp 3.15, getrandom 0.4, pin toolchain 1.100.0, CI actions v7/v6 bumps (178 impl)"
+mode = "cherry"
+source = "tzzzywtokrowkrkrsnmlooowxpwrmszz"
+
+[[pr]]
+n = 235
+slug = "orderdeclared-persistence-and-expansion-pure"
+title = "feat(expand): order-declared persistence and expansion pure functions (179 impl)"
+mode = "cherry"
+source = "rwrnvysnmozrtszvsrwxowqrxvvznqrt"
+exception = "Exception: orderdeclared-persistence-and-expansion-pure lands as one unit (over the 200-line guide)."
+
+[[pr]]
+n = 236
+slug = "work-expand-wiring-unshaped-coverage"
+title = "feat(mcp): work_expand wiring unshaped-coverage-expand-weaker-topo (179 impl)"
+mode = "cherry"
+source = "smmmlsqopwkrxwwwqurwuworunlnymow"
+exception = "Exception: work-expand-wiring-unshaped-coverage lands as one unit (over the 200-line guide)."
+
+[[pr]]
+n = 237
+slug = "refresh-cargo-tree-baseline-to"
+title = "ci(scripts): refresh cargo-tree baseline to rmcp 3.15 surface (178 follow)"
+mode = "cherry"
+source = "noporqnxvsqtkvmnxzzmpzvxwoyysrnp"
+
+[[pr]]
+n = 238
+slug = "kill-five-gen27-new-survivors"
+title = "test(gate): kill five gen27 new survivors (141 freeze25)"
+mode = "cherry"
+source = "tsxpoknmnlwqwwwnunqxqvzysrzypkvu"
+
+[[pr]]
+n = 239
+slug = "missed-only-gating-baseline-at"
+title = "ci(mutants): missed-only gating baseline at gen29 coords, timeout advisory split (141 freeze25)"
+mode = "cherry"
+source = "zrypmrpvtpyszvoszmzymzoxvvmqvpzo"
+exception = "Exception: missed-only-gating-baseline-at lands as one unit (over the 200-line guide)."
+
+[[pr]]
+n = 240
+slug = "gen29-plan-entries"
+title = "chore: add gen19 plan entries pr-163/pr-166"
+mode = "cherry"
+source = "mwrunnpuynxyvxlntlvzrrusztonlnso"
+exception = "Exception: gen29-plan-entries lands as one unit (over the 200-line guide)."
+
+[[pr]]
+n = 241
+slug = "disjoint-union-dedupe-fix"
+title = "fix(scripts): disjoint-union dedupe only struct declarations (141 freeze25)"
+mode = "cherry"
+source = "rnzlnnurqxkuxoxzupmxtqwtquknkywv"
+
+[[pr]]
+n = 242
+allow_empty = true
+slug = "gen29-plan-entries-2"
+title = "chore: add gen19 plan entries pr-163/pr-166"
+mode = "cherry"
+source = "pptpqrssozxmprztmzpxqrvywqylxrzs"
+
+[[pr]]
+n = 243
+slug = "crash-truncation-migrate-rollback"
+title = "fix(formal): crash truncation below migrateLen rolls back migration fact (162 crash spec)"
+mode = "cherry"
+source = "pouoqmzkrqwypnvrklutrpytkzxmnynv"
+
+[[pr]]
+n = 244
+slug = "mutants-jj-ratchet-guard"
+title = "fix(ci): install jj in mutants job and refuse vacuous ratchet pass (141 freeze25)"
+mode = "cherry"
+source = "trxtntnzonxoyolvztpllplywwtnrvly"
+
