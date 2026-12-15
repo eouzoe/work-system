@@ -95,6 +95,8 @@ struct PriorityBoostParams {
     to_class: String,
     said: Vec<String>,
     reason: String,
+    #[serde(default, rename = "expirySeq")]
+    expiry_seq: u64,
 }
 #[derive(Deserialize, JsonSchema)]
 struct AcceptParams {
@@ -859,7 +861,7 @@ impl WorkServer {
         self.send_project(
             p.project.as_deref(),
             &p.order,
-            Command::PriorityBoost(crate::engine::PriorityBoostCmd { stage: p.stage, to_class, said: p.said, reason: p.reason }),
+            Command::PriorityBoost(crate::engine::PriorityBoostCmd { stage: p.stage, to_class, said: p.said, reason: p.reason, expiry_seq: p.expiry_seq }),
         )
     }
 
