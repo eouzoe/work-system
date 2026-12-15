@@ -18,7 +18,13 @@ gh failure is an explicit SKIP (never silently ok). Ordering (pr-197):
 loop-triggers.json is written+fsynced BEFORE the CI baseline advances, so a
 crash between the two duplicates the event on the next run instead of
 losing it; non-failure conclusions advance the baseline without triggering,
-recorded as disposition in the event detail.
+recorded as disposition in the event detail. Escalations (169 impl-fix):
+ci-recurrence (consecutive nightly failure streak >= 2 within the last 10
+completed runs, count persisted as ci_recurrence_count, reset by a
+non-failure latest run) and recurring-unhandled:<name> (same trigger hit on
+consecutive evaluations with no baseline advance) surface as top-level
+`escalations` entries plus ESCALATION stdout lines; gh unavailable skips
+the CI recurrence surface explicitly without touching its stored count.
 Writes ONLY state-dir files (loop-baseline.json / loop-triggers.json).
 Never opens orders, never writes board state.
 """
@@ -85,10 +91,10 @@ def said_population(classified: set[str]) -> dict[str, set[str]]:
     return {"union": state_ids | legacy_ids, "state": state_ids, "legacy_included": legacy_ids}
 
 
-def query_latest_completed_nightly() -> tuple[dict | None, str]:
-    # Read-only gh api query. Returns (latest completed nightly run, "") or
-    # (None, skip_reason). Callers must surface the skip explicitly.
-    url = f"repos/{CI_NIGHTLY_REPO}/actions/runs?branch={CI_NIGHTLY_BRANCH}&status=completed&per_page=10"
+def query_recent_completed_nightly(limit: int = 10) -> tuple[list[dict] | None, str]:
+    # Read-only gh api query. Returns (completed nightly runs newest-first, "")
+    # or (None, skip_reason). Callers must surface the skip explicitly.
+    url = f"repos/{CI_NIGHTLY_REPO}/actions/runs?branch={CI_NIGHTLY_BRANCH}&status=completed&per_page={max(1, int(limit))}"
     try:
         r = subprocess.run(["gh", "api", url], capture_output=True, text=True, timeout=30)
     except (OSError, subprocess.SubprocessError) as e:
@@ -99,16 +105,22 @@ def query_latest_completed_nightly() -> tuple[dict | None, str]:
         data = json.loads(r.stdout)
     except ValueError:
         return None, "gh api returned invalid JSON"
-    for run in data.get("workflow_runs") or []:
-        if run.get("head_branch") != CI_NIGHTLY_BRANCH or run.get("status") != "completed":
-            continue
-        return {
-            "run_id": run.get("id"),
-            "sha": run.get("head_sha"),
-            "conclusion": run.get("conclusion"),
-            "url": run.get("html_url"),
-        }, ""
-    return None, "no completed nightly run returned by gh api"
+    runs = [
+        {"run_id": run.get("id"), "sha": run.get("head_sha"),
+         "conclusion": run.get("conclusion"), "url": run.get("html_url")}
+        for run in data.get("workflow_runs") or []
+        if run.get("head_branch") == CI_NIGHTLY_BRANCH and run.get("status") == "completed"
+    ]
+    if not runs:
+        return None, "no completed nightly run returned by gh api"
+    return runs, ""
+
+
+def query_latest_completed_nightly() -> tuple[dict | None, str]:
+    runs, reason = query_recent_completed_nightly(10)
+    if runs is None:
+        return None, reason
+    return runs[0], ""
 
 
 def _write_json_fsync(path: Path, payload: dict) -> None:
@@ -198,14 +210,28 @@ def main() -> int:
     # Ordering (201 review pr-197): the pending baseline advance is applied
     # only AFTER loop-triggers.json is written+fsynced below, so a crash in
     # between re-detects (duplicates) the event instead of losing it.
-    ci_latest, ci_skip_reason = query_latest_completed_nightly()
+    ci_runs, ci_skip_reason = query_recent_completed_nightly(10)
+    ci_latest = ci_runs[0] if ci_runs else None
     ci_hit = False
     pending_ci_baseline = None
+    ci_recurrence_count = None
+    ci_streak_run_ids: list = []
+    ci_window_failure_run_ids: list = []
+    if ci_runs:
+        ci_window_failure_run_ids = [r["run_id"] for r in ci_runs if r["conclusion"] == "failure"]
+        for r in ci_runs:
+            if r["conclusion"] == "failure":
+                ci_streak_run_ids.append(r["run_id"])
+            else:
+                break
+        ci_recurrence_count = len(ci_streak_run_ids)
     baseline_ci = baseline.get("ci_nightly_baseline") if isinstance(baseline.get("ci_nightly_baseline"), dict) else None
     baseline_ci_run_id = baseline_ci.get("run_id") if baseline_ci else None
     if ci_latest is None:
         ci_detail = {"hit": False, "skipped": True, "reason": ci_skip_reason,
-                     "disposition": "skip", "baseline_run_id": baseline_ci_run_id}
+                     "disposition": "skip", "baseline_run_id": baseline_ci_run_id,
+                     "recurrence_count": None, "recurrence_failure_run_ids": [],
+                     "window_failure_count": None}
     else:
         if baseline_origin == "created":
             ci_reason = "baseline established this run"
@@ -226,12 +252,30 @@ def main() -> int:
             "run_id": ci_latest["run_id"], "head_sha": ci_latest["sha"],
             "conclusion": ci_latest["conclusion"], "url": ci_latest["url"],
             "baseline_run_id": baseline_ci_run_id,
+            "recurrence_count": ci_recurrence_count,
+            "recurrence_failure_run_ids": ci_streak_run_ids,
+            "window_failure_count": len(ci_window_failure_run_ids),
         }
         if baseline_ci_run_id != ci_latest["run_id"]:
             pending_ci_baseline = {
                 "sha": ci_latest["sha"], "conclusion": ci_latest["conclusion"],
                 "run_id": ci_latest["run_id"],
             }
+
+    # Escalations (169 impl-fix): repeated failures that keep not being acted
+    # on surface as first-class entries, not just another red trigger line.
+    escalations: list[dict] = []
+    if (ci_latest is not None and baseline_origin != "created"
+            and baseline_ci_run_id != ci_latest["run_id"]
+            and ci_recurrence_count is not None and ci_recurrence_count >= 2):
+        escalations.append({
+            "class": "ci-recurrence",
+            "count": ci_recurrence_count,
+            "first_seen_run": ci_streak_run_ids[-1],
+            "first_seen_seq": None,
+            "failure_run_ids": ci_streak_run_ids,
+            "window_failure_run_ids": ci_window_failure_run_ids,
+        })
 
     triggers = {
         "freeze": {"hit": publish_state == "archived", "detail": f"141 publish state={publish_state}"},
@@ -258,6 +302,33 @@ def main() -> int:
             "isolated_total": len(pop["union"]),
         },
     }
+    cur_hits = {
+        "freeze": triggers["freeze"]["hit"],
+        "said": triggers["said_increment"]["hit"],
+        "timeout": triggers["timeout"]["hit"],
+        "event": triggers["event"]["hit"],
+        "ci": ci_hit,
+    }
+    prev_hits = baseline.get("trigger_hits_prev") if isinstance(baseline.get("trigger_hits_prev"), dict) else {}
+    streaks_prev = baseline.get("trigger_hit_streaks") if isinstance(baseline.get("trigger_hit_streaks"), dict) else {}
+    since_prev = baseline.get("trigger_streak_since_seq") if isinstance(baseline.get("trigger_streak_since_seq"), dict) else {}
+    baseline_advanced = pending_ci_baseline is not None or baseline_origin == "created"
+    new_streaks: dict[str, int] = {}
+    new_since: dict[str, int] = {}
+    for name, hit in cur_hits.items():
+        if not hit:
+            continue
+        count = int(streaks_prev.get(name, 0)) + 1
+        new_streaks[name] = count
+        new_since[name] = int(since_prev[name]) if count > 1 and name in since_prev else seq
+        if prev_hits.get(name) and not baseline_advanced:
+            escalations.append({
+                "class": f"recurring-unhandled:{name}",
+                "count": count,
+                "first_seen_run": None,
+                "first_seen_seq": new_since[name],
+            })
+
     result = {
         "evaluated_at": now.isoformat().replace("+00:00", "Z"),
         "seq": seq,
@@ -265,14 +336,25 @@ def main() -> int:
         "baseline": baseline,
         "triggers": triggers,
     }
+    if escalations:
+        result["escalations"] = escalations
     _write_json_fsync(sdir / "loop-triggers.json", result)
     if pending_ci_baseline is not None:
         baseline["ci_nightly_baseline"] = pending_ci_baseline
-        _write_json_fsync(baseline_path, baseline)
+    if ci_recurrence_count is not None:
+        baseline["ci_recurrence_count"] = ci_recurrence_count
+    baseline["trigger_hits_prev"] = cur_hits
+    baseline["trigger_hit_streaks"] = new_streaks
+    baseline["trigger_streak_since_seq"] = new_since
+    _write_json_fsync(baseline_path, baseline)
     for name, t in triggers.items():
         print(f"{name}: {'TRIGGERED' if t['hit'] else 'ok'} {t}")
+    for esc in escalations:
+        print(f"ESCALATION class={esc['class']} count={esc['count']} "
+              f"first_seen_run={esc.get('first_seen_run')} first_seen_seq={esc.get('first_seen_seq')}")
     if ci_detail.get("skipped"):
         print(f"ci_nightly: SKIP {ci_detail.get('reason')}")
+        print(f"ci_recurrence: SKIP {ci_detail.get('reason')}")
     else:
         print(f"ci_nightly: {'TRIGGERED' if ci_hit else 'ok'} run_id={ci_detail.get('run_id')} "
               f"conclusion={ci_detail.get('conclusion')} url={ci_detail.get('url')} reason={ci_detail.get('reason')}")

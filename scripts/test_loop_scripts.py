@@ -69,18 +69,26 @@ def write_checkpoint(repo: Path, classified: dict, debts_open: int = 0) -> Path:
     return repo
 
 
-def run_loop_triggers(tmp: Path, repo: Path, baseline, query_result, debts_baseline=0):
-    """Run LT.main() against fixture state; returns (triggers, baseline_after, stdout)."""
+def run_loop_triggers(tmp: Path, repo: Path, baseline, query_result, debts_baseline=0, recent_result=None):
+    """Run LT.main() against fixture state; returns (triggers, baseline_after, stdout).
+
+    baseline=None leaves any existing baseline file in place (sequential-run
+    tests). recent_result defaults to the single latest run from query_result.
+    """
     state_home = tmp / "state"
     sdir = state_home / "opencode" / "work-system"
     sdir.mkdir(parents=True, exist_ok=True)
     if baseline is not None:
         (sdir / "loop-baseline.json").write_text(json.dumps(baseline), encoding="utf-8")
+    if recent_result is None:
+        latest, reason = query_result
+        recent_result = ([latest], "") if latest is not None else (None, reason)
     out = io.StringIO()
     with mock.patch.dict(os.environ, {"XDG_STATE_HOME": str(state_home)}), \
             mock.patch.object(LT, "STATE_DB", tmp / "no-state.db"), \
             mock.patch.object(LT, "LEGACY_DB", tmp / "no-legacy.db"), \
             mock.patch.object(LT, "query_latest_completed_nightly", lambda: query_result), \
+            mock.patch.object(LT, "query_recent_completed_nightly", lambda limit=10: recent_result), \
             mock.patch.object(sys, "argv", ["loop-triggers.py", "--repo", str(repo)]), \
             contextlib.redirect_stdout(out):
         rc = LT.main()
@@ -183,6 +191,7 @@ class LoopTriggersCiTest(unittest.TestCase):
                 mock.patch.object(LT, "STATE_DB", self.tmp / "no-state.db"), \
                 mock.patch.object(LT, "LEGACY_DB", self.tmp / "no-legacy.db"), \
                 mock.patch.object(LT, "query_latest_completed_nightly", lambda: (ci_run(2, "failure"), "")), \
+                mock.patch.object(LT, "query_recent_completed_nightly", lambda limit=10: ([ci_run(2, "failure")], "")), \
                 mock.patch.object(LT, "_write_json_fsync", flaky), \
                 mock.patch.object(sys, "argv", ["loop-triggers.py", "--repo", str(self.repo)]), \
                 contextlib.redirect_stdout(io.StringIO()):
@@ -214,6 +223,75 @@ class LoopTriggersCiTest(unittest.TestCase):
         self.assertEqual(event["ci_nightly"]["disposition"], "baseline-established")
         self.assertEqual(triggers["baseline_origin"], "created")
         self.assertEqual(after["ci_nightly_baseline"]["run_id"], 2)
+
+
+class EscalationTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.repo = write_checkpoint(self.tmp / "repo", {"spec0001": ["intent-model"]})
+
+    def test_ci_recurrence_two_consecutive_failures_escalates(self):
+        baseline = base_baseline(ci={"sha": "a" * 40, "conclusion": "success", "run_id": 100})
+        baseline["ci_recurrence_count"] = 0
+        recent = ([ci_run(102, "failure"), ci_run(101, "failure"), ci_run(100, "success")], "")
+        triggers, after, stdout = run_loop_triggers(
+            self.tmp, self.repo, baseline, (ci_run(102, "failure"), ""), recent_result=recent)
+        esc = {e["class"]: e for e in triggers["escalations"]}
+        self.assertIn("ci-recurrence", esc)
+        self.assertEqual(esc["ci-recurrence"]["count"], 2)
+        self.assertEqual(esc["ci-recurrence"]["first_seen_run"], 101)
+        self.assertEqual(esc["ci-recurrence"]["failure_run_ids"], [102, 101])
+        self.assertTrue(triggers["triggers"]["event"]["hit"])
+        self.assertIn("ESCALATION", stdout)
+        self.assertEqual(after["ci_recurrence_count"], 2)
+        self.assertEqual(after["ci_nightly_baseline"]["run_id"], 102)
+
+    def test_ci_recurrence_success_resets_count(self):
+        baseline = base_baseline(ci={"sha": "a" * 40, "conclusion": "failure", "run_id": 100})
+        baseline["ci_recurrence_count"] = 2
+        recent = ([ci_run(103, "success"), ci_run(102, "failure"), ci_run(101, "failure")], "")
+        triggers, after, _ = run_loop_triggers(
+            self.tmp, self.repo, baseline, (ci_run(103, "success"), ""), recent_result=recent)
+        self.assertNotIn("escalations", triggers)
+        self.assertFalse(triggers["triggers"]["event"]["hit"])
+        self.assertEqual(after["ci_recurrence_count"], 0)
+        self.assertEqual(after["ci_nightly_baseline"]["run_id"], 103)
+
+    def test_ci_recurrence_single_failure_no_escalation(self):
+        baseline = base_baseline(ci={"sha": "a" * 40, "conclusion": "success", "run_id": 100})
+        baseline["ci_recurrence_count"] = 0
+        recent = ([ci_run(102, "failure"), ci_run(101, "success")], "")
+        triggers, after, _ = run_loop_triggers(
+            self.tmp, self.repo, baseline, (ci_run(102, "failure"), ""), recent_result=recent)
+        self.assertNotIn("escalations", triggers)
+        self.assertEqual(after["ci_recurrence_count"], 1)
+
+    def test_recurring_unhandled_timeout_second_evaluation_escalates(self):
+        from datetime import timedelta
+        aged = (datetime.now(timezone.utc) - timedelta(days=10)).isoformat().replace("+00:00", "Z")
+        baseline = {"classified": 1, "gate_debts_open": 0, "scanned_at": aged, "seq": 7,
+                    "ci_nightly_baseline": {"sha": "c" * 40, "conclusion": "success", "run_id": 5}}
+        query = (ci_run(5, "success"), "")
+        triggers1, _, stdout1 = run_loop_triggers(self.tmp, self.repo, baseline, query)
+        self.assertTrue(triggers1["triggers"]["timeout"]["hit"])
+        self.assertNotIn("escalations", triggers1)
+        self.assertNotIn("ESCALATION", stdout1)
+        # second evaluation against the baseline file left by the first run
+        triggers2, _, stdout2 = run_loop_triggers(self.tmp, self.repo, None, query)
+        esc = {e["class"]: e for e in triggers2.get("escalations", [])}
+        self.assertIn("recurring-unhandled:timeout", esc)
+        self.assertEqual(esc["recurring-unhandled:timeout"]["count"], 2)
+        self.assertEqual(esc["recurring-unhandled:timeout"]["first_seen_seq"], 7)
+        self.assertIn("ESCALATION", stdout2)
+
+    def test_ci_recurrence_skip_preserves_count(self):
+        baseline = base_baseline(ci={"sha": "a" * 40, "conclusion": "success", "run_id": 1})
+        baseline["ci_recurrence_count"] = 3
+        triggers, after, stdout = run_loop_triggers(
+            self.tmp, self.repo, baseline, (None, "gh unavailable: stub"))
+        self.assertNotIn("escalations", triggers)
+        self.assertIn("ci_recurrence: SKIP", stdout)
+        self.assertEqual(after["ci_recurrence_count"], 3)
 
 
 class WhitelistTest(unittest.TestCase):
