@@ -309,8 +309,8 @@ impl Engine {
                     let payload = format!("{}\n", self.pending.join("\n"));
                     match journal.append(&payload) {
                         Ok(()) => {
-                            let key_node = self.sync_key_nodes && batch.iter().any(|j| matches!(j.command, Command::Take(_) | Command::HandIn(_) | Command::Accept(_) | Command::Merge(_) | Command::Archive(_)));
-                            if key_node
+                            // F1 裁決：整批一次 sync 後才 ack（舊 key-node 限定使 non-key ack 可整批遺失）。
+                            if self.sync_key_nodes
                                 && let Err(e) = journal.sync()
                             {
                                 flush_error = Some(KernelError::FlushFailed(IoFailure::message(e.to_string())));

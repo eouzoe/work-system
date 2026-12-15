@@ -6,8 +6,8 @@
 //!    ＋dedup 重送）× 種子掃描。種子經 `FaultPlan::from_seed` 決定故障種類與邊界步；
 //!    crash step 之後直接 drop 引擎（不呼叫 close＝模擬行程死亡），再把 journal.log
 //!    回退/截斷到故障邊界的前沿快照，重新開啟並比對：
-//!    - 已 ack 且已 sync（關鍵節點）命令必存活；
-//!    - 已 ack 但未 sync 命令若被 lost 丟棄，逐條登記（分類 acked-unsynced-lost）；
+//!    - F1 裁決後每批 sync 先於 ack：已 ack 命令必存活（前沿＝故障步）；
+//!    - acked-unsynced-lost 分類保留為契約守衛，現行契約下應恆空；
 //!    - dedup 重送不重複生效；
 //!    - recovery 後 board == fold(prefix)（另加顯式 checkpoint() 後 verify_replay 比對）；
 //!    - torn 尾端不得 panic：回復失敗或前綴不符皆登記而非中斷掃描。
@@ -158,14 +158,6 @@ impl Step {
             Step::DedupTake => "dedup-take",
             Step::DedupCommit => "dedup-commit",
         }
-    }
-
-    /// 關鍵節點：引擎在含此命令的批會 sync（sync_key_nodes 路徑）。
-    fn is_key(&self) -> bool {
-        matches!(
-            self,
-            Step::Take | Step::HandIn | Step::Accept | Step::DedupTake
-        )
     }
 
     fn base(&self) -> Step {
@@ -346,12 +338,10 @@ fn run_seed(seed: u64) -> (Vec<String>, Vec<String>) {
     // oracle 已跑完前沿，後續以 oracle_snaps 為 fold(prefix) 基準；drop oracle（memory，無 lock 殘留問題）。
     drop(oracle);
 
-    // 故障目標前沿（snaps 索引）。
-    let synced_idx = (0..=fault_idx)
-        .filter(|i| STEPS[*i].is_key())
-        .map(|i| i + 1)
-        .max()
-        .unwrap_or(0);
+    // 故障目標前沿（snaps 索引）。F1 裁決（報告 191；162 崩潰規格）：引擎整批 drain 後
+    // sync 一次才 ack 全部（sync_key_nodes 路徑），故每步 ack 時前沿即該步快照，
+    // 舊「僅 key 節點同步」模型已廢止；acked-unsynced-lost 分類保留為契約守衛（應恆空）。
+    let synced_idx = fault_idx + 1;
     // torn 只作用於故障步 delta：delta 空時無撕裂，expected 為故障步之後。
     let torn_delta_empty = kind == FaultKind::TornWrite
         && journal_snaps[fault_idx + 1].starts_with(&journal_snaps[fault_idx])
@@ -420,7 +410,7 @@ fn run_seed(seed: u64) -> (Vec<String>, Vec<String>) {
     // ack 存活分類。
     match kind {
         FaultKind::LostWrite => {
-            // 已 ack 且其 after 索引 > synced 前沿的步全部遺失（關鍵步定義上不落此區間）。
+            // 已 ack 且其 after 索引 > synced 前沿的步全部遺失（F1 契約下前沿＝故障步後，此迴圈應空轉）。
             for (step_i, step) in STEPS.iter().enumerate().take(fault_idx + 1) {
                 // dedup 重送無增量效果，不列 ack 遺失（其原命令效果已在原步計）。
                 if matches!(step, Step::DedupTake | Step::DedupCommit) {
@@ -435,18 +425,17 @@ fn run_seed(seed: u64) -> (Vec<String>, Vec<String>) {
                 }
             }
         }
-        FaultKind::TornWrite => {
-            // torn 步崩於 flush 完成前（send_batch 尚未回 ack），批遺失屬模型內資訊，不列違規；
-            // 真違規是回復失敗（torn-recovery-error）與部分批生效（prefix-mismatch）。
+        // torn 步崩於 flush 完成前（send_batch 尚未回 ack），批遺失屬模型內資訊，不列違規；
+        // 真違規是回復失敗（torn-recovery-error）與部分批生效（prefix-mismatch）。
+        FaultKind::TornWrite
             if prefix_matches
                 && !torn_delta_empty
-                && !matches!(STEPS[fault_idx], Step::DedupTake | Step::DedupCommit)
-            {
-                infos.push(format!(
-                    "seed={seed} kind=torn step={} torn-batch-lost",
-                    STEPS[fault_idx].name()
-                ));
-            }
+                && !matches!(STEPS[fault_idx], Step::DedupTake | Step::DedupCommit) =>
+        {
+            infos.push(format!(
+                "seed={seed} kind=torn step={} torn-batch-lost",
+                STEPS[fault_idx].name()
+            ));
         }
         _ => {}
     }
