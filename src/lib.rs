@@ -1,3 +1,5 @@
+#[cfg(not(feature = "kernel-only"))]
+pub mod adapter;
 pub mod engine;
 pub mod intent;
 pub mod errors;

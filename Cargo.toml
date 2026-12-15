@@ -30,3 +30,6 @@ unexpected_cfgs = { level = "allow", check-cfg = ['cfg(kani)'] }
 [profile.release]
 lto = true
 codegen-units = 1
+
+[features]
+kernel-only = []
