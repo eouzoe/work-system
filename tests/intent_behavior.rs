@@ -174,18 +174,18 @@ fn self_hosting_full_loop_through_handle() {
     assert!(send("o1", Command::Offer(OfferCmd { stage: "impl".into(), session: "worker-1".into(), intent: None , pubkey: String::new(), sig: String::new()})).is_none());
     assert!(send("t1", Command::Take(TakeCmd { stage: "impl".into(), session: "worker-1".into(), attempt: 1 , pubkey: String::new(), sig: String::new()})).is_none());
     assert!(handle.prove_and_done("boot-1", "impl").expect("prove").is_none(), "prove runs the check and hands in");
-    assert_eq!(handle.board("boot-1")["impl"].state.as_str(), "handed_in");
+    assert_eq!(handle.board("boot-1").expect("board")["impl"].state.as_str(), "handed_in");
     let mut accept_cmd = Command::Accept(AcceptCmd { stage: "impl".into(), session: "judge-1".into(), pubkey: String::new(), sig: String::new() , sealed: Vec::new()});
     apply_command_signature(&[6u8; 32], "a1", "boot-1", &mut accept_cmd);
     assert!(send("a1", accept_cmd).is_none());
     assert!(send("m1", Command::Merge(MergeCmd { stage: "impl".into(), commit: "merge-boot".into() })).is_none());
     assert!(send("arc1", Command::Archive(ArchiveCmd { stage: "impl".into() })).is_none());
-    assert_eq!(handle.board("boot-1")["impl"].state.as_str(), "archived");
+    assert_eq!(handle.board("boot-1").expect("board")["impl"].state.as_str(), "archived");
 
     assert!(advance("boot-req", Step::Satisfied {
         evidence: vec![work_system_rust::intent::Reference::Commit { id: "merge-boot".into() }],
     }).is_none());
-    let state = handle.intent_state();
+    let state = handle.intent_state().expect("intent_state");
     assert_eq!(state.nodes["boot-req"].state, "satisfied");
     assert!(state.classified.contains_key("bbbb0002"));
     handle.close().expect("close stops the actor and checkpoints");
@@ -200,7 +200,7 @@ fn self_hosting_full_loop_through_handle() {
             }
         })
         .expect("reopen handle after lock release");
-    assert_eq!(reopened_handle.board("boot-1")["impl"].state.as_str(), "archived");
-    assert_eq!(reopened_handle.intent_state().nodes["boot-req"].state, "satisfied");
+    assert_eq!(reopened_handle.board("boot-1").expect("board")["impl"].state.as_str(), "archived");
+    assert_eq!(reopened_handle.intent_state().expect("intent_state").nodes["boot-req"].state, "satisfied");
     let _ = reopened_handle.checkpoint();
 }

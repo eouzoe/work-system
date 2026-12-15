@@ -95,7 +95,7 @@ fn handle_batch_of_1500_plans_loses_none() {
     let results = handle.send_batch(jobs);
     assert_eq!(results.len(), 1500);
     assert!(results.iter().all(|r| matches!(r, Ok(None))), "every plan accepted");
-    assert_eq!(handle.board("900").len(), 1500);
+    assert_eq!(handle.board("900").expect("board").len(), 1500);
     let _ = handle.checkpoint();
 }
 

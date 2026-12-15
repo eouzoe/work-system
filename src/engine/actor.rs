@@ -450,7 +450,7 @@ mod tests {
         tx.try_send(Envelope::Stats(rtx)).unwrap();
         let h = EngineHandle { sender: tx, join: None };
         let started = std::time::Instant::now();
-        let r = h.call_blocking_with_timeout(|rtx| Envelope::Stats(rtx), std::time::Duration::from_millis(60));
+        let r = h.call_blocking_with_timeout(Envelope::Stats, std::time::Duration::from_millis(60));
         let elapsed = started.elapsed();
         assert!(matches!(r, Err(KernelError::QueueFull(_))), "full queue must yield QueueFull: {r:?}");
         assert!(elapsed < std::time::Duration::from_secs(2), "wait must be bounded, took {elapsed:?}");

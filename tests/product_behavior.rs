@@ -143,12 +143,12 @@ fn async_prove_hands_in_committed_changes() {
         pubkey: String::new(), sig: String::new()}),
     );
 
-    assert_eq!(handle.next_step("900", "s1"), Some(Step::Prove));
+    assert_eq!(handle.next_step("900", "s1").expect("next_step"), Some(Step::Prove));
     let ack = handle.prove_step("900", "s1").expect("prove_step accepted");
     assert!(ack.is_some(), "prove_step acks immediately without waiting for the check");
 
     let landed = (0..50).any(|_| {
-        let board = handle.board("900");
+        let board = handle.board("900").expect("board");
         let handed = board.get("s1").map(|t| t.state.as_str()) == Some("handed_in");
         if !handed {
             std::thread::sleep(std::time::Duration::from_millis(100));
@@ -156,7 +156,7 @@ fn async_prove_hands_in_committed_changes() {
         handed
     });
     assert!(landed, "background proof hands the stage in within five seconds");
-    assert_eq!(handle.next_step("900", "s1"), Some(Step::Settle));
+    assert_eq!(handle.next_step("900", "s1").expect("next_step"), Some(Step::Settle));
     let _ = handle.close();
 }
 
@@ -202,30 +202,30 @@ fn async_prove_failure_visible_and_retryable() {
     let ack = handle.prove_step("900", "s1").expect("prove_step accepted");
     assert!(ack.is_some(), "prove_step acks immediately");
     let visible = (0..50).any(|_| {
-        if handle.stats().3.contains("kind=condition") {
+        if handle.stats().expect("stats").3.contains("kind=condition") {
             true
         } else {
             std::thread::sleep(std::time::Duration::from_millis(100));
             false
         }
     });
-    assert!(visible, "async failure is visible in stats, not dropped: {}", handle.stats().3);
-    assert_eq!(handle.board("900")["s1"].state.as_str(), "taken", "failed async prove stays taken");
-    assert!(handle.board("900")["s1"].quality.is_none(), "no quality recorded on async failure");
-    assert_eq!(handle.next_step("900", "s1"), Some(Step::Prove), "taken stage is offered Prove again");
+    assert!(visible, "async failure is visible in stats, not dropped: {}", handle.stats().expect("stats").3);
+    assert_eq!(handle.board("900").expect("board")["s1"].state.as_str(), "taken", "failed async prove stays taken");
+    assert!(handle.board("900").expect("board")["s1"].quality.is_none(), "no quality recorded on async failure");
+    assert_eq!(handle.next_step("900", "s1").expect("next_step"), Some(Step::Prove), "taken stage is offered Prove again");
 
     std::fs::write(&gate_file, "open").unwrap();
     let ack = handle.prove_step("900", "s1").expect("retry prove_step accepted");
     assert!(ack.is_some(), "retry acks immediately");
     let landed = (0..50).any(|_| {
-        let handed = handle.board("900")["s1"].state.as_str() == "handed_in";
+        let handed = handle.board("900").expect("board")["s1"].state.as_str() == "handed_in";
         if !handed {
             std::thread::sleep(std::time::Duration::from_millis(100));
         }
         handed
     });
     assert!(landed, "retry after fixing the condition hands in");
-    assert!(!handle.stats().3.contains("prove failed"), "prove failure observation cleared on success: {}", handle.stats().3);
+    assert!(!handle.stats().expect("stats").3.contains("prove failed"), "prove failure observation cleared on success: {}", handle.stats().expect("stats").3);
     let _ = handle.close();
 }
 
@@ -262,17 +262,17 @@ fn async_prove_timeout_visible_and_stays_taken() {
     let ack = handle.prove_step("900", "s1").expect("prove_step accepted");
     assert!(ack.is_some(), "prove_step acks immediately");
     let visible = (0..80).any(|_| {
-        if handle.stats().3.contains("kind=timeout") {
+        if handle.stats().expect("stats").3.contains("kind=timeout") {
             true
         } else {
             std::thread::sleep(std::time::Duration::from_millis(100));
             false
         }
     });
-    assert!(visible, "async timeout is visible in stats with its kind: {}", handle.stats().3);
-    assert_eq!(handle.board("900")["s1"].state.as_str(), "taken", "timed-out async prove stays taken");
-    assert!(handle.board("900")["s1"].quality.is_none(), "no quality recorded on async timeout");
-    assert_eq!(handle.next_step("900", "s1"), Some(Step::Prove), "timed-out stage is offered Prove again");
+    assert!(visible, "async timeout is visible in stats with its kind: {}", handle.stats().expect("stats").3);
+    assert_eq!(handle.board("900").expect("board")["s1"].state.as_str(), "taken", "timed-out async prove stays taken");
+    assert!(handle.board("900").expect("board")["s1"].quality.is_none(), "no quality recorded on async timeout");
+    assert_eq!(handle.next_step("900", "s1").expect("next_step"), Some(Step::Prove), "timed-out stage is offered Prove again");
     let _ = handle.close();
 }
 
