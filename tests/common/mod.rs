@@ -1,3 +1,4 @@
+#[allow(dead_code)]
 pub mod fault_journal;
 
 use std::path::PathBuf;

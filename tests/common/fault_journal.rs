@@ -61,7 +61,7 @@ impl FaultPlan {
             1 => FaultKind::TornWrite,
             _ => FaultKind::KillAtBoundary,
         };
-        let at_op = 1 + rng.below(8) as u64;
+        let at_op = 1 + rng.below(8);
         // torn 保留比例 10%..90%。
         let torn_keep = 1 + rng.below(80) as usize;
         Self {
