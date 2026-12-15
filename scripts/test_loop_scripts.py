@@ -1,0 +1,321 @@
+#!/usr/bin/env python3
+"""loop-triggers / rotation-list / board-snapshot unit tests (169 impl-fix2).
+
+Run: python3 scripts/test_loop_scripts.py
+Covers (201 review pr-188/189/192/197 gaps):
+- loop-triggers CI surface: failure triggers event, success/timed_out advance
+  baseline without triggering (disposition in detail), gh-skip explicit,
+  triggers.json fsynced BEFORE baseline advance (crash keeps the event),
+  existing event terms (gate-debt delta) unchanged.
+- ERA whitelist single source: rotation-list.py defines, loop-triggers.py
+  loads the same functions (identity + behavior parity, drift-guarded).
+- rotation population: era-only and empty-[] attributions excluded,
+  specific and mixed attributions admitted (whitelist mutants must die).
+- board-snapshot isolation counting: state DB in full, legacy DB
+  classified-only, substr8 dedup (filter/dedup mutants must die).
+All gh access is stubbed; fixture DBs/checkpoints only; no cargo, no network.
+"""
+import contextlib
+import importlib.util
+import io
+import json
+import os
+import sqlite3
+import sys
+import tempfile
+import unittest
+from datetime import datetime, timezone
+from pathlib import Path
+from unittest import mock
+
+sys.dont_write_bytecode = True
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def load(name, rel):
+    spec = importlib.util.spec_from_file_location(name, ROOT / "scripts" / rel)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+LT = load("loop_triggers", "loop-triggers.py")
+RL = load("rotation_list", "rotation-list.py")
+BS = load("board_snapshot", "board-snapshot.py")
+
+NOW = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def make_db(path: Path, rows) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    con = sqlite3.connect(str(path))
+    con.execute("create table said (id text, session text, at text, text text)")
+    con.executemany("insert into said values (?, ?, ?, ?)", rows)
+    con.commit()
+    con.close()
+    return path
+
+
+def write_checkpoint(repo: Path, classified: dict, debts_open: int = 0) -> Path:
+    ck = repo / ".work-system-rust"
+    ck.mkdir(parents=True, exist_ok=True)
+    payload = {
+        "seq": 7,
+        "intent": {"classified": classified},
+        "orders": {"141": {"stages": {"publish": {"state": "ready"}}}},
+        "gate_debts": [{"settled": False}] * debts_open,
+    }
+    (ck / "checkpoint.json").write_text(json.dumps(payload), encoding="utf-8")
+    return repo
+
+
+def run_loop_triggers(tmp: Path, repo: Path, baseline, query_result, debts_baseline=0):
+    """Run LT.main() against fixture state; returns (triggers, baseline_after, stdout)."""
+    state_home = tmp / "state"
+    sdir = state_home / "opencode" / "work-system"
+    sdir.mkdir(parents=True, exist_ok=True)
+    if baseline is not None:
+        (sdir / "loop-baseline.json").write_text(json.dumps(baseline), encoding="utf-8")
+    out = io.StringIO()
+    with mock.patch.dict(os.environ, {"XDG_STATE_HOME": str(state_home)}), \
+            mock.patch.object(LT, "STATE_DB", tmp / "no-state.db"), \
+            mock.patch.object(LT, "LEGACY_DB", tmp / "no-legacy.db"), \
+            mock.patch.object(LT, "query_latest_completed_nightly", lambda: query_result), \
+            mock.patch.object(sys, "argv", ["loop-triggers.py", "--repo", str(repo)]), \
+            contextlib.redirect_stdout(out):
+        rc = LT.main()
+    assert rc == 0
+    triggers = json.loads((sdir / "loop-triggers.json").read_text(encoding="utf-8"))
+    baseline_after = json.loads((sdir / "loop-baseline.json").read_text(encoding="utf-8"))
+    return triggers, baseline_after, out.getvalue()
+
+
+def base_baseline(classified_count=1, debts=0, ci=None):
+    b = {"classified": classified_count, "gate_debts_open": debts,
+         "scanned_at": NOW, "seq": 7}
+    if ci is not None:
+        b["ci_nightly_baseline"] = ci
+    return b
+
+
+def ci_run(run_id=2, conclusion="failure", sha="b" * 40):
+    return {"run_id": run_id, "sha": sha, "conclusion": conclusion,
+            "url": f"https://example.invalid/runs/{run_id}"}
+
+
+class LoopTriggersCiTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.repo = write_checkpoint(self.tmp / "repo", {"spec0001": ["intent-model"]})
+
+    def test_ci_failure_triggers_and_advances_after_triggers_write(self):
+        baseline = base_baseline(ci={"sha": "a" * 40, "conclusion": "success", "run_id": 1})
+        triggers, after, _ = run_loop_triggers(
+            self.tmp, self.repo, baseline, (ci_run(2, "failure"), ""))
+        event = triggers["triggers"]["event"]
+        ci = event["ci_nightly"]
+        self.assertTrue(event["hit"])
+        self.assertTrue(ci["hit"])
+        self.assertEqual(ci["run_id"], 2)
+        self.assertEqual(ci["baseline_run_id"], 1)
+        self.assertEqual(ci["disposition"], "trigger-failure")
+        self.assertIn("runs/2", ci["url"])
+        # triggers.json records the pre-advance baseline; file on disk advanced after.
+        self.assertEqual(triggers["baseline"]["ci_nightly_baseline"]["run_id"], 1)
+        self.assertEqual(after["ci_nightly_baseline"]["run_id"], 2)
+        self.assertEqual(after["ci_nightly_baseline"]["conclusion"], "failure")
+        self.assertEqual(after["classified"], 1)  # original baseline fields preserved
+
+    def test_ci_success_advances_without_trigger(self):
+        baseline = base_baseline(ci={"sha": "a" * 40, "conclusion": "failure", "run_id": 1})
+        triggers, after, _ = run_loop_triggers(
+            self.tmp, self.repo, baseline, (ci_run(2, "success"), ""))
+        event = triggers["triggers"]["event"]
+        self.assertFalse(event["hit"])
+        self.assertEqual(event["ci_nightly"]["disposition"], "advance-baseline-no-trigger")
+        self.assertEqual(event["ci_nightly"]["conclusion"], "success")
+        self.assertEqual(after["ci_nightly_baseline"]["run_id"], 2)
+
+    def test_ci_timed_out_advances_without_trigger(self):
+        baseline = base_baseline(ci={"sha": "a" * 40, "conclusion": "success", "run_id": 1})
+        triggers, after, _ = run_loop_triggers(
+            self.tmp, self.repo, baseline, (ci_run(2, "timed_out"), ""))
+        event = triggers["triggers"]["event"]
+        self.assertFalse(event["hit"])
+        self.assertEqual(event["ci_nightly"]["disposition"], "advance-baseline-no-trigger")
+        self.assertEqual(event["ci_nightly"]["conclusion"], "timed_out")
+        self.assertEqual(after["ci_nightly_baseline"]["conclusion"], "timed_out")
+
+    def test_ci_same_run_no_trigger_baseline_unchanged(self):
+        ci = {"sha": "b" * 40, "conclusion": "failure", "run_id": 2}
+        baseline = base_baseline(ci=ci)
+        triggers, after, _ = run_loop_triggers(
+            self.tmp, self.repo, baseline, (ci_run(2, "failure"), ""))
+        event = triggers["triggers"]["event"]
+        self.assertFalse(event["hit"])
+        self.assertEqual(event["ci_nightly"]["disposition"], "no-new-run")
+        self.assertEqual(after["ci_nightly_baseline"], ci)
+
+    def test_ci_skip_when_gh_unavailable(self):
+        ci = {"sha": "a" * 40, "conclusion": "success", "run_id": 1}
+        baseline = base_baseline(ci=ci)
+        triggers, after, stdout = run_loop_triggers(
+            self.tmp, self.repo, baseline, (None, "gh unavailable: stub"))
+        event = triggers["triggers"]["event"]
+        self.assertFalse(event["hit"])
+        self.assertTrue(event["ci_nightly"]["skipped"])
+        self.assertEqual(event["ci_nightly"]["disposition"], "skip")
+        self.assertIn("SKIP", stdout)
+        self.assertEqual(after["ci_nightly_baseline"], ci)
+
+    def test_triggers_written_before_baseline_advance_on_crash(self):
+        baseline = base_baseline(ci={"sha": "a" * 40, "conclusion": "success", "run_id": 1})
+        state_home = self.tmp / "state"
+        sdir = state_home / "opencode" / "work-system"
+        orig = LT._write_json_fsync
+
+        def flaky(path, payload):
+            if path.name == "loop-baseline.json":
+                raise OSError("simulated crash before baseline advance")
+            return orig(path, payload)
+
+        with mock.patch.dict(os.environ, {"XDG_STATE_HOME": str(state_home)}), \
+                mock.patch.object(LT, "STATE_DB", self.tmp / "no-state.db"), \
+                mock.patch.object(LT, "LEGACY_DB", self.tmp / "no-legacy.db"), \
+                mock.patch.object(LT, "query_latest_completed_nightly", lambda: (ci_run(2, "failure"), "")), \
+                mock.patch.object(LT, "_write_json_fsync", flaky), \
+                mock.patch.object(sys, "argv", ["loop-triggers.py", "--repo", str(self.repo)]), \
+                contextlib.redirect_stdout(io.StringIO()):
+            # baseline preset must exist before main() loads it
+            sdir.mkdir(parents=True, exist_ok=True)
+            (sdir / "loop-baseline.json").write_text(json.dumps(baseline), encoding="utf-8")
+            with self.assertRaises(OSError):
+                LT.main()
+        triggers = json.loads((sdir / "loop-triggers.json").read_text(encoding="utf-8"))
+        self.assertTrue(triggers["triggers"]["event"]["hit"])  # event NOT lost
+        after = json.loads((sdir / "loop-baseline.json").read_text(encoding="utf-8"))
+        self.assertEqual(after["ci_nightly_baseline"]["run_id"], 1)  # not yet advanced
+
+    def test_existing_event_terms_still_trigger_without_ci(self):
+        # gate-debt delta alone must still fire event even when CI is success.
+        baseline = base_baseline(debts=3, ci={"sha": "a" * 40, "conclusion": "failure", "run_id": 1})
+        triggers, _, _ = run_loop_triggers(
+            self.tmp, self.repo, baseline, (ci_run(2, "success"), ""))
+        event = triggers["triggers"]["event"]
+        self.assertTrue(event["hit"])
+        self.assertFalse(event["ci_nightly"]["hit"])
+        self.assertEqual(event["gate_debts_delta_vs_baseline"], -3)
+
+    def test_baseline_created_sets_ci_without_trigger(self):
+        triggers, after, _ = run_loop_triggers(
+            self.tmp, self.repo, None, (ci_run(2, "failure"), ""))
+        event = triggers["triggers"]["event"]
+        self.assertFalse(event["hit"])
+        self.assertEqual(event["ci_nightly"]["disposition"], "baseline-established")
+        self.assertEqual(triggers["baseline_origin"], "created")
+        self.assertEqual(after["ci_nightly_baseline"]["run_id"], 2)
+
+
+class WhitelistTest(unittest.TestCase):
+    CASES = [
+        # (classified_map_fragment, sid, expect_whitelisted, expect_era_only)
+        ({"s1": ["era-archived-2026-11"]}, "s1", False, True),
+        ({"s1": ["era-archived-2026-11", "era-archived-2026-12-early"]}, "s1", False, True),
+        ({"s1": []}, "s1", False, False),
+        ({}, "s1", False, False),
+        ({"s1": ["intent-model"]}, "s1", True, False),
+        ({"s1": ["era-archived-2026-11", "intent-model"]}, "s1", True, False),
+        ({"s1": "intent-model"}, "s1", True, False),
+        ({"s1": "era-archived-2026-11"}, "s1", False, True),
+    ]
+
+    def test_whitelist_classification_table(self):
+        for cmap, sid, exp_w, exp_e in self.CASES:
+            with self.subTest(sid=sid, cmap=cmap):
+                self.assertEqual(RL.is_whitelisted(cmap, sid), exp_w)
+                self.assertEqual(RL.is_era_only(cmap, sid), exp_e)
+
+    def test_single_source_identity_and_parity(self):
+        self.assertEqual(LT.ERA_NODE_PREFIX, RL.ERA_NODE_PREFIX)
+        self.assertIs(LT.is_whitelisted, LT.rotation_list.is_whitelisted)
+        self.assertIs(LT.is_era_only, LT.rotation_list.is_era_only)
+        self.assertEqual(LT.is_whitelisted.__module__, "rotation_list")
+        for cmap, sid, exp_w, exp_e in self.CASES:
+            with self.subTest(sid=sid, cmap=cmap):
+                self.assertEqual(LT.is_whitelisted(cmap, sid), exp_w)
+                self.assertEqual(LT.is_era_only(cmap, sid), exp_e)
+
+
+class RotationWhitelistIntegrationTest(unittest.TestCase):
+    def test_rotation_population_whitelist(self):
+        tmp = Path(tempfile.mkdtemp())
+        classified = {
+            "spec0001": ["intent-model"],
+            "era00001": ["era-archived-2026-11"],
+            "empty001": [],
+            "mixed001": ["era-archived-2026-11", "intent-model"],
+        }
+        repo = write_checkpoint(tmp / "repo", classified)
+        state_db = make_db(tmp / "state.db", [
+            ("spec0001", "s1", "2026-01-01T00:00:00Z", "驗證流程"),
+            ("era00001", "s1", "2026-01-02T00:00:00Z", "驗證"),
+            ("empty001", "s1", "2026-01-03T00:00:00Z", "驗證"),
+            ("mixed001", "s1", "2026-01-04T00:00:00Z", "驗收"),
+        ])
+        legacy_db = make_db(tmp / "legacy.db", [
+            ("spec0001legacy", "legacy", "2026-01-05T00:00:00Z", "驗證"),
+            ("legacy01", "legacy", "2026-01-06T00:00:00Z", "驗證"),
+        ])
+        state_home = tmp / "statehome"
+        with mock.patch.dict(os.environ, {"XDG_STATE_HOME": str(state_home)}), \
+                mock.patch.object(RL, "STATE_DB", state_db), \
+                mock.patch.object(RL, "LEGACY_DB", legacy_db), \
+                mock.patch.object(sys, "argv", ["rotation-list.py", "--repo", str(repo)]):
+            os.environ.pop("WS_SAID_DB_PATH", None)
+            os.environ.pop("WS_SAID_DB", None)
+            with contextlib.redirect_stdout(io.StringIO()):
+                rc = RL.main()
+        self.assertEqual(rc, 0)
+        payload = json.loads((state_home / "opencode" / "work-system" / "rotation-next.json").read_text(encoding="utf-8"))
+        ids = {i["id"] for i in payload["items"]}
+        self.assertEqual(ids, {"spec0001", "mixed001"})  # era-only + empty excluded, mixed admitted
+        self.assertEqual(payload["subset_total"], 2)
+        self.assertEqual(payload["era_excluded"], 1)
+        self.assertEqual(payload["whitelisted_total"], 2)
+        self.assertEqual(payload["isolated_total"], 4)
+
+
+class BoardSnapshotIsolationTest(unittest.TestCase):
+    def _fixtures(self, tmp: Path):
+        repo = tmp / "proj" / "repo"
+        repo.mkdir(parents=True)
+        state_db = make_db(tmp / "state.db", [
+            ("aaaa1111statex", "state-sess", "2026-01-01T00:00:00Z", "x"),
+            ("dddd4444statex", "state-sess", "2026-01-02T00:00:00Z", "x"),
+        ])
+        legacy_db = make_db(tmp / "proj" / "cp-lab" / "docs" / "said" / "said.db", [
+            ("aaaa1111legacy", "legacy-sess", "2026-01-01T00:00:00Z", "x"),
+            ("bbbb2222legacy", "legacy-sess", "2026-01-02T00:00:00Z", "x"),
+            ("cccc3333legacy", "intruder-sess", "2026-01-03T00:00:00Z", "x"),
+        ])
+        return repo, state_db, legacy_db
+
+    def test_said_counts_isolation_and_dedup(self):
+        tmp = Path(tempfile.mkdtemp())
+        repo, state_db, _ = self._fixtures(tmp)
+        with mock.patch.dict(os.environ, {"WS_SAID_DB_PATH": str(state_db)}):
+            counts = BS.said_counts(repo, {"aaaa1111", "bbbb2222"})
+        self.assertEqual(counts["said_distinct_total"], 3)  # aaaa(state winner)+bbbb+dddd; cccc excluded
+        self.assertEqual(dict(counts["said_top_sessions"]), {"state-sess": 2, "legacy-sess": 1})
+
+    def test_said_counts_empty_classified_excludes_legacy(self):
+        tmp = Path(tempfile.mkdtemp())
+        repo, state_db, _ = self._fixtures(tmp)
+        with mock.patch.dict(os.environ, {"WS_SAID_DB_PATH": str(state_db)}):
+            counts = BS.said_counts(repo, set())
+        self.assertEqual(counts["said_distinct_total"], 2)  # state only, fail-closed for legacy
+        self.assertEqual(dict(counts["said_top_sessions"]), {"state-sess": 2})
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
