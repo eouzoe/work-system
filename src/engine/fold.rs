@@ -261,6 +261,7 @@ impl Engine {
                 t.boost_expiry_seq = c.expiry_seq;
                 Ok(())
             }),
+            Command::MemberRegistered(_) | Command::MemberRevoked(_) | Command::MemberRoleAssigned(_) => Ok(()),
             Command::Intent(_) => Err(Refusal::UnknownCommand { kind: "IntentEvent".to_string() }),
             Command::Retract(_) => {
                 let task = state

@@ -51,6 +51,37 @@ impl Engine {
         if let Some(reason) = self.verify_command_signature(job)? {
             return Ok(Some(reason));
         }
+        if matches!(job.command, Command::MemberRegistered(_) | Command::MemberRevoked(_) | Command::MemberRoleAssigned(_)) {
+            if let Some(reason) = self.gate_roster_command(job)? {
+                return Ok(Some(reason));
+            }
+            self.next_seq();
+            let mut line = JournalLine {
+                v: 3,
+                seq: self.seq,
+                prev: self.last_hash.clone(),
+                hash: String::new(),
+                typ: "roster".to_string(),
+                order: String::new(),
+                kind: job.command.kind().to_string(),
+                command_id: job.command_id.clone(),
+                at: at.clone(),
+                input: Some(job.command.to_wire()),
+                outcome: Some("ok".to_string()),
+                stage: job.command.stage().to_string(),
+                digest: String::new(),
+                payload: None,
+                intent_event: None,
+                quality: None,
+                epoch: self.epoch,
+            };
+            line.hash = self.hash_for(&line);
+            self.last_hash = line.hash.clone();
+            self.pending.push(serde_json::to_string(&line).map_err(|e| KernelError::Io(IoFailure::message(e.to_string())))?);
+            self.since_checkpoint += 1;
+            self.apply_roster(&job.command);
+            return Ok(None);
+        }
         let gated = matches!(job.command, Command::Commit(_) | Command::HandIn(_) | Command::Release(_) | Command::Refresh(_));
         {
             let state = self.order_state(&job.order);
@@ -95,6 +126,9 @@ impl Engine {
             return Ok(Some(reason));
         }
         if let Some(reason) = self.gate_expedite_take(job)? {
+            return Ok(Some(reason));
+        }
+        if let Some(reason) = self.gate_roster_board(job)? {
             return Ok(Some(reason));
         }
         if let Command::Take(c) = &job.command {
@@ -815,6 +849,10 @@ impl Engine {
         if expedite_active {
             let note = "expedite_active=1 main_paused=1";
             err = if err.is_empty() { note.to_string() } else { format!("{err} {note}") };
+        }
+        if self.anon_plan_offer > 0 {
+            let note = format!("anon-plan-offer={}", self.anon_plan_offer);
+            err = if err.is_empty() { note } else { format!("{err} {note}") };
         }
         let mut taken_resources: Vec<String> = self
             .orders

@@ -25,6 +25,17 @@ pub struct Event {
     pub note: String,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MemberRecord {
+    pub member: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub pubkey_fp: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub roles: Vec<String>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub revoked: bool,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Task {
     pub attempt: u32,
@@ -211,6 +222,7 @@ pub enum Refusal {
     ContractUnfulfilled { stage: String, paths: String },
     ExpediteSeatFull { stage: String },
     MainPaused { stage: String },
+    RoleRefused { stage: String, action: String },
 }
 
 impl Refusal {
@@ -274,6 +286,9 @@ impl Refusal {
             }
             Refusal::MainPaused { stage } => {
                 format!("{stage} 主線暫停中（expedite 任務進行中），本段暫不准入")
+            }
+            Refusal::RoleRefused { stage, action } => {
+                format!("{stage} 沒有權限執行 {action}（授權矩陣拒絕）")
             }
             Refusal::UnprovenChange { id, change } => format!("{id} 變更 {change} 未經證明就不能交"),
             Refusal::IntentRejected { stage } => format!("{stage} 的派工意圖被拒（合法性或憑證不符）"),

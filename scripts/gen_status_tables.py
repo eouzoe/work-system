@@ -85,6 +85,19 @@ def main() -> None:
         f"- CI jobs（.github/workflows）：{len(jobs)} — {', '.join(jobs)}",
         f"- 測試總數：產品倉測試共 {total} 條（逐檔見 TESTING.md）",
         "",
+        "## 信任模型（授權 roster）",
+        "",
+        "- 同 OS 使用者：secret 檔案可讀，**不宣稱**帳號級機密，只防誤操作。",
+        "- 共用主機異使用者／惡意 PR 會話：roster 簽章＋授權矩陣（admin/planner/engineer/verifier）為防線；genesis 由板面 secret 衍生簽章 bootstrap 第一個 admin（genesis-admin session）。",
+        "- 已授權 member 惡意：只保證歸因（journal 簽名鏈）與可撤銷（MemberRevoked 推進 credential_epoch 使舊憑證全失效），不保證行為正確。",
+        "",
+        "| 資產 | 保護 |",
+        "|---|---|",
+        "| secret | 最高（簽章根） |",
+        "| roster 簽名鏈 | journal 事件 MemberRegistered/Revoked/RoleAssigned |",
+        "| journal 完整性 | hash chain＋checkpoint digest |",
+        "| 憑證時效 | 牆鐘＋seq 雙判（epoch） |",
+        "",
     ]
     (ROOT / "DESIGN.md").write_text("\n".join(design), encoding="utf-8")
 

@@ -169,6 +169,9 @@ pub fn apply_command_signature(seed: &[u8; 32], command_id: &str, order: &str, c
         Command::Accept(c) => c.pubkey = pubkey,
         Command::Release(c) => c.pubkey = pubkey,
         Command::SealCommit(c) => c.pubkey = pubkey,
+        Command::MemberRegistered(c) => c.pubkey = pubkey,
+        Command::MemberRevoked(c) => c.pubkey = pubkey,
+        Command::MemberRoleAssigned(c) => c.pubkey = pubkey,
         _ => {}
     }
     let sig = ed25519_sign_hex(seed, &command_signing_bytes(command_id, order, command));
@@ -182,6 +185,9 @@ pub fn apply_command_signature(seed: &[u8; 32], command_id: &str, order: &str, c
         Command::Accept(c) => c.sig = sig,
         Command::Release(c) => c.sig = sig,
         Command::SealCommit(c) => c.sig = sig,
+        Command::MemberRegistered(c) => c.sig = sig,
+        Command::MemberRevoked(c) => c.sig = sig,
+        Command::MemberRoleAssigned(c) => c.sig = sig,
         _ => {}
     }
 }

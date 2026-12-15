@@ -46,6 +46,10 @@ pub(crate) struct CheckpointFile {
     pub(crate) baselines: Vec<SavedBaseline>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) gate_debts: Vec<crate::orderdef::GateDebt>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) roster: Vec<crate::model::MemberRecord>,
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub(crate) anon_plan_offer: u64,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -269,6 +273,8 @@ impl Engine {
             capabilities: HashMap::new(),
             checkpoint_every,
             credential_epoch: 0,
+            roster: BTreeMap::new(),
+            anon_plan_offer: 0,
             dir: dir.to_path_buf(),
             journal,
             jobs: VecDeque::new(),
@@ -319,6 +325,8 @@ impl Engine {
             capabilities: HashMap::new(),
             checkpoint_every: 0,
             credential_epoch: 0,
+            roster: BTreeMap::new(),
+            anon_plan_offer: 0,
             dir: dir_buf.clone(),
             journal: None,
             jobs: VecDeque::new(),
@@ -423,10 +431,14 @@ impl Engine {
                         .ok_or_else(|| KernelError::Refusal(Refusal::UnknownCommand { kind: kind.clone() }))?;
                     let plan_saids: Option<Vec<String>> = if let Command::Plan(pc) = &command { Some(pc.said.clone()) } else { None };
                     let pre_ready = self.orders.get(&order).and_then(|s| s.stages.get(command.stage())).map(|t| t.state);
-                    let state = self.order_state(&order);
-                    Self::apply_fold(state, &command, &at, seq).map_err(KernelError::Refusal)?;
-                    state.version += 1;
-                    state.dedup.insert(command_id, DedupEntry { outcome: None, stage: Some(command.stage().to_string()) });
+                    if matches!(command, Command::MemberRegistered(_) | Command::MemberRevoked(_) | Command::MemberRoleAssigned(_)) {
+                        self.apply_roster(&command);
+                    } else {
+                        let state = self.order_state(&order);
+                        Self::apply_fold(state, &command, &at, seq).map_err(KernelError::Refusal)?;
+                        state.version += 1;
+                        state.dedup.insert(command_id, DedupEntry { outcome: None, stage: Some(command.stage().to_string()) });
+                    }
                     if let Some(saids) = plan_saids {
                         self.mark_said_ordered(&saids);
                     }
@@ -494,6 +506,11 @@ impl Engine {
                     line: i + 1,
                     detail: format!("intent replay refused: {}", r.render()),
                 })?;
+            } else if record.typ == "roster" {
+                let input = record.input.clone().unwrap_or_default();
+                let command = Command::from_kind_str(&record.kind, input)
+                    .ok_or_else(|| KernelError::JournalCorrupt { line: i + 1, detail: format!("roster replay unknown kind: {}", record.kind) })?;
+                self.apply_roster(&command);
             } else if record.typ == "quality" {
                 let quality = record.quality.clone().ok_or_else(|| {
                     KernelError::JournalCorrupt { line: i + 1, detail: "quality record without quality".to_string() }
@@ -686,6 +703,8 @@ impl Engine {
             self.intent = cp.intent.clone();
             self.sessions = cp.sessions.clone();
             self.credential_epoch = cp.credential_epoch;
+            self.roster = cp.roster.iter().map(|m| (m.member.clone(), m.clone())).collect();
+            self.anon_plan_offer = cp.anon_plan_offer;
             for saved in &cp.sealed {
                 self.sealed.insert((saved.order.clone(), saved.stage.clone(), saved.commit.id.clone()), saved.commit.clone());
             }
@@ -744,6 +763,8 @@ impl Engine {
             capabilities: HashMap::new(),
             checkpoint_every: 0,
             credential_epoch: 0,
+            roster: BTreeMap::new(),
+            anon_plan_offer: 0,
             dir: dir.to_path_buf(),
             journal: None,
             jobs: VecDeque::new(),
@@ -984,6 +1005,8 @@ impl Engine {
                 saved
             },
             gate_debts: self.gate_debts.clone(),
+            roster: self.roster.values().cloned().collect(),
+            anon_plan_offer: self.anon_plan_offer,
         };
         cp.digest = sha256_hex(
             serde_json::to_string(&cp)

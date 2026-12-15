@@ -190,6 +190,10 @@ pub struct PropositionDecl {
     pub residual_risk: String,
 }
 
+/// genesis 前匿名 plan/offer 板面級限額（162 roster，180 §4）：僅作失控煞車，
+/// 批量迴歸（1500 段長鏈）等合法大量 plan 不受影響，限額設 100k。
+pub const ANON_PLAN_OFFER_LIMIT: u64 = 100_000;
+
 pub fn is_zero_u8(v: &u8) -> bool {
     *v == 0
 }
@@ -750,6 +754,9 @@ pub const GATE_MATRIX: &[GateRow] = &[
     GateRow { tool: "work_intent_classify", gates: &["intent"] },
     GateRow { tool: "work_intent_import", gates: &["intent"] },
     GateRow { tool: "work_disposition", gates: &["intent"] },
+    GateRow { tool: "work_member_register", gates: &["signature", "roster"] },
+    GateRow { tool: "work_member_revoke", gates: &["signature", "roster"] },
+    GateRow { tool: "work_member_role", gates: &["signature", "roster"] },
     GateRow { tool: "work_plan", gates: &["signature", "said", "format"] },
     GateRow { tool: "work_offer", gates: &["intent"] },
     GateRow { tool: "work_take", gates: &["signature", "capability"] },

@@ -36,6 +36,9 @@ fn command_auth_fields(command: &Command) -> Option<(&str, &str, &str)> {
         Command::Accept(c) => Some((&c.session, &c.pubkey, &c.sig)),
         Command::Release(c) => Some((&c.session, &c.pubkey, &c.sig)),
         Command::SealCommit(c) => Some((&c.session, &c.pubkey, &c.sig)),
+        Command::MemberRegistered(c) => Some((&c.session, &c.pubkey, &c.sig)),
+        Command::MemberRevoked(c) => Some((&c.session, &c.pubkey, &c.sig)),
+        Command::MemberRoleAssigned(c) => Some((&c.session, &c.pubkey, &c.sig)),
         _ => None,
     }
 }
@@ -275,5 +278,135 @@ impl Engine {
         };
         let pubkey = hex_encode(&key.verifying_key().to_bytes());
         ed25519_verify_hex(&pubkey, &crypto::quality_signing_bytes(order, stage, seq, quality), &quality.sig)
+    }
+
+    pub(crate) fn genesis_admin_fp(&self) -> String {
+        match engine_signing_key(&self.secret_bytes) {
+            Some(key) => hex_encode(&key.verifying_key().to_bytes()),
+            None => String::new(),
+        }
+    }
+
+    fn actor_member(&self, session: &str, carried_fp: &str) -> Option<crate::model::MemberRecord> {
+        // carried pubkey（已驗簽時的行為者指紋）優先於 registry：Offer 的 session 是受派者而非行為者。
+        let fp = if !carried_fp.is_empty() {
+            carried_fp.to_string()
+        } else {
+            self.sessions.get(session).cloned().unwrap_or_default()
+        };
+        if fp.is_empty() {
+            return None;
+        }
+        self.roster.values().find(|m| !m.revoked && m.pubkey_fp == fp).cloned()
+    }
+
+    fn actor_is_admin(&self, session: &str, carried_fp: &str) -> bool {
+        let fp = if !carried_fp.is_empty() {
+            carried_fp.to_string()
+        } else {
+            self.sessions.get(session).cloned().unwrap_or_default()
+        };
+        (!fp.is_empty() && fp == self.genesis_admin_fp())
+            || self.actor_member(session, carried_fp).is_some_and(|m| m.roles.iter().any(|r| r == "admin"))
+    }
+
+    pub(crate) fn apply_roster(&mut self, command: &Command) {
+        match command {
+            Command::MemberRegistered(c) => {
+                self.roster.insert(c.member.clone(), crate::model::MemberRecord { member: c.member.clone(), pubkey_fp: c.pubkey_fp.clone(), roles: c.roles.clone(), revoked: false });
+            }
+            Command::MemberRevoked(c) => {
+                if let Some(m) = self.roster.get_mut(&c.member) {
+                    m.revoked = true;
+                }
+                self.credential_epoch += 1;
+            }
+            Command::MemberRoleAssigned(c) => {
+                if let Some(m) = self.roster.get_mut(&c.member) {
+                    m.roles = c.roles.clone();
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn roster_refuse(&mut self, job: &Job, refusal: Refusal) -> Result<Option<String>, KernelError> {
+        let rendered = refusal.render();
+        let state = self.order_state(&job.order);
+        state.dedup.insert(job.command_id.clone(), DedupEntry { outcome: Some(rendered.clone()), stage: Some(job.command.stage().to_string()) });
+        Ok(Some(rendered))
+    }
+
+    pub(crate) fn gate_roster_command(&mut self, job: &Job) -> Result<Option<String>, KernelError> {
+        let (session, carried, member, roles, action) = match &job.command {
+            Command::MemberRegistered(c) => (c.session.clone(), c.pubkey.clone(), c.member.clone(), Some(c.roles.clone()), "註冊成員"),
+            Command::MemberRevoked(c) => (c.session.clone(), c.pubkey.clone(), c.member.clone(), None, "撤銷成員"),
+            Command::MemberRoleAssigned(c) => (c.session.clone(), c.pubkey.clone(), c.member.clone(), Some(c.roles.clone()), "指派角色"),
+            _ => return Ok(None),
+        };
+        let known = ["admin", "planner", "engineer", "verifier"];
+        if roles.as_ref().is_some_and(|rs| rs.is_empty() || rs.iter().any(|r| !known.contains(&r.as_str()))) {
+            return self.roster_refuse(job, Refusal::FormatInvalid { stage: member.clone(), reasons: "角色須為 admin/planner/engineer/verifier 子集且非空".to_string() });
+        }
+        if matches!(job.command, Command::MemberRegistered(_)) {
+            let c = match &job.command {
+                Command::MemberRegistered(c) => c,
+                _ => unreachable!(),
+            };
+            if member.is_empty() || c.pubkey_fp.is_empty() {
+                return self.roster_refuse(job, Refusal::FormatInvalid { stage: member.clone(), reasons: "成員名與 pubkey_fp 必填".to_string() });
+            }
+        }
+        let authorized = if self.roster.is_empty() && matches!(job.command, Command::MemberRegistered(_)) {
+            session == GENESIS_SESSION
+        } else {
+            self.actor_is_admin(&session, &carried)
+        };
+        if !authorized {
+            return self.roster_refuse(job, Refusal::RoleRefused { stage: member, action: action.to_string() });
+        }
+        if !matches!(job.command, Command::MemberRegistered(_)) && !self.roster.contains_key(&member) {
+            return self.roster_refuse(job, Refusal::FormatInvalid { stage: member, reasons: "成員不存在".to_string() });
+        }
+        Ok(None)
+    }
+
+    pub(crate) fn gate_roster_board(&mut self, job: &Job) -> Result<Option<String>, KernelError> {
+        let (stage, action, allowed): (String, &str, &[&str]) = match &job.command {
+            Command::Plan(c) => (c.stage.clone(), "plan", &["admin", "planner"]),
+            Command::Offer(c) => (c.stage.clone(), "offer", &["admin", "planner"]),
+            Command::Take(c) => (c.stage.clone(), "take", &["admin", "engineer"]),
+            Command::Accept(c) => (c.stage.clone(), "accept", &["admin", "verifier"]),
+            Command::PriorityBoost(c) => (c.stage.clone(), "boost", &["admin", "planner"]),
+            _ => return Ok(None),
+        };
+        if self.roster.is_empty() {
+            if matches!(job.command, Command::Plan(_) | Command::Offer(_)) {
+                self.anon_plan_offer += 1;
+                if self.anon_plan_offer > crate::orderdef::ANON_PLAN_OFFER_LIMIT {
+                    return self.roster_refuse(job, Refusal::RoleRefused { stage, action: "匿名 plan/offer（genesis 前限額已滿）".to_string() });
+                }
+            }
+            return Ok(None);
+        }
+        let (session, carried) = roster_actor_fields(&job.command);
+        let allowed_hit = self.actor_member(&session, &carried).is_some_and(|m| m.roles.iter().any(|r| allowed.contains(&r.as_str())));
+        if !allowed_hit {
+            return self.roster_refuse(job, Refusal::RoleRefused { stage, action: action.to_string() });
+        }
+        Ok(None)
+    }
+}
+
+pub(crate) const GENESIS_SESSION: &str = "genesis-admin";
+
+fn roster_actor_fields(command: &Command) -> (String, String) {
+    match command {
+        Command::Plan(c) => (c.session.clone(), c.pubkey.clone()),
+        Command::Offer(c) => (c.session.clone(), c.pubkey.clone()),
+        Command::Take(c) => (c.session.clone(), c.pubkey.clone()),
+        Command::Accept(c) => (c.session.clone(), c.pubkey.clone()),
+        Command::PriorityBoost(c) => (c.session.clone(), c.pubkey.clone()),
+        _ => (String::new(), String::new()),
     }
 }

@@ -106,6 +106,8 @@ pub struct Engine {
     capabilities: HashMap<String, Capability>,
     checkpoint_every: u64,
     credential_epoch: u64,
+    roster: BTreeMap<String, crate::model::MemberRecord>,
+    anon_plan_offer: u64,
     dir: PathBuf,
     journal: Option<Box<dyn crate::journal::Journal>>,
     jobs: VecDeque<Job>,
@@ -212,6 +214,8 @@ impl Engine {
             capabilities: HashMap::new(),
             checkpoint_every,
             credential_epoch: 0,
+            roster: BTreeMap::new(),
+            anon_plan_offer: 0,
             dir: dir.to_path_buf(),
             journal: Some(Box::new(crate::journal::MemoryJournal::new())),
             jobs: VecDeque::new(),
@@ -1697,7 +1701,7 @@ mod tests {
                 .send(Job {
                     command_id: cid.into(),
                     order: "900".into(),
-                    command: Command::PriorityBoost(PriorityBoostCmd { stage: "s1".into(), to_class: to, said, reason: reason.into(), expiry_seq: 0 }),
+                    command: Command::PriorityBoost(PriorityBoostCmd { stage: "s1".into(), to_class: to, said, reason: reason.into(), expiry_seq: 0, session: String::new(), pubkey: String::new() }),
                 })
                 .unwrap()
         };
@@ -1761,7 +1765,7 @@ mod tests {
             let boost = Job {
                 command_id: cid.into(),
                 order: "900".into(),
-                command: Command::PriorityBoost(PriorityBoostCmd { stage: stage.into(), to_class: crate::orderdef::PriorityClass::P0, said: vec!["aaaa0001".into()], reason: "加急".into(), expiry_seq: 0 }),
+                command: Command::PriorityBoost(PriorityBoostCmd { stage: stage.into(), to_class: crate::orderdef::PriorityClass::P0, said: vec!["aaaa0001".into()], reason: "加急".into(), expiry_seq: 0, session: String::new(), pubkey: String::new() }),
             };
             assert!(engine.send(boost).unwrap().is_none(), "boost {stage} accepted (pending allowed)");
         }
@@ -3052,7 +3056,7 @@ mod tests {
         assert!(engine.send(plan("p1", "900", 1, Some(crate::orderdef::PriorityClass::P2))).unwrap().is_none());
         assert!(engine.send(plan("p2", "901", 5, None)).unwrap().is_none());
         let boost = |engine: &mut Engine, cid: &str, order: &str, expiry: u64| {
-            engine.send(Job { command_id: cid.into(), order: order.into(), command: Command::PriorityBoost(PriorityBoostCmd { stage: "s1".into(), to_class: crate::orderdef::PriorityClass::P0, said: vec!["aaaa0001".into()], reason: "加急".into(), expiry_seq: expiry }) }).unwrap()
+            engine.send(Job { command_id: cid.into(), order: order.into(), command: Command::PriorityBoost(PriorityBoostCmd { stage: "s1".into(), to_class: crate::orderdef::PriorityClass::P0, said: vec!["aaaa0001".into()], reason: "加急".into(), expiry_seq: expiry, session: String::new(), pubkey: String::new() }) }).unwrap()
         };
         let stale = boost(&mut engine, "b-stale", "900", 1).expect("expired-at-mint boost refuses");
         assert!(stale.contains("expiry 已過"), "stale expiry named: {stale}");
@@ -3186,6 +3190,59 @@ mod tests {
         let ok = engine.send(Job { command_id: "t-ok".into(), order: "900".into(), command: Command::Take(TakeCmd { role: "engineer".into(), stage: "s1".into(), session: "sess-a".into(), attempt: 1, pubkey: String::new(), sig: String::new() }) }).unwrap();
         assert!(ok.is_none(), "declared role takes: {ok:?}");
         assert!(engine.stats().3.contains("resources=gpu,net"), "taken resources registered in stats: {}", engine.stats().3);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn roster_lifecycle_and_gates() {
+        let dir = tmpdir("roster-life");
+        let mut engine = Engine::open_memory(&dir, 1_000_000_000).unwrap();
+        let fp_of = |seed: &[u8; 32]| hex_encode(&ed25519_dalek::SigningKey::from_bytes(seed).verifying_key().to_bytes());
+        let send_signed = |engine: &mut Engine, cid: &str, seed: &[u8; 32], mut cmd: Command| {
+            apply_command_signature(seed, cid, "900", &mut cmd);
+            engine.send(Job { command_id: cid.into(), order: "900".into(), command: cmd }).unwrap()
+        };
+        // genesis 前：匿名 plan/offer 可行，計數進 stats。
+        let legacy = engine.send(gatekill_plan("p-legacy", "s0")).unwrap();
+        assert!(legacy.is_none(), "legacy plan admitted: {legacy:?}");
+        assert!(engine.stats().3.contains("anon-plan-offer=1"), "anon counter visible: {}", engine.stats().3);
+        // 非 genesis session 不得註冊第一位成員。
+        let mallory_seed = engine.session_seed("mallory").expect("seed");
+        let rogue = send_signed(&mut engine, "m-rogue", &mallory_seed, Command::MemberRegistered(MemberRegisteredCmd { member: "mallory".into(), session: "mallory".into(), pubkey: String::new(), sig: String::new(), pubkey_fp: fp_of(&mallory_seed), roles: vec!["admin".into()] }));
+        assert!(rogue.expect("rogue register refused").contains("權限"), "genesis-only bootstrap named");
+        // genesis-admin 註冊 alice（admin+planner），alice 註冊 bob（engineer）。
+        let genesis_seed = engine.session_seed("genesis-admin").expect("genesis seed");
+        let alice_seed = engine.session_seed("alice-sess").expect("alice seed");
+        let bob_seed = engine.session_seed("bob-sess").expect("bob seed");
+        let g = send_signed(&mut engine, "m-alice", &genesis_seed, Command::MemberRegistered(MemberRegisteredCmd { member: "alice".into(), session: "genesis-admin".into(), pubkey: String::new(), sig: String::new(), pubkey_fp: fp_of(&alice_seed), roles: vec!["admin".into(), "planner".into()] }));
+        assert!(g.is_none(), "genesis registers alice: {g:?}");
+        let b = send_signed(&mut engine, "m-bob", &alice_seed, Command::MemberRegistered(MemberRegisteredCmd { member: "bob".into(), session: "alice-sess".into(), pubkey: String::new(), sig: String::new(), pubkey_fp: fp_of(&bob_seed), roles: vec!["engineer".into()] }));
+        assert!(b.is_none(), "admin registers bob: {b:?}");
+        // engineer 不得 plan；admin 可以。
+        let bob_plan = send_signed(&mut engine, "p-bob", &bob_seed, Command::Plan(PlanCmd { stage: "sb".into(), session: "bob-sess".into(), line: "feature".into(), run: "true".into(), outcome: "x".into(), conditions: vec![crate::orderdef::ConditionDef { id: "c1".into(), kind: crate::orderdef::ConditionKind::Example { run: "true".into() } }], deliverables: vec![crate::orderdef::Deliverable { path: "src/lib.rs".into(), conditions: vec!["c1".into()] }], touches: vec!["src/lib.rs".into()], ..Default::default() }));
+        assert!(bob_plan.expect("engineer plan refused").contains("權限"), "engineer plan refusal named");
+        let mut alice_plan = gatekill_plan("p-alice", "s2");
+        if let Command::Plan(pc) = &mut alice_plan.command {
+            pc.session = "alice-sess".into();
+        }
+        let ap = send_signed(&mut engine, "p-alice", &alice_seed, alice_plan.command.clone());
+        assert!(ap.is_none(), "planner plan admitted: {ap:?}");
+        // bob（engineer）可 take alice 的段。
+        let offer_cmd = Command::Offer(OfferCmd { stage: "s2".into(), session: "bob-sess".into(), pubkey: String::new(), sig: String::new(), intent: None });
+        let offered = send_signed(&mut engine, "o2", &alice_seed, offer_cmd);
+        assert!(offered.is_none(), "planner offers to bob: {offered:?}");
+        let bt = send_signed(&mut engine, "t-bob", &bob_seed, Command::Take(TakeCmd { role: String::new(), stage: "s2".into(), session: "bob-sess".into(), attempt: 1, pubkey: String::new(), sig: String::new() }));
+        assert!(bt.is_none(), "engineer takes: {bt:?}");
+        // genesis 後匿名 plan 被拒。
+        let anon = engine.send(gatekill_plan("p-anon", "s9")).unwrap();
+        assert!(anon.expect("anonymous plan refused post-genesis").contains("權限"), "anon refusal named");
+        // alice 撤銷 bob：epoch 推進，bob 既有憑證失效。
+        let epoch_before = engine.credential_epoch;
+        let rv = send_signed(&mut engine, "m-revoke", &alice_seed, Command::MemberRevoked(MemberRevokedCmd { member: "bob".into(), session: "alice-sess".into(), pubkey: String::new(), sig: String::new() }));
+        assert!(rv.is_none(), "admin revokes bob: {rv:?}");
+        assert_eq!(engine.credential_epoch, epoch_before + 1, "revocation advances credential epoch");
+        let commit = send_signed(&mut engine, "c-bob", &bob_seed, Command::Commit(CommitCmd { stage: "s2".into(), session: "bob-sess".into(), attempt: 1, change: "change-1".into(), pubkey: String::new(), sig: String::new() }));
+        assert!(commit.expect("revoked credential refused").contains("已失效"), "epoch invalidation named");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

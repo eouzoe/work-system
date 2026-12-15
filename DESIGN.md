@@ -9,34 +9,50 @@
 
 | 檔案 | 行數 |
 |---|---|
+| src/adapter/git.rs | 16 |
+| src/adapter/mod.rs | 9 |
+| src/adapter/scan.rs | 23 |
 | src/engine/actor.rs | 470 |
-| src/engine/auth.rs | 279 |
-| src/engine/command.rs | 597 |
-| src/engine/crypto.rs | 244 |
-| src/engine/execute.rs | 1117 |
-| src/engine/fold.rs | 293 |
-| src/engine/prove.rs | 1101 |
-| src/engine/store.rs | 1029 |
-| src/engine.rs | 3075 |
+| src/engine/auth.rs | 414 |
+| src/engine/command.rs | 685 |
+| src/engine/crypto.rs | 250 |
+| src/engine/execute.rs | 1190 |
+| src/engine/fold.rs | 300 |
+| src/engine/prove.rs | 1130 |
+| src/engine/store.rs | 1052 |
+| src/engine.rs | 3248 |
 | src/errors.rs | 105 |
 | src/intent.rs | 996 |
 | src/journal.rs | 170 |
-| src/lib.rs | 13 |
+| src/lib.rs | 15 |
 | src/main.rs | 532 |
-| src/mcp.rs | 1363 |
+| src/mcp.rs | 1445 |
 | src/mmaplog.rs | 791 |
-| src/model.rs | 536 |
-| src/orderdef.rs | 1296 |
+| src/model.rs | 560 |
+| src/orderdef.rs | 1352 |
 | src/projects.rs | 213 |
 | src/router.rs | 232 |
 | src/ship.rs | 124 |
 | src/snapshot.rs | 311 |
 | src/transitions.rs | 80 |
-| 合計 | 14967 |
+| 合計 | 15713 |
 
 ## 表面
 
-- MCP 工具（src/mcp.rs 字串集）：21 個 — work_accept, work_archive, work_checkpoint, work_disposition, work_doctor, work_done, work_init, work_intent_classify, work_intent_import, work_intent_status, work_next, work_offer, work_plan, work_priority_boost, work_prove, work_release, work_retract, work_seal, work_settle, work_status, work_take
+- MCP 工具（src/mcp.rs 字串集）：24 個 — work_accept, work_archive, work_checkpoint, work_disposition, work_doctor, work_done, work_init, work_intent_classify, work_intent_import, work_intent_status, work_member_register, work_member_revoke, work_member_role, work_next, work_offer, work_plan, work_priority_boost, work_prove, work_release, work_retract, work_seal, work_settle, work_status, work_take
 - formal 規格檔：11 — formal/capability.qnt, formal/condstrength.qnt, formal/dispatch.qnt, formal/eventchain.qnt, formal/increq.qnt, formal/intent.qnt, formal/intentgate.qnt, formal/mmaplog2.qnt, formal/shipdiff.qnt, formal/stepflow.qnt, formal/transitions.json
 - CI jobs（.github/workflows）：19 — audit, copy-build, formal-capability, formal-check, formal-condstrength, formal-eventchain, formal-increq, formal-intent, formal-intentgate, formal-mmaplog2, formal-shipdiff, formal-stepflow, kani, miri, mutants, rust, supply-chain, title, verus
-- 測試總數：產品倉測試共 227 條（逐檔見 TESTING.md）
+- 測試總數：產品倉測試共 231 條（逐檔見 TESTING.md）
+
+## 信任模型（授權 roster）
+
+- 同 OS 使用者：secret 檔案可讀，**不宣稱**帳號級機密，只防誤操作。
+- 共用主機異使用者／惡意 PR 會話：roster 簽章＋授權矩陣（admin/planner/engineer/verifier）為防線；genesis 由板面 secret 衍生簽章 bootstrap 第一個 admin（genesis-admin session）。
+- 已授權 member 惡意：只保證歸因（journal 簽名鏈）與可撤銷（MemberRevoked 推進 credential_epoch 使舊憑證全失效），不保證行為正確。
+
+| 資產 | 保護 |
+|---|---|
+| secret | 最高（簽章根） |
+| roster 簽名鏈 | journal 事件 MemberRegistered/Revoked/RoleAssigned |
+| journal 完整性 | hash chain＋checkpoint digest |
+| 憑證時效 | 牆鐘＋seq 雙判（epoch） |

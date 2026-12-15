@@ -1706,6 +1706,8 @@ _ENGINE_FIELD_DEFAULTS = {
     "sessions": "BTreeMap::new()",
     "session_signers": "HashMap::new()",
     "credential_epoch": "0",
+    "roster": "BTreeMap::new()",
+    "anon_plan_offer": "0",
     "sealed": "BTreeMap::new()",
     "proving": "HashSet::new()",
     "prove_timeout": "std::time::Duration::from_secs(120)",

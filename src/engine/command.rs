@@ -62,6 +62,8 @@ pub struct WireInput {
     pub quality: Option<crate::orderdef::Quality>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub pubkey: String,
+    #[serde(default, skip_serializing_if = "String::is_empty", rename = "pubkeyFp")]
+    pub pubkey_fp: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub sealed_id: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -88,6 +90,10 @@ pub struct WireInput {
     pub orchestra_roles: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty", rename = "resourceNeeds")]
     pub resource_needs: Vec<String>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub member: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub roles: Vec<String>,
 }
 
 fn is_zero_u64(v: &u64) -> bool {
@@ -131,6 +137,33 @@ pub struct PlanCmd {
     pub resource_needs: Vec<String>,
 }
 
+#[derive(Clone, Debug, Default)]
+pub struct MemberRegisteredCmd {
+    pub member: String,
+    pub session: String,
+    pub pubkey: String,
+    pub sig: String,
+    pub pubkey_fp: String,
+    pub roles: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct MemberRevokedCmd {
+    pub member: String,
+    pub session: String,
+    pub pubkey: String,
+    pub sig: String,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct MemberRoleAssignedCmd {
+    pub member: String,
+    pub session: String,
+    pub pubkey: String,
+    pub sig: String,
+    pub roles: Vec<String>,
+}
+
 #[derive(Clone, Debug)]
 pub struct PriorityBoostCmd {
     pub stage: String,
@@ -138,6 +171,8 @@ pub struct PriorityBoostCmd {
     pub said: Vec<String>,
     pub reason: String,
     pub expiry_seq: u64,
+    pub session: String,
+    pub pubkey: String,
 }
 
 #[derive(Clone, Debug)]
@@ -312,6 +347,9 @@ pub enum Command {
     FailMerge(FailMergeCmd),
     Retract(RetractCmd),
     PriorityBoost(PriorityBoostCmd),
+    MemberRegistered(MemberRegisteredCmd),
+    MemberRevoked(MemberRevokedCmd),
+    MemberRoleAssigned(MemberRoleAssignedCmd),
     Intent(IntentCmd),
 }
 
@@ -335,6 +373,9 @@ impl Command {
             Command::FailMerge(_) => "FailMerge",
             Command::Retract(_) => "RetractStage",
             Command::PriorityBoost(_) => "PriorityBoost",
+            Command::MemberRegistered(_) => "MemberRegistered",
+            Command::MemberRevoked(_) => "MemberRevoked",
+            Command::MemberRoleAssigned(_) => "MemberRoleAssigned",
             Command::Intent(_) => "IntentEvent",
         }
     }
@@ -357,6 +398,9 @@ impl Command {
             Command::FailMerge(c) => &c.stage,
             Command::Retract(c) => &c.stage,
             Command::PriorityBoost(c) => &c.stage,
+            Command::MemberRegistered(c) => &c.member,
+            Command::MemberRevoked(c) => &c.member,
+            Command::MemberRoleAssigned(c) => &c.member,
             Command::Intent(_) => "",
         }
     }
@@ -473,6 +517,26 @@ impl Command {
                 wire.said = c.said.clone();
                 wire.reason = c.reason.clone();
                 wire.expiry_seq = c.expiry_seq;
+                wire.session = c.session.clone();
+                wire.pubkey = c.pubkey.clone();
+            }
+            Command::MemberRegistered(c) => {
+                wire.member = c.member.clone();
+                wire.session = c.session.clone();
+                wire.pubkey = c.pubkey.clone();
+                wire.pubkey_fp = c.pubkey_fp.clone();
+                wire.roles = c.roles.clone();
+            }
+            Command::MemberRevoked(c) => {
+                wire.member = c.member.clone();
+                wire.session = c.session.clone();
+                wire.pubkey = c.pubkey.clone();
+            }
+            Command::MemberRoleAssigned(c) => {
+                wire.member = c.member.clone();
+                wire.session = c.session.clone();
+                wire.pubkey = c.pubkey.clone();
+                wire.roles = c.roles.clone();
             }
             Command::FailMerge(c) => wire.reason = c.reason.clone(),
             _ => {}
@@ -550,7 +614,12 @@ impl Command {
                 said: wire.said,
                 reason: wire.reason,
                 expiry_seq: wire.expiry_seq,
+                session: wire.session,
+                pubkey: wire.pubkey,
             }),
+            "MemberRegistered" => Command::MemberRegistered(MemberRegisteredCmd { member: wire.member, session: wire.session, pubkey: wire.pubkey, sig: String::new(), pubkey_fp: wire.pubkey_fp, roles: wire.roles }),
+            "MemberRevoked" => Command::MemberRevoked(MemberRevokedCmd { member: wire.member, session: wire.session, pubkey: wire.pubkey, sig: String::new() }),
+            "MemberRoleAssigned" => Command::MemberRoleAssigned(MemberRoleAssignedCmd { member: wire.member, session: wire.session, pubkey: wire.pubkey, sig: String::new(), roles: wire.roles }),
             _ => return None,
         })
     }
