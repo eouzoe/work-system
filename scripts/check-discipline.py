@@ -45,6 +45,8 @@ ANCHORS = [
     ("sokxwmxmzmxx", "176 impl-timer"),
     ("oxwwxsxrwpup", "176 clamp"),
     ("nzpvporpkpwz", "166 auth"),
+    ("unwmyzmzvmll", "169 impl Phase A"),
+    ("pwuxyzwozmot", "169 impl-fix"),
 ]
 try:
     probe = subprocess.run(
