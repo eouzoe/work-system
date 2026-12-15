@@ -2536,6 +2536,39 @@ def changelog_base_of(text: str) -> str | None:
     return None
 
 
+def changelog_parse_unreleased(text: str) -> tuple[dict[str, list[str]], str, str]:
+    lines = text.splitlines()
+    start = next((i for i, ln in enumerate(lines) if ln.strip() == "## [Unreleased]"), None)
+    if start is None:
+        return {}, text.rstrip() + "\n", ""
+    end = start + 1
+    while end < len(lines) and not lines[end].startswith("## ["):
+        end += 1
+    grouped: dict[str, list[str]] = {}
+    current: str | None = None
+    for ln in lines[start + 1:end]:
+        if ln.startswith("### "):
+            current = ln[4:].strip()
+            grouped.setdefault(current, [])
+        elif ln.startswith("- ") and current is not None:
+            grouped[current].append(ln[2:].strip())
+    before_text = "\n".join(lines[:start]).rstrip()
+    before = before_text + "\n\n" if before_text else ""
+    after = "\n".join(lines[end:]).strip("\n")
+    return grouped, before, after
+
+
+def changelog_merge(existing: dict[str, list[str]], fresh: dict[str, list[str]]) -> dict[str, list[str]]:
+    merged: dict[str, list[str]] = {}
+    for source in (existing, fresh):
+        for key, entries in source.items():
+            bucket = merged.setdefault(key, [])
+            for entry in entries:
+                if entry not in bucket:
+                    bucket.append(entry)
+    return merged
+
+
 def changelog_apply(repo: Path, release: str | None, log_file: str | None) -> str:
     path = repo / "CHANGELOG.md"
     text = path.read_text(encoding="utf-8") if path.exists() else "# Changelog\n\n## [Unreleased]\n"
@@ -2549,7 +2582,8 @@ def changelog_apply(repo: Path, release: str | None, log_file: str | None) -> st
             cwd=repo, capture_output=True, text=True, check=True,
         ).stdout
         lines = raw.splitlines()
-    grouped = changelog_entries(lines)
+    existing, before, after = changelog_parse_unreleased(text)
+    grouped = changelog_merge(existing, changelog_entries(lines))
     new_base_marker = None
     if not log_file:
         top = subprocess.run(
@@ -2559,16 +2593,14 @@ def changelog_apply(repo: Path, release: str | None, log_file: str | None) -> st
         new_base_marker = top
     if release:
         section = changelog_render_section(f"## [{release}]", grouped)
-        if "## [Unreleased]" in text:
-            text = text.replace("## [Unreleased]", section.rstrip() + "\n\n## [Unreleased]", 1)
-        else:
-            text = text.rstrip() + "\n\n" + section
+        text = before + section.rstrip() + "\n\n## [Unreleased]\n"
+        if after:
+            text += "\n" + after + "\n"
     elif grouped:
         section = changelog_render_section("## [Unreleased]", grouped)
-        if "## [Unreleased]" in text:
-            text = text.replace("## [Unreleased]\n", section, 1)
-        else:
-            text = text.rstrip() + "\n\n" + section
+        text = before + section
+        if after:
+            text += "\n" + after + "\n"
     marker_line = f"{CHANGELOG_BASE_MARKER}{new_base_marker or base or ''} -->"
     if CHANGELOG_BASE_MARKER in text:
         kept = [ln for ln in text.splitlines() if not ln.startswith(CHANGELOG_BASE_MARKER)]
