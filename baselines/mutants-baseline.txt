@@ -349,11 +349,8 @@ src/engine/execute.rs:868:17: delete match arm Command::Refresh(c) in Engine::ga
 src/engine/execute.rs:884:9: replace Engine::gate_offer_intent -> Result<Option<String>, KernelError> with Ok(None)
 src/engine/execute.rs:924:32: delete ! in Engine::gate_accept_and_archive
 src/engine/execute.rs:924:56: delete ! in Engine::gate_accept_and_archive
-src/engine/execute.rs:924:80: replace && with || in Engine::gate_accept_and_archive
 src/engine/execute.rs:924:92: replace == with != in Engine::gate_accept_and_archive
 src/engine/execute.rs:925:17: replace || with && in Engine::gate_accept_and_archive
-src/engine/execute.rs:925:44: delete ! in Engine::gate_accept_and_archive
-src/engine/execute.rs:953:20: delete ! in Engine::gate_accept_and_archive
 src/engine/execute.rs:985:120: delete field stage_kind from struct crate::orderdef::StageFormat expression in Engine::gate_accept_and_archive
 src/engine/execute.rs:985:189: replace == with != in Engine::gate_accept_and_archive
 src/engine/fold.rs:115:33: replace != with == in Engine::apply_fold
@@ -361,16 +358,8 @@ src/engine/fold.rs:123:32: replace != with == in Engine::apply_fold
 src/engine/fold.rs:160:41: replace && with || in Engine::apply_fold
 src/engine/fold.rs:191:20: delete ! in Engine::apply_fold
 src/engine/fold.rs:201:20: delete ! in Engine::apply_fold
-src/engine/fold.rs:250:38: replace != with == in Engine::apply_fold
-src/engine/fold.rs:250:47: replace && with || in Engine::apply_fold
 src/engine/fold.rs:38:9: replace OrderState::rebuild_indexes with ()
 src/engine/fold.rs:84:23: replace == with != in Engine::settle_inplace
-src/engine/prove.rs:1016:28: replace match guard t.state == TaskState::Taken && t.owner == session && t.attempt == attempt with false in Engine::on_proof_done
-src/engine/prove.rs:1016:28: replace match guard t.state == TaskState::Taken && t.owner == session && t.attempt == attempt with true in Engine::on_proof_done
-src/engine/prove.rs:1016:36: replace == with != in Engine::on_proof_done
-src/engine/prove.rs:1016:56: replace && with || in Engine::on_proof_done
-src/engine/prove.rs:1016:67: replace == with != in Engine::on_proof_done
-src/engine/prove.rs:1016:78: replace && with || in Engine::on_proof_done
 src/engine/prove.rs:1016:91: replace == with != in Engine::on_proof_done
 src/engine/prove.rs:105:103: replace << with >> in Engine::landlock_create_probe
 src/engine/prove.rs:105:109: replace | with & in Engine::landlock_create_probe
