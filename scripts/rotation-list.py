@@ -1,13 +1,19 @@
 #!/usr/bin/env python3
-"""Keyword-subset rotation sampler (169 impl, Phase A; isolation fix 169 impl-fix).
+"""Keyword-subset rotation sampler (169 impl, Phase A; isolation fix 169 impl-fix;
+G1 whitelist fix 169 impl-fix2).
 
 Extracts saids matching the explicit keyword list from dual said.db (mode=ro)
 under per-project isolation parity with plugin doctor_counts: state DB counted
 in full; legacy (shared) DB counted only for sids already classified into this
-board (checkpoint intent.classified). Ordered by (at, id), emits the next batch
-of N (default 39) to state/rotation-next.json, advancing the rotation index in
+board (checkpoint intent.classified). G1 whitelist (report 199): a sid enters
+the population only if its classified node attribution contains at least one
+non-era node (see ERA_NODE_PREFIX); era-bucket-only and empty-[] attributions
+are excluded (historical classifications are kept, never deleted).
+Ordered by (at, id), emits the next batch of N (default 39) to
+state/rotation-next.json, advancing the rotation index in
 state/rotation-state.json (wraps with epoch+1). Read-only re board.
---reset-index resets the persisted index to 0 with a trace note and emits nothing.
+--reset-index resets the persisted index to 0 (epoch+1) with a trace note
+and emits nothing.
 """
 import argparse
 import json
@@ -20,6 +26,11 @@ from pathlib import Path
 STATE_DB = Path.home() / ".local/state/opencode/work-system/said/work-system-rust-47668915d087.db"
 LEGACY_DB = Path("/home/eouzoe/src/active/cp-lab/docs/said/said.db")
 KEYWORDS = ["形式化", "驗證", "契約", "流程", "工單", "驗收", "掃描", "重構", "優先級", "自動化"]
+# G1 whitelist maintenance point (report 199): era-bucket nodes sealed in bulk
+# (157 sweep) carry this prefix; saids attributed only to such nodes (or to no
+# node) never enter the rotation population. New era buckets must keep the
+# prefix to stay excluded; specific (non-era) attribution always admits.
+ERA_NODE_PREFIX = "era-archived-"
 
 
 def state_dir() -> Path:
@@ -39,10 +50,30 @@ def main() -> int:
     ckpt = json.loads((Path(args.repo) / ".work-system-rust" / "checkpoint.json").read_text(encoding="utf-8"))
     intent = ckpt.get("intent", {}) if isinstance(ckpt.get("intent"), dict) else {}
     classified_raw = intent.get("classified")
-    classified_set: set[str] = set(classified_raw.keys()) if isinstance(classified_raw, dict) else (
+    classified_map: dict = classified_raw if isinstance(classified_raw, dict) else {}
+    classified_set: set[str] = set(classified_map.keys()) if isinstance(classified_raw, dict) else (
         set(classified_raw) if isinstance(classified_raw, list) else set())
 
+    def attributed_nodes(sid: str) -> list[str]:
+        raw = classified_map.get(sid)
+        if isinstance(raw, str):
+            return [raw]
+        if isinstance(raw, list):
+            return [str(n) for n in raw]
+        return []
+
+    def is_whitelisted(sid: str) -> bool:
+        return any(not n.startswith(ERA_NODE_PREFIX) for n in attributed_nodes(sid))
+
+    def is_era_only(sid: str) -> bool:
+        nodes = attributed_nodes(sid)
+        return bool(nodes) and all(n.startswith(ERA_NODE_PREFIX) for n in nodes)
+
     rows: dict[str, tuple[str, str, str]] = {}
+    seen: set[str] = set()
+    isolated_total = 0
+    whitelisted_total = 0
+    era_excluded = 0
     env_override = os.environ.get("WS_SAID_DB_PATH") or os.environ.get("WS_SAID_DB")
     for db, is_state in ((STATE_DB, True), (LEGACY_DB, False)):
         path = Path(env_override) if (is_state and env_override) else db
@@ -53,6 +84,16 @@ def main() -> int:
             for sid, sess, at, txt in con.execute("select substr(id,1,8), session, at, text from said"):
                 if not is_state and sid not in classified_set:
                     continue
+                if sid in seen:
+                    continue
+                seen.add(sid)
+                isolated_total += 1
+                if is_era_only(sid):
+                    era_excluded += 1
+                    continue
+                if not is_whitelisted(sid):
+                    continue
+                whitelisted_total += 1
                 if any(kw in (txt or "") for kw in KEYWORDS):
                     rows.setdefault(sid, (sess or "", at or "", txt or ""))
         finally:
@@ -74,18 +115,22 @@ def main() -> int:
     total = len(subset)
     now_iso = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
     if args.reset_index:
+        new_epoch = int(state.get("epoch", 0)) + 1
         reset_state = {
             "next_index": 0,
-            "epoch": 0,
+            "epoch": new_epoch,
             "updated_at": now_iso,
             "subset_total": total,
+            "isolated_total": isolated_total,
+            "whitelisted_total": whitelisted_total,
+            "era_excluded": era_excluded,
             "reset_at": now_iso,
-            "reset_reason": "169 impl-fix: isolation population change; prior Phase A verification consumed 2 batches, index returned to 0",
+            "reset_reason": "169 impl-fix2: G1 whitelist (classified attribution must contain a non-era-archived-* node; era-only/empty excluded, history kept); index returned to 0, epoch+1",
             "previous_next_index": state.get("next_index", 0),
             "previous_epoch": state.get("epoch", 0),
         }
         state_path.write_text(json.dumps(reset_state, ensure_ascii=False, indent=1), encoding="utf-8")
-        print(f"rotation index reset to 0 (previous_next_index={state.get('next_index', 0)} epoch={state.get('epoch', 0)} subset_total={total})")
+        print(f"rotation index reset to 0 (previous_next_index={state.get('next_index', 0)} previous_epoch={state.get('epoch', 0)} epoch={new_epoch} subset_total={total} era_excluded={era_excluded})")
         print(f"rotation-state.json reset written; reset_at={now_iso}")
         return 0
     start = int(state.get("next_index", 0)) % max(total, 1) if total else 0
@@ -105,6 +150,10 @@ def main() -> int:
         "start": start,
         "returned": len(batch),
         "subset_total": total,
+        "isolated_total": isolated_total,
+        "whitelisted_total": whitelisted_total,
+        "era_excluded": era_excluded,
+        "era_node_prefix": ERA_NODE_PREFIX,
         "keywords": KEYWORDS,
         "items": [
             {"id": sid, "session": sess, "at": at, "text": txt.replace("\n", " ")[:200]}
@@ -120,7 +169,7 @@ def main() -> int:
         json.dumps(new_state, ensure_ascii=False, indent=1),
         encoding="utf-8",
     )
-    print(f"rotation epoch={epoch} range=[{start},{end}) returned={len(batch)} subset_total={total} wrapped={wrapped}")
+    print(f"rotation epoch={epoch} range=[{start},{end}) returned={len(batch)} subset_total={total} era_excluded={era_excluded} wrapped={wrapped}")
     print(f"rotation-next.json written (next_index={next_index})")
     return 0
 

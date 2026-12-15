@@ -1,11 +1,17 @@
 #!/usr/bin/env python3
-"""Read-only ops-loop trigger evaluation (169 impl, Phase A; isolation fix 169 impl-fix).
+"""Read-only ops-loop trigger evaluation (169 impl, Phase A; isolation fix 169 impl-fix;
+G1 whitelist fix 169 impl-fix2).
 
 Reads checkpoint.json + board-snapshot-independent state + dual said.db (mode=ro).
 Said population uses per-project isolation parity with plugin doctor_counts:
 state DB counted in full; legacy (shared) DB counted only for sids already
-classified into this board. Writes ONLY state-dir files
-(loop-baseline.json / loop-triggers.json). Never opens orders, never writes board state.
+classified into this board. Classified-population counts (legacy included)
+additionally apply the G1 whitelist (report 199): attributed nodes must
+contain at least one non-era node (see ERA_NODE_PREFIX); era-only counts are
+reported separately as era_excluded. Trigger judgments are unchanged: the
+product-unclassified term stays on the state-DB isolation caliber.
+Writes ONLY state-dir files (loop-baseline.json / loop-triggers.json).
+Never opens orders, never writes board state.
 """
 import argparse
 import json
@@ -20,6 +26,10 @@ LEGACY_DB = Path("/home/eouzoe/src/active/cp-lab/docs/said/said.db")
 SAID_INCREMENT_THRESHOLD = 50
 TIMEOUT_DAYS = 7
 PRODUCT_UNCLASSIFIED_THRESHOLD = 20
+# G1 whitelist maintenance point (report 199), same constant as rotation-list.py:
+# era-bucket nodes sealed in bulk carry this prefix; saids attributed only to
+# such nodes are excluded from classified-population counts (era_excluded).
+ERA_NODE_PREFIX = "era-archived-"
 
 
 def state_dir() -> Path:
@@ -67,13 +77,35 @@ def main() -> int:
 
     classified_set = set(classified_map.keys())
     pop = said_population(classified_set)
+
+    def attributed_nodes(sid: str) -> list[str]:
+        raw = classified_map.get(sid)
+        if isinstance(raw, str):
+            return [raw]
+        if isinstance(raw, list):
+            return [str(n) for n in raw]
+        return []
+
+    def is_whitelisted(sid: str) -> bool:
+        return any(not n.startswith(ERA_NODE_PREFIX) for n in attributed_nodes(sid))
+
+    def is_era_only(sid: str) -> bool:
+        nodes = attributed_nodes(sid)
+        return bool(nodes) and all(n.startswith(ERA_NODE_PREFIX) for n in nodes)
+
     # Product-domain unclassified under isolation: sids in the isolated
     # population (state DB in full + legacy DB classified-only) that are not
     # classified into this board. Legacy contributes 0 by construction; the
-    # legacy term is kept explicit as a consistency check below.
+    # legacy term is kept explicit as a consistency check below. This caliber
+    # is unchanged by the G1 whitelist (state-DB caliber untouched), so the
+    # four trigger judgments below are unaffected. The whitelist applies to
+    # the classified-population (legacy) counts reported alongside.
     product_unclassified = len(pop["union"] - classified_set)
     state_unclassified = len(pop["state"] - classified_set)
     legacy_consistent = pop["legacy_included"] <= classified_set
+    era_excluded = sum(1 for sid in pop["union"] if is_era_only(sid))
+    legacy_whitelisted_included = sum(1 for sid in pop["legacy_included"] if is_whitelisted(sid))
+    whitelisted_total = sum(1 for sid in pop["union"] if is_whitelisted(sid))
 
     sdir = state_dir()
     sdir.mkdir(parents=True, exist_ok=True)
@@ -128,8 +160,12 @@ def main() -> int:
             "product_unclassified": product_unclassified,
             "product_threshold": PRODUCT_UNCLASSIFIED_THRESHOLD,
             "state_unclassified": state_unclassified,
-            "legacy_classified_included": len(pop["legacy_included"]),
+            "legacy_classified_included": legacy_whitelisted_included,
+            "legacy_isolated_included": len(pop["legacy_included"]),
             "legacy_classified_consistent": legacy_consistent,
+            "era_excluded": era_excluded,
+            "whitelisted_total": whitelisted_total,
+            "era_node_prefix": ERA_NODE_PREFIX,
             "isolated_total": len(pop["union"]),
         },
     }
