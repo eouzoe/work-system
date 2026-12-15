@@ -9,6 +9,10 @@ board (checkpoint intent.classified). G1 whitelist (report 199): a sid enters
 the population only if its classified node attribution contains at least one
 non-era node (see ERA_NODE_PREFIX); era-bucket-only and empty-[] attributions
 are excluded (historical classifications are kept, never deleted).
+Session sister filter (169 impl-fix): sessions judged >=80% sister with
+>=5 samples in state rotation-judgments.json are excluded wholesale
+(excluded_sessions/excluded_by_judgments reported in payload and state);
+an absent or malformed registry leaves behavior unchanged.
 Ordered by (at, id), emits the next batch of N (default 39) to
 state/rotation-next.json, advancing the rotation index in
 state/rotation-state.json (wraps with epoch+1). Read-only re board.
@@ -56,6 +60,39 @@ def is_era_only(classified_map: dict, sid: str) -> bool:
     return bool(nodes) and all(n.startswith(ERA_NODE_PREFIX) for n in nodes)
 
 
+def excluded_sessions_from_judgments(judgments) -> set[str]:
+    # Session-level sister filter (169 impl-fix): a session whose judged
+    # samples are >=80% sister with >=5 samples is excluded wholesale.
+    out: set[str] = set()
+    if not isinstance(judgments, dict):
+        return out
+    for sess, counts in judgments.items():
+        if not isinstance(counts, dict):
+            continue
+        try:
+            product = int(counts.get("product", 0))
+            sister = int(counts.get("sister", 0))
+        except (TypeError, ValueError):
+            continue
+        total = product + sister
+        if total >= 5 and sister / total >= 0.8:
+            out.add(str(sess))
+    return out
+
+
+def load_excluded_sessions(sdir: Path) -> set[str]:
+    # Read-only judgments registry (written by the main session's per-batch
+    # human judging). Absent/malformed file -> no exclusions (behavior unchanged).
+    path = sdir / "rotation-judgments.json"
+    if not path.exists():
+        return set()
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (ValueError, OSError):
+        return set()
+    return excluded_sessions_from_judgments(data)
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="Emit next rotation batch from keyword subset (read-only)")
     ap.add_argument("--count", type=int, default=39)
@@ -72,11 +109,13 @@ def main() -> int:
     classified_set: set[str] = set(classified_map.keys()) if isinstance(classified_raw, dict) else (
         set(classified_raw) if isinstance(classified_raw, list) else set())
 
+    excluded_sessions = load_excluded_sessions(state_dir())
     rows: dict[str, tuple[str, str, str]] = {}
     seen: set[str] = set()
     isolated_total = 0
     whitelisted_total = 0
     era_excluded = 0
+    excluded_by_judgments = 0
     env_override = os.environ.get("WS_SAID_DB_PATH") or os.environ.get("WS_SAID_DB")
     for db, is_state in ((STATE_DB, True), (LEGACY_DB, False)):
         path = Path(env_override) if (is_state and env_override) else db
@@ -91,6 +130,9 @@ def main() -> int:
                     continue
                 seen.add(sid)
                 isolated_total += 1
+                if (sess or "") in excluded_sessions:
+                    excluded_by_judgments += 1
+                    continue
                 if is_era_only(classified_map, sid):
                     era_excluded += 1
                     continue
@@ -127,13 +169,15 @@ def main() -> int:
             "isolated_total": isolated_total,
             "whitelisted_total": whitelisted_total,
             "era_excluded": era_excluded,
+            "excluded_sessions": sorted(excluded_sessions),
+            "excluded_by_judgments": excluded_by_judgments,
             "reset_at": now_iso,
             "reset_reason": "169 impl-fix2: G1 whitelist (classified attribution must contain a non-era-archived-* node; era-only/empty excluded, history kept); index returned to 0, epoch+1",
             "previous_next_index": state.get("next_index", 0),
             "previous_epoch": state.get("epoch", 0),
         }
         state_path.write_text(json.dumps(reset_state, ensure_ascii=False, indent=1), encoding="utf-8")
-        print(f"rotation index reset to 0 (previous_next_index={state.get('next_index', 0)} previous_epoch={state.get('epoch', 0)} epoch={new_epoch} subset_total={total} era_excluded={era_excluded})")
+        print(f"rotation index reset to 0 (previous_next_index={state.get('next_index', 0)} previous_epoch={state.get('epoch', 0)} epoch={new_epoch} subset_total={total} era_excluded={era_excluded} excluded_sessions={len(excluded_sessions)} excluded_by_judgments={excluded_by_judgments})")
         print(f"rotation-state.json reset written; reset_at={now_iso}")
         return 0
     start = int(state.get("next_index", 0)) % max(total, 1) if total else 0
@@ -156,6 +200,8 @@ def main() -> int:
         "isolated_total": isolated_total,
         "whitelisted_total": whitelisted_total,
         "era_excluded": era_excluded,
+        "excluded_sessions": sorted(excluded_sessions),
+        "excluded_by_judgments": excluded_by_judgments,
         "era_node_prefix": ERA_NODE_PREFIX,
         "keywords": KEYWORDS,
         "items": [
@@ -164,7 +210,8 @@ def main() -> int:
         ],
     }
     (sdir / "rotation-next.json").write_text(json.dumps(payload, ensure_ascii=False, indent=1), encoding="utf-8")
-    new_state = {"next_index": next_index, "epoch": epoch, "updated_at": now_iso, "subset_total": total}
+    new_state = {"next_index": next_index, "epoch": epoch, "updated_at": now_iso, "subset_total": total,
+                 "excluded_sessions": sorted(excluded_sessions), "excluded_by_judgments": excluded_by_judgments}
     for trace_key in ("reset_at", "reset_reason", "previous_next_index", "previous_epoch"):
         if trace_key in state:
             new_state[trace_key] = state[trace_key]
@@ -172,7 +219,7 @@ def main() -> int:
         json.dumps(new_state, ensure_ascii=False, indent=1),
         encoding="utf-8",
     )
-    print(f"rotation epoch={epoch} range=[{start},{end}) returned={len(batch)} subset_total={total} era_excluded={era_excluded} wrapped={wrapped}")
+    print(f"rotation epoch={epoch} range=[{start},{end}) returned={len(batch)} subset_total={total} era_excluded={era_excluded} excluded_sessions={len(excluded_sessions)} excluded_by_judgments={excluded_by_judgments} wrapped={wrapped}")
     print(f"rotation-next.json written (next_index={next_index})")
     return 0
 

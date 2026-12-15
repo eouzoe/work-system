@@ -500,6 +500,65 @@ class RotationWhitelistIntegrationTest(unittest.TestCase):
         self.assertEqual(payload["era_excluded"], 1)
         self.assertEqual(payload["whitelisted_total"], 2)
         self.assertEqual(payload["isolated_total"], 4)
+        self.assertEqual(payload["excluded_sessions"], [])  # no judgments registry -> unchanged
+        self.assertEqual(payload["excluded_by_judgments"], 0)
+
+
+class RotationJudgmentFilterTest(unittest.TestCase):
+    def _run(self, tmp, judgments):
+        classified = {sid: ["intent-model"] for sid in ("sist0001", "smal0001", "prod0001")}
+        repo = write_checkpoint(tmp / "repo", classified)
+        state_db = make_db(tmp / "state.db", [
+            ("sist0001", "sister-sess", "2026-01-01T00:00:00Z", "驗證"),
+            ("smal0001", "small-sess", "2026-01-02T00:00:00Z", "驗證"),
+            ("prod0001", "prod-sess", "2026-01-03T00:00:00Z", "驗證"),
+        ])
+        state_home = tmp / "statehome"
+        if judgments is not None:
+            jd = state_home / "opencode" / "work-system"
+            jd.mkdir(parents=True, exist_ok=True)
+            (jd / "rotation-judgments.json").write_text(json.dumps(judgments), encoding="utf-8")
+        with mock.patch.dict(os.environ, {"XDG_STATE_HOME": str(state_home)}), \
+                mock.patch.object(RL, "STATE_DB", state_db), \
+                mock.patch.object(RL, "LEGACY_DB", tmp / "no-legacy.db"), \
+                mock.patch.object(sys, "argv", ["rotation-list.py", "--repo", str(repo)]):
+            os.environ.pop("WS_SAID_DB_PATH", None)
+            os.environ.pop("WS_SAID_DB", None)
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                rc = RL.main()
+        sdir = state_home / "opencode" / "work-system"
+        payload = json.loads((sdir / "rotation-next.json").read_text(encoding="utf-8"))
+        state = json.loads((sdir / "rotation-state.json").read_text(encoding="utf-8"))
+        return rc, payload, state, out.getvalue()
+
+    def test_excluded_hits_and_small_sample_not_excluded(self):
+        judgments = {"sister-sess": {"product": 1, "sister": 9},
+                     "small-sess": {"product": 0, "sister": 4},
+                     "prod-sess": {"product": 9, "sister": 1}}
+        rc, payload, state, out = self._run(Path(tempfile.mkdtemp()), judgments)
+        self.assertEqual(rc, 0)
+        self.assertEqual({i["id"] for i in payload["items"]}, {"smal0001", "prod0001"})
+        self.assertEqual(payload["excluded_sessions"], ["sister-sess"])
+        self.assertEqual(payload["excluded_by_judgments"], 1)
+        self.assertEqual(state["excluded_sessions"], ["sister-sess"])
+        self.assertIn("excluded_by_judgments=1", out)
+
+    def test_no_judgments_file_behavior_unchanged(self):
+        rc, payload, state, _ = self._run(Path(tempfile.mkdtemp()), None)
+        self.assertEqual(rc, 0)
+        self.assertEqual({i["id"] for i in payload["items"]}, {"sist0001", "smal0001", "prod0001"})
+        self.assertEqual(payload["excluded_sessions"], [])
+        self.assertEqual(payload["excluded_by_judgments"], 0)
+        self.assertEqual(state["excluded_sessions"], [])
+
+    def test_judgment_rule_table_unit(self):
+        self.assertEqual(RL.excluded_sessions_from_judgments({"a": {"product": 21, "sister": 79}}), set())
+        self.assertEqual(RL.excluded_sessions_from_judgments({"a": {"product": 1, "sister": 4}}), {"a"})
+        self.assertEqual(RL.excluded_sessions_from_judgments({"a": {"product": 0, "sister": 4}}), set())
+        self.assertEqual(RL.excluded_sessions_from_judgments({"a": {"product": "x", "sister": 9}}), set())
+        self.assertEqual(RL.excluded_sessions_from_judgments(None), set())
+        self.assertEqual(RL.excluded_sessions_from_judgments({"a": "junk"}), set())
 
 
 class BoardSnapshotIsolationTest(unittest.TestCase):
