@@ -246,6 +246,8 @@ struct PlanParams {
     expedite: bool,
     #[serde(default)]
     freeze: bool,
+    #[serde(default)]
+    propositions: Vec<crate::orderdef::PropositionDecl>,
 }
 
 pub struct WorkServer {
@@ -443,7 +445,7 @@ fn doctor_report(root: &str) -> String {
             Err(e) => missing.push(format!("replica 比對失敗：{e}")),
         }
     }
-    let body = if missing.is_empty() {
+    let mut body = if missing.is_empty() {
         match replica_note {
             Some(note) => format!("doctor: clean ({root}) {note}"),
             None => format!("doctor: clean ({root})"),
@@ -451,6 +453,33 @@ fn doctor_report(root: &str) -> String {
     } else {
         format!("doctor: 缺少 {}", missing.join("、"))
     };
+    // seal v2：列出帶命題密封欄位的 stamp（scope＋證偽＋殘餘＋到期綁定），舊欄位維持。
+    if let Ok(text) = std::fs::read_to_string(base.join(".work-system-rust").join("checkpoint.json"))
+        && let Ok(v) = serde_json::from_str::<serde_json::Value>(&text)
+    {
+        let mut seal_lines: Vec<String> = Vec::new();
+        if let Some(orders) = v.get("orders").and_then(|o| o.as_object()) {
+            for (oid, ov) in orders {
+                let Some(stages) = ov.get("stages").and_then(|s| s.as_object()) else { continue };
+                for (sid, tv) in stages {
+                    let Some(evidence) = tv.get("quality").and_then(|q| q.get("evidence")).and_then(|e| e.as_object()) else { continue };
+                    for (cid, stamp) in evidence {
+                        let domain = stamp.get("domain_coverage");
+                        let residual = stamp.get("residual_risk").and_then(|x| x.as_str()).unwrap_or_default();
+                        let commit = stamp.get("commit_sha").and_then(|x| x.as_str()).unwrap_or_default();
+                        if domain.is_some() || !residual.is_empty() || !commit.is_empty() {
+                            let domain_s = domain.and_then(|d| d.as_array()).map(|a| a.iter().filter_map(|x| x.as_str()).collect::<Vec<_>>().join(",")).unwrap_or_default();
+                            seal_lines.push(format!("seal {oid}:{sid}:{cid} domain=[{domain_s}] residual={residual} commit={commit}"));
+                        }
+                    }
+                }
+            }
+        }
+        if !seal_lines.is_empty() {
+            body.push('\n');
+            body.push_str(&seal_lines.join("\n"));
+        }
+    }
     match binary_freshness(base) {
         BinaryFreshness::Behind { count, embedded, head } => {
             format!(
@@ -703,6 +732,7 @@ impl WorkServer {
                 flaky: p.flaky,
                 expedite: p.expedite,
                 freeze: p.freeze,
+                propositions: p.propositions,
                 ..Default::default()
             }),
             "mcp-plan",
