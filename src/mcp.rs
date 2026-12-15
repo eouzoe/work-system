@@ -196,6 +196,14 @@ struct IntentImportParams {
 }
 
 #[derive(Deserialize, JsonSchema)]
+struct DispositionParams {
+    node: String,
+    disposition: String,
+    #[serde(default)]
+    reason: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
 struct PlanParams {
     #[serde(default)]
     project: Option<String>,
@@ -716,6 +724,26 @@ impl WorkServer {
             }
         }
         format!("ok imported={total}")
+    }
+
+    #[tool(name = "work_disposition", description = "寫入意圖節點處置（ordered/parked/archived；parked 必須附理由，沿用 intent decide 驗證）")]
+    fn work_disposition(&self, Parameters(p): Parameters<DispositionParams>) -> String {
+        let disposition = match p.disposition.trim().to_lowercase().as_str() {
+            "ordered" => crate::intent::Disposition::Ordered,
+            "parked" => crate::intent::Disposition::Parked,
+            "archived" => crate::intent::Disposition::Archived,
+            other => return format!("處置不認識：{other}（只接受 ordered/parked/archived）"),
+        };
+        let engine = match self.eng() {
+            Ok(e) => e,
+            Err(m) => return m,
+        };
+        let event = crate::intent::Event::DispositionSet { at: String::new(), by: "mcp-disposition".to_string(), node: p.node, disposition, reason: p.reason };
+        match engine.apply_intent(event) {
+            Ok(None) => "ok".to_string(),
+            Ok(Some(reason)) => reason,
+            Err(e) => e.to_string(),
+        }
     }
 
     #[tool(name = "work_next", description = "列出現在能接的段")]

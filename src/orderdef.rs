@@ -707,6 +707,7 @@ pub const GATE_MATRIX: &[GateRow] = &[
     GateRow { tool: "work_init", gates: &["init"] },
     GateRow { tool: "work_intent_classify", gates: &["intent"] },
     GateRow { tool: "work_intent_import", gates: &["intent"] },
+    GateRow { tool: "work_disposition", gates: &["intent"] },
     GateRow { tool: "work_plan", gates: &["signature", "said", "format"] },
     GateRow { tool: "work_offer", gates: &["intent"] },
     GateRow { tool: "work_take", gates: &["signature", "capability"] },

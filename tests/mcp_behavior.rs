@@ -540,3 +540,33 @@ fn initialize_reports_binary_version_with_git_sha() {
     assert!(version.len() > "0.1.0+".len(), "git sha suffix present: {version}");
     mcp.shutdown();
 }
+
+#[test]
+fn disposition_tool_writes_node_disposition_with_parked_reason_gate() {
+    let base = tempdir("disposition");
+    let engine_dir = base.join("engine");
+    let work_cwd = base.join("cwd");
+    std::fs::create_dir_all(&work_cwd).unwrap();
+    let mut mcp = Mcp::spawn(&engine_dir, &work_cwd);
+    assert_eq!(
+        mcp.call_text("work_intent_classify", serde_json::json!({
+            "said": "dddd0004",
+            "reading": "處置工具測試",
+            "verdict": {"_tag": "links", "items": [{"_tag": "opens", "kind": "requirement", "node": "disp-req"}]}
+        })),
+        "ok"
+    );
+    let no_reason = mcp.call_text("work_disposition", serde_json::json!({"node": "disp-req", "disposition": "parked", "reason": ""}));
+    assert!(no_reason.contains("必須附理由"), "parked without reason refused: {no_reason}");
+    assert_eq!(
+        mcp.call_text("work_disposition", serde_json::json!({"node": "disp-req", "disposition": "parked", "reason": "等外部證據"})),
+        "ok"
+    );
+    assert_eq!(
+        mcp.call_text("work_disposition", serde_json::json!({"node": "disp-req", "disposition": "archived", "reason": ""})),
+        "ok"
+    );
+    let missing = mcp.call_text("work_disposition", serde_json::json!({"node": "nope-node", "disposition": "archived", "reason": ""}));
+    assert!(missing.contains("沒有節點"), "unknown node named: {missing}");
+    mcp.shutdown();
+}
