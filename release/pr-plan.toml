@@ -1562,3 +1562,18 @@ slug = "gen25-plan-entries-2"
 title = "chore: add gen19 plan entries pr-163/pr-166"
 mode = "cherry"
 source = "lkwykmzsvpouqlqnquzlyrzssskluxmt"
+
+[[pr]]
+n = 203
+slug = "mutants-baseline-gen25-recalibration"
+title = "ci(mutants): recalibrate baseline from gen25 run artifacts (141 freeze25)"
+mode = "cherry"
+source = "syvnswssqowxlmwspvqrwkxwxypqsopy"
+exception = "Exception: mutants-baseline-gen25-recalibration lands as one unit (over the 200-line guide)."
+
+[[pr]]
+n = 204
+slug = "gen26-plan-entries"
+title = "chore: add gen19 plan entries pr-163/pr-166"
+mode = "cherry"
+source = "nspxoystvxukqxsnoqknuztolstqpopw"
