@@ -60,7 +60,8 @@ def main() -> int:
     snapshot = {
         "seq": seq,
         "orders_count": len(orders) if isinstance(orders, (dict, list)) else None,
-        "gate_debts_open": len(ckpt.get("gate_debts", [])) if isinstance(ckpt.get("gate_debts"), list) else None,
+        "gate_debts_open": len([d for d in ckpt.get("gate_debts", []) if isinstance(d, dict) and not d.get("settled")]) if isinstance(ckpt.get("gate_debts"), list) else None,
+        "gate_debts_total": len(ckpt.get("gate_debts", [])) if isinstance(ckpt.get("gate_debts"), list) else None,
         "said_classified": classified,
         "stale": prev_seq is not None and (seq - prev_seq) > STALE_SEQ_DELTA,
         "prev_seq": prev_seq,

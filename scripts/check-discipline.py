@@ -37,6 +37,31 @@ if bad:
 else:
     print(f"PASS plan titles ({len(plan)} prs)")
 
+ANCHORS = [
+    ("npomywmpymrn", "162 impl-flow"),
+    ("txlznolsuvwr", "162 impl-core2"),
+    ("rwqslpyxuxqz", "166 impl"),
+    ("tovvwqpltmvq", "174 impl"),
+    ("sokxwmxmzmxx", "176 impl-timer"),
+    ("oxwwxsxrwpup", "176 clamp"),
+    ("nzpvporpkpwz", "166 auth"),
+]
+try:
+    probe = subprocess.run(
+        ["jj", "log", "--no-graph", "-r", "::@", "-T", 'change_id ++ "\\n"'],
+        cwd=root, capture_output=True, text=True, timeout=30,
+    )
+    if probe.returncode != 0:
+        raise RuntimeError((probe.stderr or "jj log failed").strip()[:200])
+    have = {ln.strip() for ln in probe.stdout.splitlines() if ln.strip()}
+    missing = [label for pref, label in ANCHORS if not any(cid.startswith(pref) for cid in have)]
+    if missing:
+        failures.append(f"ancestor chain missing anchors: {missing}")
+    else:
+        print(f"PASS ancestor chain ({len(ANCHORS)} anchors)")
+except (OSError, subprocess.SubprocessError, RuntimeError) as e:
+    print(f"SKIP ancestor chain (jj unavailable or not a jj tree: {e})")
+
 if failures:
     for f in failures:
         print("FAIL", f)

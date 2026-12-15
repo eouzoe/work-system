@@ -1,0 +1,137 @@
+#!/usr/bin/env python3
+"""Read-only ops-loop trigger evaluation (169 impl, Phase A).
+
+Reads checkpoint.json + board-snapshot-independent state + dual said.db (mode=ro).
+Writes ONLY state-dir files (loop-baseline.json / loop-triggers.json).
+Never opens orders, never writes board state.
+"""
+import argparse
+import json
+import os
+import sqlite3
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+STATE_DB = Path.home() / ".local/state/opencode/work-system/said/work-system-rust-47668915d087.db"
+LEGACY_DB = Path("/home/eouzoe/src/active/cp-lab/docs/said/said.db")
+NONPRODUCT_SESSION_PREFIXES = ("57268244", "ses_d910", "ses_d8a9", "ses_d873", "ses_d870")
+SAID_INCREMENT_THRESHOLD = 50
+TIMEOUT_DAYS = 7
+PRODUCT_UNCLASSIFIED_THRESHOLD = 20
+
+
+def state_dir() -> Path:
+    base = Path(os.environ.get("XDG_STATE_HOME") or (Path.home() / ".local/state"))
+    return base / "opencode" / "work-system"
+
+
+def said_union() -> dict[str, tuple[str, str]]:
+    rows: dict[str, tuple[str, str]] = {}
+    for db in (STATE_DB, LEGACY_DB):
+        if not db.exists():
+            continue
+        con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+        try:
+            for sid, sess in con.execute("select substr(id,1,8), session from said"):
+                rows.setdefault(sid, (sess or "", ""))
+        finally:
+            con.close()
+    return rows
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="Evaluate ops-loop triggers (read-only; never opens orders)")
+    ap.add_argument("--repo", default=str(Path(__file__).resolve().parent.parent))
+    ap.add_argument("--reset-baseline", action="store_true", help="re-baseline after a scan round completes")
+    args = ap.parse_args()
+
+    repo = Path(args.repo)
+    ckpt = json.loads((repo / ".work-system-rust" / "checkpoint.json").read_text(encoding="utf-8"))
+    seq = int(ckpt.get("seq", 0))
+    intent = ckpt.get("intent", {}) if isinstance(ckpt.get("intent"), dict) else {}
+    classified_map = intent.get("classified") if isinstance(intent.get("classified"), dict) else {}
+    classified_count = len(classified_map)
+    debts = ckpt.get("gate_debts") if isinstance(ckpt.get("gate_debts"), list) else []
+    debts_open = len([d for d in debts if isinstance(d, dict) and not d.get("settled")])
+    publish_state = (((ckpt.get("orders") or {}).get("141") or {}).get("stages") or {}).get("publish", {}).get("state")
+
+    union = said_union()
+    product_unclassified = 0
+    for sid, (sess, _at) in union.items():
+        if sid in classified_map:
+            continue
+        if sess.startswith(NONPRODUCT_SESSION_PREFIXES):
+            continue
+        product_unclassified += 1
+
+    sdir = state_dir()
+    sdir.mkdir(parents=True, exist_ok=True)
+    baseline_path = sdir / "loop-baseline.json"
+    baseline = None
+    if baseline_path.exists() and not args.reset_baseline:
+        try:
+            baseline = json.loads(baseline_path.read_text(encoding="utf-8"))
+        except (ValueError, TypeError):
+            baseline = None
+
+    now = datetime.now(timezone.utc)
+    def age_days(b: dict | None) -> float | None:
+        if not b or not b.get("scanned_at"):
+            return None
+        try:
+            t = datetime.fromisoformat(str(b["scanned_at"]).replace("Z", "+00:00"))
+        except ValueError:
+            return None
+        return (now - t).total_seconds() / 86400.0
+
+    if baseline is None:
+        baseline = {
+            "classified": classified_count,
+            "gate_debts_open": debts_open,
+            "scanned_at": now.isoformat().replace("+00:00", "Z"),
+            "seq": seq,
+        }
+        baseline_path.write_text(json.dumps(baseline, ensure_ascii=False, indent=1), encoding="utf-8")
+        base_age = 0.0
+        said_delta = 0
+        debts_delta = 0
+        baseline_origin = "created"
+    else:
+        base_age = age_days(baseline) or 0.0
+        said_delta = classified_count - int(baseline.get("classified", classified_count))
+        debts_delta = debts_open - int(baseline.get("gate_debts_open", debts_open))
+        baseline_origin = "existing"
+
+    triggers = {
+        "freeze": {"hit": publish_state == "archived", "detail": f"141 publish state={publish_state}"},
+        "said_increment": {
+            "hit": said_delta >= SAID_INCREMENT_THRESHOLD,
+            "delta": said_delta,
+            "threshold": SAID_INCREMENT_THRESHOLD,
+        },
+        "timeout": {"hit": base_age >= TIMEOUT_DAYS, "age_days": round(base_age, 2), "threshold_days": TIMEOUT_DAYS},
+        "event": {
+            "hit": (debts_delta != 0) or (product_unclassified > PRODUCT_UNCLASSIFIED_THRESHOLD),
+            "gate_debts_open": debts_open,
+            "gate_debts_delta_vs_baseline": debts_delta,
+            "product_unclassified": product_unclassified,
+            "product_threshold": PRODUCT_UNCLASSIFIED_THRESHOLD,
+        },
+    }
+    result = {
+        "evaluated_at": now.isoformat().replace("+00:00", "Z"),
+        "seq": seq,
+        "baseline_origin": baseline_origin,
+        "baseline": baseline,
+        "triggers": triggers,
+    }
+    (sdir / "loop-triggers.json").write_text(json.dumps(result, ensure_ascii=False, indent=1), encoding="utf-8")
+    for name, t in triggers.items():
+        print(f"{name}: {'TRIGGERED' if t['hit'] else 'ok'} {t}")
+    print(f"loop-triggers.json written; baseline_origin={baseline_origin}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
