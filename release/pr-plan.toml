@@ -1342,3 +1342,49 @@ slug = "gen21-plan-entries"
 title = "chore: add gen19 plan entries pr-163/pr-166"
 mode = "cherry"
 source = "vvprntykvpznxvnosumvwtwosnnytqso"
+
+[[pr]]
+n = 173
+slug = "contract-first-flow-checks"
+title = "feat(gate): contract-first plan+prove checks, verdict judge independence, archive feedback (162 impl-flow)"
+mode = "cherry"
+source = "npomywmpymrnuswlrwmqsvmmupyvrxns"
+exception = "Exception: contract-first-flow-checks lands as one unit (over the 200-line guide)."
+
+[[pr]]
+n = 174
+slug = "changelog-per-order-entries"
+title = "feat(changelog): per-order entries at freeze, nightly version consolidation (171 impl)"
+mode = "cherry"
+source = "umuzoyonuqvnmkzyrwklnoplulprruqt"
+exception = "Exception: changelog-per-order-entries lands as one unit (over the 200-line guide)."
+
+[[pr]]
+n = 175
+slug = "changelog-merge-unreleased-fix"
+title = "fix(changelog): merge existing Unreleased entries on accumulate/release (171 impl-fix)"
+mode = "cherry"
+source = "soszrkwxvxklurwzvmltvowwkozutxvz"
+
+[[pr]]
+n = 176
+slug = "plugin-audit-pairing-live-ready"
+title = "feat(plugin): audit pairing query/scope, local probe config, live ready-lines in doctor_counts (160 impl1)"
+mode = "cherry"
+source = "olvnqymyxpuqvvvrvtvurpvtxukzyzqm"
+exception = "Exception: plugin-audit-pairing-live-ready lands as one unit (over the 200-line guide)."
+
+[[pr]]
+n = 177
+slug = "mutants-baseline-gen21-recalibration"
+title = "ci(mutants): recalibrate baseline as gen21 missed+timeout union (1001 entries)"
+mode = "cherry"
+source = "umqlylykkpvwlqsrsvoyxotlmrovxolo"
+exception = "Exception: mutants-baseline-gen21-recalibration lands as one unit (over the 200-line guide)."
+
+[[pr]]
+n = 178
+slug = "gen22-plan-entries"
+title = "chore: add gen19 plan entries pr-163/pr-166"
+mode = "cherry"
+source = "xtrsxqvsuquovwkunwtvmpxoqvsuozls"
