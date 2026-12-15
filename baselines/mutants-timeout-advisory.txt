@@ -1,0 +1,624 @@
+# mutants timeout advisory (218 C1 separation, NON-GATING): timeout outcomes
+# from run 49640275402 (gen27) translated to gen29 coordinates. The ratchet
+# never reads this file; it exists so timeout debt stays visible and
+# trend-able without polluting the missed-only gating baseline.
+src/engine.rs:372:9: replace Engine::landlock_degrade_count -> u64 with 0
+src/engine.rs:372:9: replace Engine::landlock_degrade_count -> u64 with 1
+src/engine.rs:398:9: replace Engine::proof_feedback_drops -> u64 with 1
+src/engine.rs:492:9: replace proofs::seq_advance_properties with ()
+src/engine.rs:521:40: replace - with / in proofs::seq_next_increments
+src/engine.rs:558:13: replace proofs::BoundedQueue::pop -> Option<()> with None
+src/engine.rs:558:13: replace proofs::BoundedQueue::pop -> Option<()> with Some(())
+src/engine.rs:561:26: replace -= with /= in proofs::BoundedQueue::pop
+src/engine.rs:577:34: replace >= with < in proofs::BoundedQueue::push_blocking_model
+src/engine.rs:580:42: replace % with / in proofs::BoundedQueue::push_blocking_model
+src/engine.rs:597:26: replace >= with < in proofs::queue_invariants_hold
+src/engine.rs:608:42: replace < with == in proofs::queue_invariants_hold
+src/engine.rs:616:17: delete match arm 1 in proofs::queue_invariants_hold
+src/engine.rs:630:9: replace proofs::queue_full_reachable_and_recovers with ()
+src/engine.rs:644:35: replace % with / in proofs::queue_push_blocking_conditional
+src/engine/actor.rs:105:39: replace < with <= in EngineHandle::spawn
+src/engine/actor.rs:105:39: replace < with > in EngineHandle::spawn
+src/engine/actor.rs:109:60: replace >= with < in EngineHandle::spawn
+src/engine/actor.rs:117:36: replace >= with < in EngineHandle::spawn
+src/engine/actor.rs:118:44: replace * with + in EngineHandle::spawn
+src/engine/actor.rs:118:44: replace * with / in EngineHandle::spawn
+src/engine/actor.rs:119:54: replace * with / in EngineHandle::spawn
+src/engine/actor.rs:120:43: replace <= with > in EngineHandle::spawn
+src/engine/actor.rs:121:44: replace / with % in EngineHandle::spawn
+src/engine/actor.rs:121:44: replace / with * in EngineHandle::spawn
+src/engine/actor.rs:122:54: replace / with * in EngineHandle::spawn
+src/engine/actor.rs:263:50: replace + with - in EngineHandle::call_blocking_with_timeout
+src/engine/actor.rs:270:28: replace >= with < in EngineHandle::call_blocking_with_timeout
+src/engine/actor.rs:287:9: replace EngineHandle::send -> Result<Option<String>, KernelError> with Ok(Some("xyzzy".into()))
+src/engine/actor.rs:291:9: replace EngineHandle::apply_intent -> Result<Option<String>, KernelError> with Ok(None)
+src/engine/actor.rs:291:9: replace EngineHandle::apply_intent -> Result<Option<String>, KernelError> with Ok(Some("xyzzy".into()))
+src/engine/actor.rs:291:9: replace EngineHandle::apply_intent -> Result<Option<String>, KernelError> with Ok(Some(String::new()))
+src/engine/actor.rs:303:9: replace EngineHandle::register_session_signer -> Result<(), KernelError> with Ok(())
+src/engine/actor.rs:311:9: replace EngineHandle::session_seed -> Result<Option<[u8; 32]>, KernelError> with Ok(None)
+src/engine/actor.rs:311:9: replace EngineHandle::session_seed -> Result<Option<[u8; 32]>, KernelError> with Ok(Some([0; 32]))
+src/engine/actor.rs:311:9: replace EngineHandle::session_seed -> Result<Option<[u8; 32]>, KernelError> with Ok(Some([1; 32]))
+src/engine/actor.rs:318:9: replace EngineHandle::send_batch -> Vec<Result<Option<String>, KernelError>> with vec![]
+src/engine/actor.rs:334:9: replace EngineHandle::stats -> Result<(u64, usize, usize, String), KernelError> with Ok((0, 0, 0, "xyzzy".into()))
+src/engine/actor.rs:334:9: replace EngineHandle::stats -> Result<(u64, usize, usize, String), KernelError> with Ok((0, 1, 0, String::new()))
+src/engine/actor.rs:334:9: replace EngineHandle::stats -> Result<(u64, usize, usize, String), KernelError> with Ok((0, 1, 1, "xyzzy".into()))
+src/engine/actor.rs:334:9: replace EngineHandle::stats -> Result<(u64, usize, usize, String), KernelError> with Ok((0, 1, 1, String::new()))
+src/engine/actor.rs:334:9: replace EngineHandle::stats -> Result<(u64, usize, usize, String), KernelError> with Ok((1, 0, 0, "xyzzy".into()))
+src/engine/actor.rs:338:9: replace EngineHandle::order_ids -> Result<Vec<String>, KernelError> with Ok(vec![])
+src/engine/actor.rs:346:9: replace EngineHandle::done_stage -> Result<Option<String>, KernelError> with Ok(Some(String::new()))
+src/engine/actor.rs:354:9: replace EngineHandle::settle -> Result<Option<String>, KernelError> with Ok(Some(String::new()))
+src/engine/actor.rs:358:9: replace EngineHandle::settle_as -> Result<Option<String>, KernelError> with Ok(Some("xyzzy".into()))
+src/engine/actor.rs:367:9: replace EngineHandle::settle_all -> Result<Option<String>, KernelError> with Ok(Some("xyzzy".into()))
+src/engine/actor.rs:367:9: replace EngineHandle::settle_all -> Result<Option<String>, KernelError> with Ok(Some(String::new()))
+src/engine/actor.rs:375:9: replace EngineHandle::release_stage -> Result<Option<String>, KernelError> with Ok(Some("xyzzy".into()))
+src/engine/actor.rs:375:9: replace EngineHandle::release_stage -> Result<Option<String>, KernelError> with Ok(Some(String::new()))
+src/engine/actor.rs:385:9: replace EngineHandle::prove_and_done -> Result<Option<String>, KernelError> with Ok(Some("xyzzy".into()))
+src/engine/actor.rs:385:9: replace EngineHandle::prove_and_done -> Result<Option<String>, KernelError> with Ok(Some(String::new()))
+src/engine/actor.rs:38:20: replace += with -= in flush_pending_jobs
+src/engine/actor.rs:45:5: replace envelope_priority -> (String, u8) with ("xyzzy".into(), 0)
+src/engine/actor.rs:46:9: replace envelope_priority::declared_priority -> Option<crate::orderdef::PriorityClass> with Some(Default::default())
+src/engine/actor.rs:53:9: delete match arm Envelope::Batch(jobs, _) in envelope_priority
+src/engine/actor.rs:57:9: delete match arm Envelope::Board(order, _) in envelope_priority
+src/engine/actor.rs:58:9: delete match arm Envelope::ProofDone{order, stage, ..} in envelope_priority
+src/engine/actor.rs:59:9: delete match arm Envelope::DoneStage{order, stage, ..} | Envelope::Settle{order, stage, ..} | Envelope::SettleAll{order, stage, ..} | Envelope::ReleaseStage{order, stage, ..} | Envelope::ProveAndDone{order, stage, ..} | Envelope::ProveStep{order, stage, ..} | Envelope::NextStep{order, stage, ..} in envelope_priority
+src/engine/auth.rs:118:9: replace Engine::credential_sig_valid -> bool with true
+src/engine/auth.rs:129:9: replace Engine::capability_digest -> String with "xyzzy".into()
+src/engine/auth.rs:129:9: replace Engine::capability_digest -> String with String::new()
+src/engine/auth.rs:143:16: replace == with != in Engine::capability_refusal
+src/engine/auth.rs:146:73: replace || with && in Engine::capability_refusal
+src/engine/auth.rs:152:16: replace == with != in Engine::capability_refusal
+src/engine/auth.rs:158:17: replace == with != in Engine::capability_refusal
+src/engine/auth.rs:202:31: replace += with *= in Engine::register_session
+src/engine/auth.rs:208:9: replace Engine::verify_command_signature -> Result<Option<String>, KernelError> with Ok(None)
+src/engine/auth.rs:215:98: replace || with && in Engine::verify_command_signature
+src/engine/auth.rs:223:31: replace && with || in Engine::verify_command_signature
+src/engine/auth.rs:236:33: replace || with && in Engine::verify_command_signature
+src/engine/auth.rs:248:17: delete match arm Command::Plan(_) | Command::Offer(_) in Engine::verify_command_signature
+src/engine/auth.rs:249:17: delete match arm Command::Commit(_) | Command::HandIn(_) | Command::Release(_) | Command::Refresh(_) in Engine::verify_command_signature
+src/engine/auth.rs:251:37: replace || with && in Engine::verify_command_signature
+src/engine/auth.rs:268:9: replace Engine::quality_signature -> Option<String> with None
+src/engine/auth.rs:29:5: replace command_auth_fields -> Option<(&str, &str, &str)> with None
+src/engine/auth.rs:30:9: delete match arm Command::Plan(c) in command_auth_fields
+src/engine/auth.rs:31:9: delete match arm Command::Offer(c) in command_auth_fields
+src/engine/auth.rs:32:9: delete match arm Command::Take(c) in command_auth_fields
+src/engine/auth.rs:33:9: delete match arm Command::Refresh(c) in command_auth_fields
+src/engine/auth.rs:34:9: delete match arm Command::Commit(c) in command_auth_fields
+src/engine/auth.rs:35:9: delete match arm Command::HandIn(c) in command_auth_fields
+src/engine/auth.rs:36:9: delete match arm Command::Accept(c) in command_auth_fields
+src/engine/auth.rs:37:9: delete match arm Command::Release(c) in command_auth_fields
+src/engine/auth.rs:38:9: delete match arm Command::SealCommit(c) in command_auth_fields
+src/engine/auth.rs:58:46: replace + with * in Engine::mint_capability
+src/engine/auth.rs:58:46: replace + with - in Engine::mint_capability
+src/engine/auth.rs:58:50: replace * with + in Engine::mint_capability
+src/engine/auth.rs:58:55: replace * with + in Engine::mint_capability
+src/engine/auth.rs:58:55: replace * with / in Engine::mint_capability
+src/engine/auth.rs:58:60: replace * with + in Engine::mint_capability
+src/engine/auth.rs:58:60: replace * with / in Engine::mint_capability
+src/engine/auth.rs:58:65: replace * with + in Engine::mint_capability
+src/engine/auth.rs:71:103: replace * with + in Engine::mint_capability
+src/engine/auth.rs:71:103: replace * with / in Engine::mint_capability
+src/engine/auth.rs:71:93: replace * with + in Engine::mint_capability
+src/engine/auth.rs:71:98: replace * with / in Engine::mint_capability
+src/engine/auth.rs:77:46: replace * with + in Engine::mint_capability
+src/engine/auth.rs:77:51: replace * with + in Engine::mint_capability
+src/engine/auth.rs:77:51: replace * with / in Engine::mint_capability
+src/engine/auth.rs:77:56: replace * with + in Engine::mint_capability
+src/engine/auth.rs:90:89: replace * with + in Engine::mint_capability
+src/engine/auth.rs:90:94: replace * with + in Engine::mint_capability
+src/engine/auth.rs:90:94: replace * with / in Engine::mint_capability
+src/engine/auth.rs:98:39: replace == with != in Engine::mint_credential_for_test
+src/engine/command.rs:422:9: replace Command::gated_fields -> Option<(&str, &str, u32, &str)> with Some(("xyzzy", "", 0, "xyzzy"))
+src/engine/command.rs:606:13: delete match arm "RefreshCredential" in Command::from_kind_str
+src/engine/command.rs:623:13: delete match arm "RejectStage" in Command::from_kind_str
+src/engine/command.rs:624:13: delete match arm "RepairStage" in Command::from_kind_str
+src/engine/command.rs:626:13: delete match arm "ExpireStage" in Command::from_kind_str
+src/engine/crypto.rs:121:5: replace ed25519_sign_hex -> String with "xyzzy".into()
+src/engine/crypto.rs:153:12: delete ! in command_signing_bytes
+src/engine/crypto.rs:188:9: delete match arm Command::SealCommit(c) in apply_command_signature
+src/engine/crypto.rs:208:5: replace sealed_commitment -> String with "xyzzy".into()
+src/engine/crypto.rs:219:44: replace / with % in parse_iso_ms
+src/engine/crypto.rs:50:62: replace & with | in read_secret_file
+src/engine/crypto.rs:66:5: replace load_or_create_secret -> Result<Vec<u8>, KernelError> with Ok(vec![1])
+src/engine/crypto.rs:77:23: replace != with == in load_or_create_secret
+src/engine/execute.rs:1086:17: delete match arm Command::HandIn(c) in Engine::gate_capability
+src/engine/execute.rs:1091:17: delete match arm Command::Release(c) in Engine::gate_capability
+src/engine/execute.rs:1092:17: delete match arm Command::Refresh(c) in Engine::gate_capability
+src/engine/execute.rs:1148:32: delete ! in Engine::gate_accept_and_archive
+src/engine/execute.rs:1148:53: replace && with || in Engine::gate_accept_and_archive
+src/engine/execute.rs:1148:80: replace && with || in Engine::gate_accept_and_archive
+src/engine/execute.rs:1149:66: replace && with || in Engine::gate_accept_and_archive
+src/engine/execute.rs:1177:20: delete ! in Engine::gate_accept_and_archive
+src/engine/execute.rs:1193:20: delete ! in Engine::gate_accept_and_archive
+src/engine/execute.rs:1218:120: delete field stage_kind from struct crate::orderdef::StageFormat expression in Engine::gate_accept_and_archive
+src/engine/execute.rs:363:39: replace += with -= in Engine::execute_job
+src/engine/execute.rs:435:17: delete match arm Command::HandIn(c) in Engine::execute_job
+src/engine/execute.rs:462:61: replace && with || in Engine::execute_job
+src/engine/execute.rs:47:35: replace += with *= in Engine::execute_job
+src/engine/execute.rs:506:35: replace += with *= in Engine::maybe_gate_debt
+src/engine/execute.rs:526:76: replace && with || in Engine::settle_gate_debts_referenced
+src/engine/execute.rs:555:39: replace += with *= in Engine::settle_gate_debts_referenced
+src/engine/execute.rs:578:91: replace && with || in Engine::active_p0_count
+src/engine/execute.rs:587:71: replace && with || in Engine::apply_p0_quota
+src/engine/execute.rs:597:27: replace += with *= in Engine::apply_p0_quota
+src/engine/execute.rs:611:50: replace && with || in Engine::promote_pending_p0
+src/engine/execute.rs:623:31: replace += with *= in Engine::promote_pending_p0
+src/engine/execute.rs:702:9: replace Engine::settle -> Result<Option<String>, KernelError> with Ok(Some(String::new()))
+src/engine/execute.rs:715:33: replace match guard registered != &fp with false in Engine::settle_as
+src/engine/execute.rs:765:9: replace Engine::release_stage -> Result<Option<String>, KernelError> with Ok(None)
+src/engine/execute.rs:794:13: delete match arm TaskState::Taken in Engine::next_step
+src/engine/execute.rs:795:60: replace != with == in Engine::next_step
+src/engine/execute.rs:813:48: replace && with || in Engine::ready_lines
+src/engine/execute.rs:813:78: replace == with != in Engine::ready_lines
+src/engine/execute.rs:865:18: replace > with == in Engine::stats
+src/engine/execute.rs:865:18: replace > with >= in Engine::stats
+src/engine/execute.rs:869:21: replace > with == in Engine::stats
+src/engine/execute.rs:872:27: replace > with >= in Engine::stats
+src/engine/execute.rs:880:46: replace && with || in Engine::stats
+src/engine/prove.rs:1056:56: replace && with || in Engine::on_proof_done
+src/engine/prove.rs:105:103: replace << with >> in Engine::landlock_create_probe
+src/engine/prove.rs:105:109: replace | with & in Engine::landlock_create_probe
+src/engine/prove.rs:105:109: replace | with ^ in Engine::landlock_create_probe
+src/engine/prove.rs:105:114: replace << with >> in Engine::landlock_create_probe
+src/engine/prove.rs:105:120: replace | with & in Engine::landlock_create_probe
+src/engine/prove.rs:105:120: replace | with ^ in Engine::landlock_create_probe
+src/engine/prove.rs:105:125: replace << with >> in Engine::landlock_create_probe
+src/engine/prove.rs:105:131: replace | with & in Engine::landlock_create_probe
+src/engine/prove.rs:105:131: replace | with ^ in Engine::landlock_create_probe
+src/engine/prove.rs:105:136: replace << with >> in Engine::landlock_create_probe
+src/engine/prove.rs:105:143: replace | with & in Engine::landlock_create_probe
+src/engine/prove.rs:105:143: replace | with ^ in Engine::landlock_create_probe
+src/engine/prove.rs:105:155: replace | with & in Engine::landlock_create_probe
+src/engine/prove.rs:105:155: replace | with ^ in Engine::landlock_create_probe
+src/engine/prove.rs:105:160: replace << with >> in Engine::landlock_create_probe
+src/engine/prove.rs:105:167: replace | with & in Engine::landlock_create_probe
+src/engine/prove.rs:105:167: replace | with ^ in Engine::landlock_create_probe
+src/engine/prove.rs:105:172: replace << with >> in Engine::landlock_create_probe
+src/engine/prove.rs:105:37: replace << with >> in Engine::landlock_create_probe
+src/engine/prove.rs:105:43: replace | with & in Engine::landlock_create_probe
+src/engine/prove.rs:105:43: replace | with ^ in Engine::landlock_create_probe
+src/engine/prove.rs:105:48: replace << with >> in Engine::landlock_create_probe
+src/engine/prove.rs:105:54: replace | with & in Engine::landlock_create_probe
+src/engine/prove.rs:105:54: replace | with ^ in Engine::landlock_create_probe
+src/engine/prove.rs:105:59: replace << with >> in Engine::landlock_create_probe
+src/engine/prove.rs:105:65: replace | with & in Engine::landlock_create_probe
+src/engine/prove.rs:105:65: replace | with ^ in Engine::landlock_create_probe
+src/engine/prove.rs:105:70: replace << with >> in Engine::landlock_create_probe
+src/engine/prove.rs:105:76: replace | with & in Engine::landlock_create_probe
+src/engine/prove.rs:105:76: replace | with ^ in Engine::landlock_create_probe
+src/engine/prove.rs:105:81: replace << with >> in Engine::landlock_create_probe
+src/engine/prove.rs:105:87: replace | with & in Engine::landlock_create_probe
+src/engine/prove.rs:105:87: replace | with ^ in Engine::landlock_create_probe
+src/engine/prove.rs:105:92: replace << with >> in Engine::landlock_create_probe
+src/engine/prove.rs:105:98: replace | with & in Engine::landlock_create_probe
+src/engine/prove.rs:105:98: replace | with ^ in Engine::landlock_create_probe
+src/engine/prove.rs:108:15: replace < with <= in Engine::landlock_create_probe
+src/engine/prove.rs:124:9: replace Engine::landlock_degraded_mode -> bool with false
+src/engine/prove.rs:134:22: replace match guard s.success() with false in Engine::landlock_degraded_mode
+src/engine/prove.rs:134:22: replace match guard s.success() with true in Engine::landlock_degraded_mode
+src/engine/prove.rs:136:23: replace match guard Self::landlock_spawn_is_create_unsupported(&e) with false in Engine::landlock_degraded_mode
+src/engine/prove.rs:136:23: replace match guard Self::landlock_spawn_is_create_unsupported(&e) with true in Engine::landlock_degraded_mode
+src/engine/prove.rs:150:37: replace << with >> in Engine::landlock_prove_sandbox
+src/engine/prove.rs:152:36: replace << with >> in Engine::landlock_prove_sandbox
+src/engine/prove.rs:154:39: replace << with >> in Engine::landlock_prove_sandbox
+src/engine/prove.rs:155:36: replace << with >> in Engine::landlock_prove_sandbox
+src/engine/prove.rs:156:36: replace << with >> in Engine::landlock_prove_sandbox
+src/engine/prove.rs:158:37: replace << with >> in Engine::landlock_prove_sandbox
+src/engine/prove.rs:159:40: replace << with >> in Engine::landlock_prove_sandbox
+src/engine/prove.rs:160:33: replace << with >> in Engine::landlock_prove_sandbox
+src/engine/prove.rs:161:36: replace << with >> in Engine::landlock_prove_sandbox
+src/engine/prove.rs:162:35: replace << with >> in Engine::landlock_prove_sandbox
+src/engine/prove.rs:163:105: replace | with & in Engine::landlock_prove_sandbox
+src/engine/prove.rs:163:105: replace | with ^ in Engine::landlock_prove_sandbox
+src/engine/prove.rs:163:119: replace | with & in Engine::landlock_prove_sandbox
+src/engine/prove.rs:163:119: replace | with ^ in Engine::landlock_prove_sandbox
+src/engine/prove.rs:163:133: replace | with & in Engine::landlock_prove_sandbox
+src/engine/prove.rs:163:148: replace | with & in Engine::landlock_prove_sandbox
+src/engine/prove.rs:163:148: replace | with ^ in Engine::landlock_prove_sandbox
+src/engine/prove.rs:163:163: replace | with & in Engine::landlock_prove_sandbox
+src/engine/prove.rs:163:163: replace | with ^ in Engine::landlock_prove_sandbox
+src/engine/prove.rs:163:181: replace | with & in Engine::landlock_prove_sandbox
+src/engine/prove.rs:163:181: replace | with ^ in Engine::landlock_prove_sandbox
+src/engine/prove.rs:163:192: replace | with & in Engine::landlock_prove_sandbox
+src/engine/prove.rs:163:192: replace | with ^ in Engine::landlock_prove_sandbox
+src/engine/prove.rs:163:206: replace | with & in Engine::landlock_prove_sandbox
+src/engine/prove.rs:163:206: replace | with ^ in Engine::landlock_prove_sandbox
+src/engine/prove.rs:163:58: replace | with ^ in Engine::landlock_prove_sandbox
+src/engine/prove.rs:163:72: replace | with & in Engine::landlock_prove_sandbox
+src/engine/prove.rs:163:72: replace | with ^ in Engine::landlock_prove_sandbox
+src/engine/prove.rs:163:88: replace | with & in Engine::landlock_prove_sandbox
+src/engine/prove.rs:163:88: replace | with ^ in Engine::landlock_prove_sandbox
+src/engine/prove.rs:180:38: replace | with & in Engine::landlock_prove_sandbox
+src/engine/prove.rs:180:52: replace | with & in Engine::landlock_prove_sandbox
+src/engine/prove.rs:180:52: replace | with ^ in Engine::landlock_prove_sandbox
+src/engine/prove.rs:187:15: replace != with == in Engine::landlock_prove_sandbox
+src/engine/prove.rs:205:9: replace Engine::set_prove_timeout with ()
+src/engine/prove.rs:213:9: replace Engine::run_timed -> Result<(std::process::ExitStatus, Vec<u8>), ProveFailure> with Ok((Default::default(), vec![0]))
+src/engine/prove.rs:214:13: replace Engine::run_timed::read_capture -> Vec<u8> with vec![1]
+src/engine/prove.rs:256:34: replace && with || in Engine::run_timed
+src/engine/prove.rs:275:44: delete - in Engine::run_timed
+src/engine/prove.rs:27:9: replace PurifyVerdict::refusal -> Option<String> with None
+src/engine/prove.rs:27:9: replace PurifyVerdict::refusal -> Option<String> with Some(String::new())
+src/engine/prove.rs:38:9: replace Engine::execute_sealed -> Result<Option<String>, KernelError> with Ok(None)
+src/engine/prove.rs:38:9: replace Engine::execute_sealed -> Result<Option<String>, KernelError> with Ok(Some("xyzzy".into()))
+src/engine/prove.rs:409:62: delete - in Engine::execute_conditions::stamp_for
+src/engine/prove.rs:41:45: replace == with != in Engine::execute_sealed
+src/engine/prove.rs:41:54: replace && with || in Engine::execute_sealed
+src/engine/prove.rs:41:59: replace == with != in Engine::execute_sealed
+src/engine/prove.rs:41:68: replace && with || in Engine::execute_sealed
+src/engine/prove.rs:41:71: delete ! in Engine::execute_sealed
+src/engine/prove.rs:450:55: replace + with * in Engine::execute_conditions
+src/engine/prove.rs:454:36: delete ! in Engine::execute_conditions
+src/engine/prove.rs:45:61: replace == with != in Engine::execute_sealed
+src/engine/prove.rs:488:49: replace match guard status.success() with false in Engine::execute_conditions
+src/engine/prove.rs:48:16: delete ! in Engine::execute_sealed
+src/engine/prove.rs:48:40: replace && with || in Engine::execute_sealed
+src/engine/prove.rs:48:43: delete ! in Engine::execute_sealed
+src/engine/prove.rs:48:71: replace && with || in Engine::execute_sealed
+src/engine/prove.rs:48:86: replace != with == in Engine::execute_sealed
+src/engine/prove.rs:499:69: replace <= with > in Engine::execute_conditions
+src/engine/prove.rs:500:70: replace >= with < in Engine::execute_conditions
+src/engine/prove.rs:52:23: replace != with == in Engine::execute_sealed
+src/engine/prove.rs:544:25: delete match arm ConditionKind::Invariant{..} in Engine::execute_conditions
+src/engine/prove.rs:547:25: delete match arm ConditionKind::Trace{..} in Engine::execute_conditions
+src/engine/prove.rs:556:32: replace && with || in Engine::execute_conditions
+src/engine/prove.rs:568:9: replace Engine::env_fingerprint -> String with "xyzzy".into()
+src/engine/prove.rs:578:9: replace Engine::ratchet_dirs -> BTreeMap<String, crate::orderdef::Direction> with BTreeMap::from_iter([("xyzzy".into(), Default::default())])
+src/engine/prove.rs:618:47: replace && with || in Engine::record_quality
+src/engine/prove.rs:618:72: replace && with || in Engine::record_quality
+src/engine/prove.rs:64:57: delete field conditions from struct crate::orderdef::StageFormat expression in Engine::execute_sealed
+src/engine/prove.rs:654:26: replace > with >= in Engine::record_quality
+src/engine/prove.rs:656:26: replace == with != in Engine::record_quality
+src/engine/prove.rs:656:46: replace == with != in Engine::record_quality
+src/engine/prove.rs:656:56: replace && with || in Engine::record_quality
+src/engine/prove.rs:656:87: replace && with || in Engine::record_quality
+src/engine/prove.rs:669:25: replace && with || in Engine::record_quality
+src/engine/prove.rs:66:16: delete ! in Engine::execute_sealed
+src/engine/prove.rs:687:12: delete ! in Engine::record_quality
+src/engine/prove.rs:687:40: replace || with && in Engine::record_quality
+src/engine/prove.rs:687:43: delete ! in Engine::record_quality
+src/engine/prove.rs:687:71: replace || with && in Engine::record_quality
+src/engine/prove.rs:687:74: delete ! in Engine::record_quality
+src/engine/prove.rs:720:31: replace += with *= in Engine::record_quality
+src/engine/prove.rs:720:31: replace += with -= in Engine::record_quality
+src/engine/prove.rs:731:23: replace += with *= in Engine::record_quality
+src/engine/prove.rs:812:22: replace == with != in Engine::verdict_gate_refusal
+src/engine/prove.rs:812:37: replace || with && in Engine::verdict_gate_refusal
+src/engine/prove.rs:813:20: delete ! in Engine::verdict_gate_refusal
+src/engine/prove.rs:814:17: replace && with || in Engine::verdict_gate_refusal
+src/engine/prove.rs:814:20: delete ! in Engine::verdict_gate_refusal
+src/engine/prove.rs:834:39: replace || with && in Engine::verdict_gate_refusal
+src/engine/prove.rs:835:17: replace && with || in Engine::verdict_gate_refusal
+src/engine/prove.rs:836:20: delete ! in Engine::verdict_gate_refusal
+src/engine/prove.rs:865:9: replace Engine::prove_and_done -> Result<Option<String>, KernelError> with Ok(Some(String::new()))
+src/engine/prove.rs:872:62: replace && with || in Engine::prove_and_done
+src/engine/prove.rs:953:9: replace Engine::begin_prove -> Result<Option<String>, KernelError> with Ok(Some("xyzzy".into()))
+src/engine/prove.rs:953:9: replace Engine::begin_prove -> Result<Option<String>, KernelError> with Ok(Some(String::new()))
+src/engine/prove.rs:958:32: replace != with == in Engine::begin_prove
+src/engine/prove.rs:964:48: replace && with || in Engine::begin_prove
+src/engine/prove.rs:964:58: replace != with == in Engine::begin_prove
+src/engine/prove.rs:978:53: replace == with != in Engine::begin_prove
+src/engine/prove.rs:978:62: replace && with || in Engine::begin_prove
+src/engine/prove.rs:978:67: replace == with != in Engine::begin_prove
+src/engine/store.rs:1054:16: delete ! in Engine::checkpoint
+src/engine/store.rs:141:5: replace blank_hash_raw -> Option<String> with None
+src/engine/store.rs:142:35: replace + with - in blank_hash_raw
+src/engine/store.rs:224:33: replace == with != in legacy_checkpoint_digest_ok
+src/engine/store.rs:358:57: replace == with != in Engine::open_readonly
+src/engine/store.rs:386:9: replace Engine::journal_text -> String with String::new()
+src/engine/store.rs:394:9: replace Engine::journal_max_epoch -> u64 with 1
+src/engine/store.rs:523:29: replace + with * in Engine::replay_journal
+src/engine/store.rs:523:29: replace + with - in Engine::replay_journal
+src/engine/store.rs:538:59: replace + with * in Engine::replay_journal
+src/engine/store.rs:538:59: replace + with - in Engine::replay_journal
+src/engine/store.rs:540:20: delete ! in Engine::replay_journal
+src/engine/store.rs:541:70: replace + with * in Engine::replay_journal
+src/engine/store.rs:541:70: replace + with - in Engine::replay_journal
+src/engine/store.rs:543:105: replace == with != in Engine::replay_journal
+src/engine/store.rs:559:31: replace += with *= in Engine::replay_journal
+src/engine/store.rs:566:57: replace == with != in Engine::replay_journal
+src/engine/store.rs:577:78: replace == with != in Engine::replay_journal
+src/engine/store.rs:584:98: replace + with * in Engine::replay_journal
+src/engine/store.rs:585:38: delete ! in Engine::replay_journal
+src/engine/store.rs:586:70: replace + with - in Engine::replay_journal
+src/engine/store.rs:598:31: replace += with *= in Engine::replay_journal
+src/engine/store.rs:604:30: replace != with == in Engine::replay_journal
+src/engine/store.rs:607:32: replace == with != in Engine::replay_journal
+src/engine/store.rs:630:32: replace == with != in Engine::replay_journal
+src/engine/store.rs:698:25: replace && with || in Engine::recover_from
+src/engine/store.rs:699:25: replace && with || in Engine::recover_from
+src/engine/store.rs:699:48: replace == with != in Engine::recover_from
+src/engine/store.rs:700:25: replace && with || in Engine::recover_from
+src/engine/store.rs:701:25: replace && with || in Engine::recover_from
+src/engine/store.rs:702:24: delete ! in Engine::recover_from
+src/engine/store.rs:716:52: replace && with || in Engine::recover_from
+src/engine/store.rs:814:9: replace Engine::verify_replay -> Result<Option<String>, KernelError> with Ok(None)
+src/engine/store.rs:814:9: replace Engine::verify_replay -> Result<Option<String>, KernelError> with Ok(Some("xyzzy".into()))
+src/engine/store.rs:822:37: replace != with == in Engine::verify_replay
+src/engine/store.rs:850:44: delete ! in Engine::stamp_migration
+src/engine/store.rs:860:89: replace == with != in Engine::stamp_migration
+src/engine/store.rs:864:30: replace != with == in Engine::stamp_migration
+src/engine/store.rs:910:9: replace Engine::migrate_journal -> Result<usize, KernelError> with Ok(0)
+src/engine/store.rs:916:106: replace && with || in Engine::migrate_journal
+src/errors.rs:86:29: replace < with <= in <impl fmt::Display for KernelError>::fmt
+src/intent.rs:13:20: replace match guard c.is_ascii_lowercase() with true in is_valid_node_id
+src/intent.rs:194:5: replace is_terminal -> bool with true
+src/intent.rs:333:50: replace == with != in evolve
+src/intent.rs:450:5: replace missing -> Missing with Default::default()
+src/intent.rs:457:59: replace == with != in missing
+src/intent.rs:576:9: replace && with || in is_date_shape
+src/intent.rs:578:9: replace && with || in is_date_shape
+src/intent.rs:719:97: replace && with || in validate
+src/intent.rs:733:9: replace && with || in validate
+src/intent.rs:7:22: replace && with || in is_valid_said
+src/mcp.rs:1177:9: replace WorkServer::work_retract -> String with "xyzzy".into()
+src/mcp.rs:1367:20: replace != with == in WorkServer::micro_create
+src/mcp.rs:1394:47: delete ! in WorkServer::work_prove
+src/mcp.rs:1490:9: replace <impl rmcp::ServerHandler for WorkServer>::get_info -> rmcp::model::ServerConfig with Default::default()
+src/mcp.rs:369:5: replace binary_git_sha -> String with "xyzzy".into()
+src/mcp.rs:369:5: replace binary_git_sha -> String with String::new()
+src/mcp.rs:413:5: replace git_output -> Option<String> with None
+src/mcp.rs:413:5: replace git_output -> Option<String> with Some(String::new())
+src/mcp.rs:414:8: delete ! in git_output
+src/mcp.rs:442:18: replace >= with < in short_sha
+src/mcp.rs:448:8: delete ! in doctor_report
+src/mcp.rs:451:8: delete ! in doctor_report
+src/mcp.rs:462:50: delete ! in doctor_report
+src/mcp.rs:621:9: replace WorkServer::send -> String with String::new()
+src/mcp.rs:625:9: replace WorkServer::send_project -> String with "xyzzy".into()
+src/mcp.rs:656:9: replace WorkServer::register_signer_on -> Result<(), String> with Ok(())
+src/mcp.rs:681:9: replace WorkServer::board_text -> String with String::new()
+src/mcp.rs:762:17: delete field session from struct PlanCmd expression in WorkServer::work_plan
+src/mcp.rs:764:17: delete field sig from struct PlanCmd expression in WorkServer::work_plan
+src/mcp.rs:779:17: delete field min_execution from struct PlanCmd expression in WorkServer::work_plan
+src/mcp.rs:800:9: replace WorkServer::work_intent_import -> String with String::new()
+src/mmaplog.rs:103:23: delete ! in MmapLog::open_segment
+src/mmaplog.rs:106:83: replace | with ^ in MmapLog::open_segment
+src/mmaplog.rs:107:15: replace < with == in MmapLog::open_segment
+src/mmaplog.rs:113:66: replace | with & in MmapLog::open_segment
+src/mmaplog.rs:113:66: replace | with ^ in MmapLog::open_segment
+src/mmaplog.rs:117:45: replace < with <= in MmapLog::open_segment
+src/mmaplog.rs:119:66: replace | with ^ in MmapLog::open_segment
+src/mmaplog.rs:134:36: replace < with <= in MmapLog::open_segment
+src/mmaplog.rs:143:81: replace | with ^ in MmapLog::open_segment
+src/mmaplog.rs:144:23: replace < with == in MmapLog::open_segment
+src/mmaplog.rs:157:33: replace | with ^ in MmapLog::open_segment
+src/mmaplog.rs:174:36: replace > with >= in MmapLog::open
+src/mmaplog.rs:174:60: replace - with / in MmapLog::open
+src/mmaplog.rs:17:44: replace + with * in u64_le
+src/mmaplog.rs:17:5: replace u64_le -> Option<u64> with Some(0)
+src/mmaplog.rs:198:24: replace * with + in MmapLog::header_at
+src/mmaplog.rs:202:31: replace || with && in MmapLog::header_at
+src/mmaplog.rs:206:25: replace != with == in MmapLog::header_at
+src/mmaplog.rs:217:9: replace MmapLog::scan_records -> (Vec<(u64, Vec<u8>)>, usize) with (vec![(0, vec![0])], 0)
+src/mmaplog.rs:217:9: replace MmapLog::scan_records -> (Vec<(u64, Vec<u8>)>, usize) with (vec![(0, vec![1])], 0)
+src/mmaplog.rs:217:9: replace MmapLog::scan_records -> (Vec<(u64, Vec<u8>)>, usize) with (vec![(1, vec![])], 1)
+src/mmaplog.rs:219:30: replace + with * in MmapLog::scan_records
+src/mmaplog.rs:220:19: replace + with - in MmapLog::scan_records
+src/mmaplog.rs:223:32: replace + with - in MmapLog::scan_records
+src/mmaplog.rs:226:50: delete ! in MmapLog::scan_records
+src/mmaplog.rs:226:75: replace < with > in MmapLog::scan_records
+src/mmaplog.rs:249:62: replace - with + in MmapLog::scan
+src/mmaplog.rs:256:23: replace + with * in MmapLog::append
+src/mmaplog.rs:256:43: replace > with >= in MmapLog::append
+src/mmaplog.rs:273:23: replace += with *= in MmapLog::append
+src/mmaplog.rs:283:42: replace / with * in MmapLog::publish
+src/mmaplog.rs:284:19: replace > with < in MmapLog::publish
+src/mmaplog.rs:284:19: replace > with >= in MmapLog::publish
+src/mmaplog.rs:286:43: replace - with + in MmapLog::publish
+src/mmaplog.rs:293:39: replace + with * in MmapLog::publish
+src/mmaplog.rs:301:32: replace % with / in MmapLog::write_header
+src/mmaplog.rs:336:25: replace += with -= in MmapLog::rotate
+src/mmaplog.rs:346:9: replace MmapLog::scan_segment_records -> Option<Vec<(u64, Vec<u8>)>> with Some(vec![(0, vec![0])])
+src/mmaplog.rs:346:9: replace MmapLog::scan_segment_records -> Option<Vec<(u64, Vec<u8>)>> with Some(vec![(1, vec![1])])
+src/mmaplog.rs:362:54: replace - with + in MmapLog::scan_segment_records
+src/mmaplog.rs:396:9: replace MmapLog::recover_committed -> Vec<(u64, Vec<u8>)> with vec![(0, vec![1])]
+src/mmaplog.rs:396:9: replace MmapLog::recover_committed -> Vec<(u64, Vec<u8>)> with vec![]
+src/mmaplog.rs:405:9: replace MmapLog::recover_volatile -> Vec<(u64, Vec<u8>)> with vec![(0, vec![])]
+src/mmaplog.rs:405:9: replace MmapLog::recover_volatile -> Vec<(u64, Vec<u8>)> with vec![(1, vec![1])]
+src/mmaplog.rs:415:5: replace MmapLog::scan_segment_readonly -> Result<Vec<(u64, Vec<u8>)>, LogError> with Ok(vec![(0, vec![])])
+src/mmaplog.rs:415:5: replace MmapLog::scan_segment_readonly -> Result<Vec<(u64, Vec<u8>)>, LogError> with Ok(vec![(1, vec![])])
+src/mmaplog.rs:415:5: replace MmapLog::scan_segment_readonly -> Result<Vec<(u64, Vec<u8>)>, LogError> with Ok(vec![])
+src/mmaplog.rs:419:15: replace + with * in MmapLog::scan_segment_readonly
+src/mmaplog.rs:419:15: replace + with - in MmapLog::scan_segment_readonly
+src/mmaplog.rs:419:30: replace <= with > in MmapLog::scan_segment_readonly
+src/mmaplog.rs:41:5: replace lock_contention_events -> u64 with 0
+src/mmaplog.rs:41:5: replace lock_contention_events -> u64 with 1
+src/mmaplog.rs:420:34: replace + with * in MmapLog::scan_segment_readonly
+src/mmaplog.rs:422:21: replace || with && in MmapLog::scan_segment_readonly
+src/mmaplog.rs:422:28: replace + with * in MmapLog::scan_segment_readonly
+src/mmaplog.rs:422:43: replace + with * in MmapLog::scan_segment_readonly
+src/mmaplog.rs:422:43: replace + with - in MmapLog::scan_segment_readonly
+src/mmaplog.rs:422:49: replace > with == in MmapLog::scan_segment_readonly
+src/mmaplog.rs:422:49: replace > with >= in MmapLog::scan_segment_readonly
+src/mmaplog.rs:430:25: replace != with == in MmapLog::scan_segment_readonly
+src/mmaplog.rs:455:13: replace < with <= in MmapLog::compare_replicas
+src/mmaplog.rs:456:11: replace += with *= in MmapLog::compare_replicas
+src/mmaplog.rs:45:5: replace list_segments -> Vec<u64> with vec![1]
+src/mmaplog.rs:471:9: replace MmapLog::generation -> u64 with 0
+src/mmaplog.rs:471:9: replace MmapLog::generation -> u64 with 1
+src/mmaplog.rs:475:9: replace MmapLog::committed_len -> u64 with 0
+src/mmaplog.rs:475:9: replace MmapLog::committed_len -> u64 with 1
+src/mmaplog.rs:479:9: replace MmapLog::tail -> usize with 0
+src/mmaplog.rs:479:9: replace MmapLog::tail -> usize with 1
+src/mmaplog.rs:483:9: replace MmapLog::segment_index -> u64 with 1
+src/mmaplog.rs:489:9: replace <impl Drop for MmapLog>::drop with ()
+src/mmaplog.rs:7:29: replace * with +
+src/model.rs:12:5: replace is_zero_u64 -> bool with false
+src/model.rs:12:5: replace is_zero_u64 -> bool with true
+src/model.rs:16:12: replace == with != in is_default_priority
+src/model.rs:16:5: replace is_default_priority -> bool with false
+src/model.rs:179:9: replace Task::tries -> u32 with 0
+src/model.rs:179:9: replace Task::tries -> u32 with 1
+src/model.rs:182:9: replace Task::logged with ()
+src/model.rs:339:21: replace != with == in fenced
+src/model.rs:351:19: replace == with != in refresh
+src/model.rs:351:41: replace && with || in refresh
+src/model.rs:353:97: delete ! in refresh
+src/model.rs:362:18: replace += with -= in offer
+src/model.rs:391:32: replace || with && in hand_in
+src/model.rs:437:21: replace >= with < in give_back
+src/model.rs:474:37: replace == with != in release
+src/model.rs:503:8: delete ! in retract_refusal
+src/model.rs:8:5: delete ! in is_false
+src/model.rs:8:5: replace is_false -> bool with false
+src/model.rs:8:5: replace is_false -> bool with true
+src/orderdef.rs:1059:23: replace += with *= in evidence_floor
+src/orderdef.rs:1065:34: replace / with % in evidence_floor
+src/orderdef.rs:1066:14: replace < with == in evidence_floor
+src/orderdef.rs:1078:30: delete ! in contract_prove_refusal
+src/orderdef.rs:1078:5: replace contract_prove_refusal -> Option<crate::model::Refusal> with None
+src/orderdef.rs:1203:5: replace is_zero_u64 -> bool with false
+src/orderdef.rs:1203:5: replace is_zero_u64 -> bool with true
+src/orderdef.rs:1280:58: replace < with > in ratchet_check
+src/orderdef.rs:413:40: delete ! in assign_lane
+src/projects.rs:19:21: delete ! in projects_registry_path
+src/projects.rs:37:5: replace now_secs -> u64 with 1
+src/projects.rs:67:23: replace match guard e.kind() == std::io::ErrorKind::NotFound with true in ProjectRegistry::load
+src/projects.rs:83:9: replace ProjectRegistry::register -> ProjectEntry with Default::default()
+src/projects.rs:87:16: delete ! in ProjectRegistry::register
+src/router.rs:103:9: replace proofs::any_input -> AnomalyInput with Default::default()
+src/router.rs:116:9: replace proofs::route_is_total with ()
+src/router.rs:122:12: delete ! in proofs::route_is_total
+src/router.rs:122:25: replace || with && in proofs::route_is_total
+src/router.rs:122:28: delete ! in proofs::route_is_total
+src/router.rs:129:9: replace proofs::route_holdask_strict_branch with ()
+src/router.rs:131:13: replace && with || in proofs::route_holdask_strict_branch
+src/router.rs:132:13: replace && with || in proofs::route_holdask_strict_branch
+src/router.rs:132:36: replace == with != in proofs::route_holdask_strict_branch
+src/router.rs:132:54: replace || with && in proofs::route_holdask_strict_branch
+src/router.rs:132:57: delete ! in proofs::route_holdask_strict_branch
+src/router.rs:132:75: replace || with && in proofs::route_holdask_strict_branch
+src/router.rs:132:92: replace == with != in proofs::route_holdask_strict_branch
+src/router.rs:140:9: replace proofs::route_holdask_compensation_branch with ()
+src/router.rs:142:13: replace && with || in proofs::route_holdask_compensation_branch
+src/router.rs:143:13: replace && with || in proofs::route_holdask_compensation_branch
+src/router.rs:143:35: replace != with == in proofs::route_holdask_compensation_branch
+src/router.rs:144:13: replace && with || in proofs::route_holdask_compensation_branch
+src/router.rs:145:13: replace && with || in proofs::route_holdask_compensation_branch
+src/router.rs:145:30: replace != with == in proofs::route_holdask_compensation_branch
+src/router.rs:146:13: replace && with || in proofs::route_holdask_compensation_branch
+src/router.rs:146:16: delete ! in proofs::route_holdask_compensation_branch
+src/router.rs:154:9: replace proofs::route_undo_branch with ()
+src/router.rs:156:13: replace && with || in proofs::route_undo_branch
+src/router.rs:157:13: replace && with || in proofs::route_undo_branch
+src/router.rs:157:35: replace != with == in proofs::route_undo_branch
+src/router.rs:158:13: replace && with || in proofs::route_undo_branch
+src/router.rs:159:13: replace && with || in proofs::route_undo_branch
+src/router.rs:159:30: replace != with == in proofs::route_undo_branch
+src/router.rs:160:13: replace && with || in proofs::route_undo_branch
+src/router.rs:161:13: replace && with || in proofs::route_undo_branch
+src/router.rs:169:9: replace proofs::route_proceed_assumed_branch with ()
+src/router.rs:171:13: replace && with || in proofs::route_proceed_assumed_branch
+src/router.rs:172:13: replace && with || in proofs::route_proceed_assumed_branch
+src/router.rs:172:35: replace != with == in proofs::route_proceed_assumed_branch
+src/router.rs:173:13: replace && with || in proofs::route_proceed_assumed_branch
+src/router.rs:174:13: replace && with || in proofs::route_proceed_assumed_branch
+src/router.rs:174:30: replace != with == in proofs::route_proceed_assumed_branch
+src/router.rs:175:13: replace && with || in proofs::route_proceed_assumed_branch
+src/router.rs:176:13: replace && with || in proofs::route_proceed_assumed_branch
+src/router.rs:176:16: delete ! in proofs::route_proceed_assumed_branch
+src/router.rs:177:13: replace && with || in proofs::route_proceed_assumed_branch
+src/router.rs:177:30: replace == with != in proofs::route_proceed_assumed_branch
+src/router.rs:185:9: replace proofs::route_proceed_branch with ()
+src/router.rs:187:13: replace && with || in proofs::route_proceed_branch
+src/router.rs:188:13: replace && with || in proofs::route_proceed_branch
+src/router.rs:188:35: replace != with == in proofs::route_proceed_branch
+src/router.rs:189:13: replace && with || in proofs::route_proceed_branch
+src/router.rs:190:13: replace && with || in proofs::route_proceed_branch
+src/router.rs:190:30: replace != with == in proofs::route_proceed_branch
+src/router.rs:191:13: replace && with || in proofs::route_proceed_branch
+src/router.rs:192:13: replace && with || in proofs::route_proceed_branch
+src/router.rs:192:16: delete ! in proofs::route_proceed_branch
+src/router.rs:193:13: replace && with || in proofs::route_proceed_branch
+src/router.rs:193:30: replace == with != in proofs::route_proceed_branch
+src/router.rs:47:9: replace Route::as_str -> &'static str with ""
+src/router.rs:47:9: replace Route::as_str -> &'static str with "xyzzy"
+src/router.rs:58:8: delete ! in route_anomaly
+src/router.rs:61:45: replace || with && in route_anomaly
+src/router.rs:61:48: delete ! in route_anomaly
+src/router.rs:61:66: replace || with && in route_anomaly
+src/router.rs:64:8: delete ! in route_anomaly
+src/router.rs:70:22: replace == with != in route_anomaly
+src/router.rs:79:33: replace % with + in <impl kani::Arbitrary for Clarity>::any
+src/router.rs:79:33: replace % with / in <impl kani::Arbitrary for Clarity>::any
+src/router.rs:79:9: replace <impl kani::Arbitrary for Clarity>::any -> Self with Default::default()
+src/router.rs:80:13: delete match arm 0 in <impl kani::Arbitrary for Clarity>::any
+src/router.rs:81:13: delete match arm 1 in <impl kani::Arbitrary for Clarity>::any
+src/router.rs:90:33: replace % with + in <impl kani::Arbitrary for EffectClass>::any
+src/router.rs:90:33: replace % with / in <impl kani::Arbitrary for EffectClass>::any
+src/router.rs:90:9: replace <impl kani::Arbitrary for EffectClass>::any -> Self with Default::default()
+src/router.rs:91:13: delete match arm 0 in <impl kani::Arbitrary for EffectClass>::any
+src/router.rs:92:13: delete match arm 1 in <impl kani::Arbitrary for EffectClass>::any
+src/ship.rs:10:5: replace git -> Result<String, KernelError> with Ok("xyzzy".into())
+src/ship.rs:10:5: replace git -> Result<String, KernelError> with Ok(String::new())
+src/ship.rs:15:8: delete ! in git
+src/ship.rs:26:5: replace sha256_hex -> String with "xyzzy".into()
+src/ship.rs:26:5: replace sha256_hex -> String with String::new()
+src/ship.rs:32:5: replace load_baseline -> Option<BTreeMap<String, ManifestEntry>> with None
+src/ship.rs:32:5: replace load_baseline -> Option<BTreeMap<String, ManifestEntry>> with Some(BTreeMap::new())
+src/ship.rs:41:5: replace touched_vs_head -> Result<BTreeSet<String>, KernelError> with Ok(BTreeSet::from_iter(["xyzzy".into()]))
+src/ship.rs:41:5: replace touched_vs_head -> Result<BTreeSet<String>, KernelError> with Ok(BTreeSet::from_iter([String::new()]))
+src/ship.rs:43:62: delete ! in touched_vs_head
+src/ship.rs:45:12: delete ! in touched_vs_head
+src/ship.rs:79:43: replace != with == in touched_vs_head
+src/ship.rs:85:8: delete ! in touched_vs_head
+src/ship.rs:93:5: replace materialize_commit -> Result<String, KernelError> with Ok("xyzzy".into())
+src/ship.rs:93:5: replace materialize_commit -> Result<String, KernelError> with Ok(String::new())
+src/ship.rs:93:8: delete ! in materialize_commit
+src/snapshot.rs:104:44: replace * with + in scan_with
+src/snapshot.rs:104:44: replace * with / in scan_with
+src/snapshot.rs:104:60: replace + with * in scan_with
+src/snapshot.rs:104:60: replace + with - in scan_with
+src/snapshot.rs:105:44: replace * with + in scan_with
+src/snapshot.rs:105:44: replace * with / in scan_with
+src/snapshot.rs:105:60: replace + with * in scan_with
+src/snapshot.rs:105:60: replace + with - in scan_with
+src/snapshot.rs:110:110: replace && with || in scan_with
+src/snapshot.rs:110:20: replace == with != in scan_with
+src/snapshot.rs:110:38: replace && with || in scan_with
+src/snapshot.rs:110:52: replace == with != in scan_with
+src/snapshot.rs:110:74: replace && with || in scan_with
+src/snapshot.rs:110:88: replace == with != in scan_with
+src/snapshot.rs:115:28: replace += with *= in scan_with
+src/snapshot.rs:115:28: replace += with -= in scan_with
+src/snapshot.rs:119:28: replace += with *= in scan_with
+src/snapshot.rs:119:28: replace += with -= in scan_with
+src/snapshot.rs:124:16: delete ! in scan_with
+src/snapshot.rs:129:28: replace += with *= in scan_with
+src/snapshot.rs:129:28: replace += with -= in scan_with
+src/snapshot.rs:139:5: replace is_vcs_metadata -> bool with false
+src/snapshot.rs:139:5: replace is_vcs_metadata -> bool with true
+src/snapshot.rs:143:5: replace touched -> BTreeSet<String> with BTreeSet::from_iter(["xyzzy".into()])
+src/snapshot.rs:143:5: replace touched -> BTreeSet<String> with BTreeSet::from_iter([String::new()])
+src/snapshot.rs:143:5: replace touched -> BTreeSet<String> with BTreeSet::new()
+src/snapshot.rs:159:12: delete ! in touched
+src/snapshot.rs:159:40: replace && with || in touched
+src/snapshot.rs:159:43: delete ! in touched
+src/snapshot.rs:167:5: replace collect_garbage -> Result<usize, KernelError> with Ok(0)
+src/snapshot.rs:167:5: replace collect_garbage -> Result<usize, KernelError> with Ok(1)
+src/snapshot.rs:168:8: delete ! in collect_garbage
+src/snapshot.rs:179:16: delete ! in collect_garbage
+src/snapshot.rs:181:25: replace += with -= in collect_garbage
+src/snapshot.rs:26:5: replace sha256_hex -> String with "xyzzy".into()
+src/snapshot.rs:26:5: replace sha256_hex -> String with String::new()
+src/snapshot.rs:49:17: replace == with != in walk
+src/snapshot.rs:61:17: replace || with && in walk
+src/snapshot.rs:62:17: replace || with && in walk
+src/snapshot.rs:62:24: replace == with != in walk
+src/snapshot.rs:63:17: replace || with && in walk
+src/snapshot.rs:64:17: replace || with && in walk
+src/snapshot.rs:64:45: replace == with != in walk
+src/snapshot.rs:70:23: replace || with && in walk
+src/snapshot.rs:79:5: replace scan -> Result<ScanOutcome, KernelError> with Ok(Default::default())
+src/snapshot.rs:83:5: replace scan_fenced -> Result<ScanOutcome, KernelError> with Ok(Default::default())
+src/transitions.rs:32:9: replace TaskState::from_name -> Option<Self> with None
+src/transitions.rs:33:13: delete match arm "blocked" in TaskState::from_name
+src/transitions.rs:34:13: delete match arm "ready" in TaskState::from_name
+src/transitions.rs:35:13: delete match arm "offered" in TaskState::from_name
+src/transitions.rs:36:13: delete match arm "taken" in TaskState::from_name
+src/transitions.rs:37:13: delete match arm "handed_in" in TaskState::from_name
+src/transitions.rs:38:13: delete match arm "merging" in TaskState::from_name
+src/transitions.rs:39:13: delete match arm "done" in TaskState::from_name
+src/transitions.rs:40:13: delete match arm "archived" in TaskState::from_name
+src/transitions.rs:41:13: delete match arm "escalated" in TaskState::from_name
+src/transitions.rs:45:40: replace TaskState::is_settled -> bool with false
