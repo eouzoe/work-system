@@ -1388,3 +1388,38 @@ slug = "gen22-plan-entries"
 title = "chore: add gen19 plan entries pr-163/pr-166"
 mode = "cherry"
 source = "xtrsxqvsuquovwkunwtvmpxoqvsuozls"
+
+[[pr]]
+n = 179
+slug = "repo-hygiene-backup-artifacts"
+title = "test(hygiene): forbid backup artifacts in repo (162 impl)"
+mode = "cherry"
+source = "qwwxknzyozyvpowwuprkrwktykqnzuvq"
+
+[[pr]]
+n = 180
+slug = "fault-journal-clippy-fix"
+title = "fix(test): allow dead_code on fault_journal test helper, drop redundant cast"
+mode = "cherry"
+source = "lzzpvxlzyqsoxsluklsoprvwovwvompt"
+
+[[pr]]
+n = 181
+slug = "dst-backend-clippy-clean"
+title = "refactor(test): clippy-clean dst_fault_backend via type alias and iterator loop"
+mode = "cherry"
+source = "ywwptxzslurxqlxsvvvxlyrxmmklpnrm"
+
+[[pr]]
+n = 182
+slug = "batch-sync-before-ack"
+title = "fix(engine): sync whole drained batch before ack (162 crash spec, F1)"
+mode = "cherry"
+source = "xvzzyzpluuoxxwmxwwtszrsuxxrzxtxp"
+
+[[pr]]
+n = 183
+slug = "gen23-plan-entries"
+title = "chore: add gen19 plan entries pr-163/pr-166"
+mode = "cherry"
+source = "kmtvlxxuzrvtwquymwxpqovuvrvylzlo"
