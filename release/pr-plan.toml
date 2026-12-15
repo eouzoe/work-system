@@ -1319,3 +1319,26 @@ slug = "gen20-plan-entries"
 title = "chore: add gen19 plan entries pr-163/pr-166"
 mode = "cherry"
 source = "wosksyylwowpvswzxzxwzpkkzxuqyllk"
+
+[[pr]]
+n = 170
+slug = "contract-first-take-gate"
+title = "feat(gate): contract-first take gate for kernel paths (162 impl-core)"
+mode = "cherry"
+source = "txlznolsuvwrotxtmosykkxlmtlywmvu"
+exception = "Exception: contract-first-take-gate lands as one unit (over the 200-line guide)."
+
+[[pr]]
+n = 171
+slug = "mutants-baseline-gen20-recalibration"
+title = "ci(mutants): recalibrate baseline from gen20 run artifacts (147 entries)"
+mode = "cherry"
+source = "qtmrszousyounurxrsnwmnvyxuqyzwrq"
+exception = "Exception: mutants-baseline-gen20-recalibration lands as one unit (over the 200-line guide)."
+
+[[pr]]
+n = 172
+slug = "gen21-plan-entries"
+title = "chore: add gen19 plan entries pr-163/pr-166"
+mode = "cherry"
+source = "vvprntykvpznxvnosumvwtwosnnytqso"
