@@ -2639,4 +2639,14 @@ mod tests {
         assert_eq!(engine.purify_check("900", "s1"), PurifyVerdict::Pass, "replaced baseline includes post-expire change");
         let _ = std::fs::remove_dir_all(&ws);
     }
+
+    #[test]
+    fn effective_priority_never_demotes_declared() {
+        // 196 §2 定版：老化只能改善、不得降級宣告值；windows=0 恆等宣告。
+        let w = crate::orderdef::AGE_WINDOW_SEQ;
+        assert_eq!(crate::orderdef::effective_priority(crate::orderdef::PriorityClass::P0, 10, 11), crate::orderdef::PriorityClass::P0, "P0 at zero windows stays P0 (clamp regression)");
+        assert_eq!(crate::orderdef::effective_priority(crate::orderdef::PriorityClass::P0, 10, 10 + 5 * w), crate::orderdef::PriorityClass::P0, "aged P0 never demoted");
+        assert_eq!(crate::orderdef::effective_priority(crate::orderdef::PriorityClass::P1, 10, 10 + 5 * w), crate::orderdef::PriorityClass::P1, "aging never creates P0 from P1");
+        assert_eq!(crate::orderdef::effective_priority(crate::orderdef::PriorityClass::P2, 10, 10 + w), crate::orderdef::PriorityClass::P1, "P2 improves one class per window");
+    }
 }

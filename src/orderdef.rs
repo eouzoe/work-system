@@ -373,14 +373,14 @@ pub fn assign_lane(touches: &[String]) -> String {
 /// 任一時刻有效 P0 段數上限（訂單層計數以段為單位，見 170 §3）。
 pub const P0_ACTIVE_QUOTA: usize = 2;
 
-/// 老化：等待窗數把有效類往 P1 拉（上限 P1，永不產生新 P0）。
+/// 老化：等待窗數把有效類往上拉（上限 P1、永不產生新 P0）；effective = min(declared, max(index-windows,1))（196 §2），老化不得降級宣告值。
 pub fn effective_priority(declared: PriorityClass, ready_since_seq: u64, current_seq: u64) -> PriorityClass {
     if ready_since_seq == 0 || current_seq <= ready_since_seq {
         return declared;
     }
     let windows = (current_seq - ready_since_seq) / AGE_WINDOW_SEQ;
     let shifted = declared.index().saturating_sub(windows.min(2) as u8);
-    PriorityClass::from_index(shifted.max(1))
+    PriorityClass::from_index(declared.index().min(shifted.max(1)))
 }
 
 pub fn default_min_execution(kind: Option<&str>) -> f64 {
