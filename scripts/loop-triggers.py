@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""Read-only ops-loop trigger evaluation (169 impl, Phase A).
+"""Read-only ops-loop trigger evaluation (169 impl, Phase A; isolation fix 169 impl-fix).
 
 Reads checkpoint.json + board-snapshot-independent state + dual said.db (mode=ro).
-Writes ONLY state-dir files (loop-baseline.json / loop-triggers.json).
-Never opens orders, never writes board state.
+Said population uses per-project isolation parity with plugin doctor_counts:
+state DB counted in full; legacy (shared) DB counted only for sids already
+classified into this board. Writes ONLY state-dir files
+(loop-baseline.json / loop-triggers.json). Never opens orders, never writes board state.
 """
 import argparse
 import json
@@ -15,7 +17,6 @@ from pathlib import Path
 
 STATE_DB = Path.home() / ".local/state/opencode/work-system/said/work-system-rust-47668915d087.db"
 LEGACY_DB = Path("/home/eouzoe/src/active/cp-lab/docs/said/said.db")
-NONPRODUCT_SESSION_PREFIXES = ("57268244", "ses_d910", "ses_d8a9", "ses_d873", "ses_d870")
 SAID_INCREMENT_THRESHOLD = 50
 TIMEOUT_DAYS = 7
 PRODUCT_UNCLASSIFIED_THRESHOLD = 20
@@ -26,18 +27,26 @@ def state_dir() -> Path:
     return base / "opencode" / "work-system"
 
 
-def said_union() -> dict[str, tuple[str, str]]:
-    rows: dict[str, tuple[str, str]] = {}
-    for db in (STATE_DB, LEGACY_DB):
-        if not db.exists():
+def said_population(classified: set[str]) -> dict[str, set[str]]:
+    # Isolation parity with plugin doctor_counts / board-snapshot.py: state DB
+    # is per-project (count all); legacy DB is shared across projects (count
+    # only sids already classified into this board). Dedup by substr(id,1,8).
+    env_override = os.environ.get("WS_SAID_DB_PATH") or os.environ.get("WS_SAID_DB")
+    state_ids: set[str] = set()
+    legacy_ids: set[str] = set()
+    for db, is_state in ((STATE_DB, True), (LEGACY_DB, False)):
+        path = Path(env_override) if (is_state and env_override) else db
+        if not Path(path).exists():
             continue
-        con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+        con = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
         try:
-            for sid, sess in con.execute("select substr(id,1,8), session from said"):
-                rows.setdefault(sid, (sess or "", ""))
+            for (sid,) in con.execute("select substr(id,1,8) from said"):
+                if not is_state and sid not in classified:
+                    continue
+                (state_ids if is_state else legacy_ids).add(sid)
         finally:
             con.close()
-    return rows
+    return {"union": state_ids | legacy_ids, "state": state_ids, "legacy_included": legacy_ids}
 
 
 def main() -> int:
@@ -56,14 +65,15 @@ def main() -> int:
     debts_open = len([d for d in debts if isinstance(d, dict) and not d.get("settled")])
     publish_state = (((ckpt.get("orders") or {}).get("141") or {}).get("stages") or {}).get("publish", {}).get("state")
 
-    union = said_union()
-    product_unclassified = 0
-    for sid, (sess, _at) in union.items():
-        if sid in classified_map:
-            continue
-        if sess.startswith(NONPRODUCT_SESSION_PREFIXES):
-            continue
-        product_unclassified += 1
+    classified_set = set(classified_map.keys())
+    pop = said_population(classified_set)
+    # Product-domain unclassified under isolation: sids in the isolated
+    # population (state DB in full + legacy DB classified-only) that are not
+    # classified into this board. Legacy contributes 0 by construction; the
+    # legacy term is kept explicit as a consistency check below.
+    product_unclassified = len(pop["union"] - classified_set)
+    state_unclassified = len(pop["state"] - classified_set)
+    legacy_consistent = pop["legacy_included"] <= classified_set
 
     sdir = state_dir()
     sdir.mkdir(parents=True, exist_ok=True)
@@ -117,6 +127,10 @@ def main() -> int:
             "gate_debts_delta_vs_baseline": debts_delta,
             "product_unclassified": product_unclassified,
             "product_threshold": PRODUCT_UNCLASSIFIED_THRESHOLD,
+            "state_unclassified": state_unclassified,
+            "legacy_classified_included": len(pop["legacy_included"]),
+            "legacy_classified_consistent": legacy_consistent,
+            "isolated_total": len(pop["union"]),
         },
     }
     result = {

@@ -12,15 +12,26 @@ DEFAULT_OUT = Path.home() / ".local/state/opencode/work-system/board-snapshot.js
 STALE_SEQ_DELTA = 500
 
 
-def said_counts() -> dict:
+def said_counts(classified: set[str]) -> dict:
+    # Isolation parity with plugin doctor_counts (169 impl-fix): state DB is
+    # per-project (count all); legacy DB is shared across projects (count only
+    # sids already classified into this board). Dedup by substr(id,1,8).
+    import os
+
     ids: set[str] = set()
     sessions: Counter = Counter()
-    for db in (STATE_DB, LEGACY_DB):
-        if not db.exists():
+    env_override = os.environ.get("WS_SAID_DB_PATH") or os.environ.get("WS_SAID_DB")
+    for db, is_state in ((STATE_DB, True), (LEGACY_DB, False)):
+        path = Path(env_override) if (is_state and env_override) else db
+        if not Path(path).exists():
             continue
-        con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+        con = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
         try:
-            for sid, sess in con.execute("select id, session from said"):
+            for sid, sess in con.execute("select substr(id,1,8), session from said"):
+                if not is_state and sid not in classified:
+                    continue
+                if sid in ids:
+                    continue
                 ids.add(sid)
                 sessions[sess or ""] += 1
         finally:
@@ -44,9 +55,11 @@ def main() -> int:
     orders = ckpt.get("orders", {})
     intent = ckpt.get("intent", {}) if isinstance(ckpt.get("intent", {}), dict) else {}
     classified = None
+    classified_set: set[str] = set()
     for key in ("classified", "classified_said", "said_classifications"):
         if isinstance(intent.get(key), (dict, list)):
             classified = len(intent[key])
+            classified_set = set(intent[key].keys()) if isinstance(intent[key], dict) else set(intent[key])
             break
 
     out_path = Path(args.out)
@@ -65,7 +78,7 @@ def main() -> int:
         "said_classified": classified,
         "stale": prev_seq is not None and (seq - prev_seq) > STALE_SEQ_DELTA,
         "prev_seq": prev_seq,
-        **said_counts(),
+        **said_counts(classified_set),
     }
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(json.dumps(snapshot, ensure_ascii=False, indent=1), encoding="utf-8")

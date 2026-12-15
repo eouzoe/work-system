@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
-"""Keyword-subset rotation sampler (169 impl, Phase A).
+"""Keyword-subset rotation sampler (169 impl, Phase A; isolation fix 169 impl-fix).
 
-Extracts saids matching the explicit keyword list from dual said.db (mode=ro),
-ordered by (at, id), and emits the next batch of N (default 39) to
-state/rotation-next.json, advancing the rotation index in
+Extracts saids matching the explicit keyword list from dual said.db (mode=ro)
+under per-project isolation parity with plugin doctor_counts: state DB counted
+in full; legacy (shared) DB counted only for sids already classified into this
+board (checkpoint intent.classified). Ordered by (at, id), emits the next batch
+of N (default 39) to state/rotation-next.json, advancing the rotation index in
 state/rotation-state.json (wraps with epoch+1). Read-only re board.
+--reset-index resets the persisted index to 0 with a trace note and emits nothing.
 """
 import argparse
 import json
@@ -27,16 +30,29 @@ def state_dir() -> Path:
 def main() -> int:
     ap = argparse.ArgumentParser(description="Emit next rotation batch from keyword subset (read-only)")
     ap.add_argument("--count", type=int, default=39)
+    ap.add_argument("--repo", default=str(Path(__file__).resolve().parent.parent))
+    ap.add_argument("--reset-index", action="store_true",
+                    help="reset persisted rotation index to 0 (with trace note); emit no batch")
     args = ap.parse_args()
     count = max(1, args.count)
 
+    ckpt = json.loads((Path(args.repo) / ".work-system-rust" / "checkpoint.json").read_text(encoding="utf-8"))
+    intent = ckpt.get("intent", {}) if isinstance(ckpt.get("intent"), dict) else {}
+    classified_raw = intent.get("classified")
+    classified_set: set[str] = set(classified_raw.keys()) if isinstance(classified_raw, dict) else (
+        set(classified_raw) if isinstance(classified_raw, list) else set())
+
     rows: dict[str, tuple[str, str, str]] = {}
-    for db in (STATE_DB, LEGACY_DB):
-        if not db.exists():
+    env_override = os.environ.get("WS_SAID_DB_PATH") or os.environ.get("WS_SAID_DB")
+    for db, is_state in ((STATE_DB, True), (LEGACY_DB, False)):
+        path = Path(env_override) if (is_state and env_override) else db
+        if not Path(path).exists():
             continue
-        con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+        con = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
         try:
             for sid, sess, at, txt in con.execute("select substr(id,1,8), session, at, text from said"):
+                if not is_state and sid not in classified_set:
+                    continue
                 if any(kw in (txt or "") for kw in KEYWORDS):
                     rows.setdefault(sid, (sess or "", at or "", txt or ""))
         finally:
@@ -56,6 +72,22 @@ def main() -> int:
             pass
 
     total = len(subset)
+    now_iso = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+    if args.reset_index:
+        reset_state = {
+            "next_index": 0,
+            "epoch": 0,
+            "updated_at": now_iso,
+            "subset_total": total,
+            "reset_at": now_iso,
+            "reset_reason": "169 impl-fix: isolation population change; prior Phase A verification consumed 2 batches, index returned to 0",
+            "previous_next_index": state.get("next_index", 0),
+            "previous_epoch": state.get("epoch", 0),
+        }
+        state_path.write_text(json.dumps(reset_state, ensure_ascii=False, indent=1), encoding="utf-8")
+        print(f"rotation index reset to 0 (previous_next_index={state.get('next_index', 0)} epoch={state.get('epoch', 0)} subset_total={total})")
+        print(f"rotation-state.json reset written; reset_at={now_iso}")
+        return 0
     start = int(state.get("next_index", 0)) % max(total, 1) if total else 0
     epoch = int(state.get("epoch", 0))
     batch = subset[start:start + count] if total else []
@@ -67,7 +99,6 @@ def main() -> int:
         epoch += 1
         wrapped = True
 
-    now_iso = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
     payload = {
         "generated_at": now_iso,
         "epoch": epoch,
@@ -81,8 +112,12 @@ def main() -> int:
         ],
     }
     (sdir / "rotation-next.json").write_text(json.dumps(payload, ensure_ascii=False, indent=1), encoding="utf-8")
+    new_state = {"next_index": next_index, "epoch": epoch, "updated_at": now_iso, "subset_total": total}
+    for trace_key in ("reset_at", "reset_reason", "previous_next_index", "previous_epoch"):
+        if trace_key in state:
+            new_state[trace_key] = state[trace_key]
     state_path.write_text(
-        json.dumps({"next_index": next_index, "epoch": epoch, "updated_at": now_iso, "subset_total": total}, ensure_ascii=False, indent=1),
+        json.dumps(new_state, ensure_ascii=False, indent=1),
         encoding="utf-8",
     )
     print(f"rotation epoch={epoch} range=[{start},{end}) returned={len(batch)} subset_total={total} wrapped={wrapped}")
