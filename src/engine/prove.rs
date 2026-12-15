@@ -410,6 +410,7 @@ impl Engine {
                 origin: "visible".to_string(),
                 capture: true,
                 env_fingerprint: Engine::env_fingerprint(),
+                ..Default::default()
             }
         }
         let mut quality = Quality::default();
@@ -524,6 +525,7 @@ impl Engine {
                                 origin: "visible".to_string(),
                                 capture: false,
                                 env_fingerprint: Engine::env_fingerprint(),
+                                ..Default::default()
                             });
                             Ok(())
                         }
@@ -585,13 +587,25 @@ impl Engine {
         dirs
     }
 
+    pub(crate) fn git_head_sha(workspace: &std::path::Path) -> String {
+        std::process::Command::new("git")
+            .arg("-C")
+            .arg(workspace)
+            .args(["rev-parse", "HEAD"])
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+            .unwrap_or_default()
+    }
+
     pub(crate) fn record_quality(
         &mut self,
         order: &str,
         stage: &str,
-        quality: crate::orderdef::Quality,
+        mut quality: crate::orderdef::Quality,
     ) -> Result<Option<String>, KernelError> {
-        let (current, prev, best, conditions, registry, stage_kind, min_execution, impl_fingerprints, waivers, quality_epoch, deliverables_of_task) = {
+        let (current, prev, best, conditions, registry, stage_kind, min_execution, impl_fingerprints, waivers, quality_epoch, deliverables_of_task, propositions) = {
             let board = self.board(order);
             match board.get(stage) {
                 Some(t) => {
@@ -604,11 +618,23 @@ impl Engine {
                         .filter(|s| s.capture && s.origin == "visible" && !s.env_fingerprint.is_empty())
                         .map(|s| s.env_fingerprint.clone())
                         .collect();
-                    (t.quality.clone(), t.prev_quality.clone(), t.best_quality.clone(), t.conditions.clone(), t.metric_dirs.clone(), t.stage_kind.clone(), t.min_execution, impl_fingerprints, waivers, t.quality_epoch, t.deliverables.clone())
+                    (t.quality.clone(), t.prev_quality.clone(), t.best_quality.clone(), t.conditions.clone(), t.metric_dirs.clone(), t.stage_kind.clone(), t.min_execution, impl_fingerprints, waivers, t.quality_epoch, t.deliverables.clone(), t.propositions.clone())
                 }
                 None => return Ok(Some(Refusal::StageMissing { stage: stage.to_string() }.render())),
             }
         };
+        // seal v2：以段宣告的命題填充 stamp 欄位，並綁定 workspace HEAD。
+        {
+            let head_sha = Self::git_head_sha(&self.workspace.clone());
+            for (cid, stamp) in quality.evidence.iter_mut() {
+                if let Some(decl) = propositions.iter().find(|d| d.condition == *cid) {
+                    stamp.domain_coverage = decl.domain.clone();
+                    stamp.falsifiers = decl.falsifiers.clone();
+                    stamp.residual_risk = decl.residual_risk.clone();
+                }
+                stamp.commit_sha = head_sha.clone();
+            }
+        }
         let kind_probe = crate::orderdef::StageFormat { stage_kind: stage_kind.clone(), ..Default::default() };
         let floor = if quality_epoch == 0 {
             0.0
@@ -770,6 +796,7 @@ impl Engine {
                 flaky: t.flaky,
                 expedite: t.expedite,
                 freeze: t.freeze,
+                propositions: t.propositions.clone(),
             }, all_saids)
         };
         if let Some(refusal) = crate::orderdef::decide_verdict_residual(stage, &format) {

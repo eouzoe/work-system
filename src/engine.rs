@@ -1274,6 +1274,7 @@ mod tests {
                 origin: "visible".into(),
                 capture: true,
                 env_fingerprint: String::new(),
+                ..Default::default()
             },
         );
         assert!(engine.record_quality("900", "s1", quality).unwrap().is_none());
@@ -2055,6 +2056,7 @@ mod tests {
                 matrix: vec![crate::orderdef::MatrixCell { id: "m1".into(), env: "local".into(), scenario: "replay".into(), expect: "pass".into(), condition: Some("cv".into()) }],
                 verify_envs: vec![crate::orderdef::EnvDecl { cwd_rel: "elsewhere".into(), engine_dir_rel: "engine2".into(), binary: "just".into() }],
                 waivers: vec![crate::orderdef::Waiver { id: "w-env".into(), scope: "env".into(), reason: "test env waiver".into(), signed_by: "sess-2".into(), at: String::new() }],
+                propositions: vec![crate::orderdef::PropositionDecl { condition: "cv".into(), domain: vec!["m1".into()], falsifiers: vec!["replay diverges".into()], residual_risk: "env waiver residual".into() }],
                 touches: vec!["src/lib.rs".into()],
                 ..Default::default()
             }),
@@ -3070,6 +3072,97 @@ mod tests {
         assert!(boost(&mut engine, "b2", "900", 0).is_none(), "re-boost after expiry allowed");
         let lines = engine.ready_lines("");
         assert!(lines[0].starts_with("900:s1"), "re-boosted seat first again: {lines:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn seal_v2_verdict_gate() {
+        fn setup(tag: &str, with_decl: bool, git: bool) -> (Engine, std::path::PathBuf) {
+            let dir = tmpdir(tag);
+            std::fs::create_dir_all(dir.join("src")).unwrap();
+            std::fs::write(dir.join("src/lib.rs"), "x\n").unwrap();
+            if git {
+                let run = |args: &[&str]| {
+                    let st = std::process::Command::new("git").arg("-C").arg(&dir).args(args).status().expect("git");
+                    assert!(st.success(), "git {args:?}");
+                };
+                run(&["init", "-q"]);
+                run(&["add", "."]);
+                run(&["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "init"]);
+            }
+            let mut engine = Engine::open_no_sync(&dir.join(".work-system-rust"), 1_000_000_000).unwrap();
+            let ex = || crate::orderdef::ConditionDef { id: "cv".into(), kind: crate::orderdef::ConditionKind::Example { run: "true".into() } };
+            let mut plan_cmd = PlanCmd {
+                stage: "verdict".into(),
+                line: "feature".into(),
+                run: "true".into(),
+                outcome: "verify".into(),
+                conditions: vec![ex(), crate::orderdef::ConditionDef { id: "c-res".into(), kind: crate::orderdef::ConditionKind::Manual { why: "殘餘風險對照 m1 矩陣格".into() } }],
+                deliverables: vec![crate::orderdef::Deliverable { path: "src/lib.rs".into(), conditions: vec!["cv".into(), "c-res".into()] }],
+                change_defs: vec![crate::orderdef::ChangeDef { title: "對帳".into(), conditions: vec!["cv".into()] }],
+                stage_kind: Some("verdict".into()),
+                matrix: vec![crate::orderdef::MatrixCell { id: "m1".into(), env: "local".into(), scenario: "replay".into(), expect: "pass".into(), condition: Some("cv".into()) }],
+                verify_envs: vec![crate::orderdef::EnvDecl { cwd_rel: "elsewhere".into(), engine_dir_rel: "engine2".into(), binary: "just".into() }],
+                waivers: vec![crate::orderdef::Waiver { id: "w-env".into(), scope: "env".into(), reason: "test env waiver".into(), signed_by: "sess-2".into(), at: String::new() }],
+                touches: vec!["src/lib.rs".into()],
+                propositions: if with_decl {
+                    vec![crate::orderdef::PropositionDecl { condition: "cv".into(), domain: vec!["m1".into()], falsifiers: vec!["replay diverges".into()], residual_risk: "env waiver residual".into() }]
+                } else {
+                    Vec::new()
+                },
+                ..Default::default()
+            };
+            plan_cmd.needs = Vec::new();
+            let r = engine.send(Job { command_id: "p-v".into(), order: "900".into(), command: Command::Plan(plan_cmd) }).unwrap();
+            assert!(r.is_none(), "verdict plan admitted: {r:?}");
+            (engine, dir)
+        }
+        fn prove_verdict(engine: &mut Engine) {
+            let offer = Job { command_id: "o-v".into(), order: "900".into(), command: Command::Offer(OfferCmd { stage: "verdict".into(), session: "sess-2".into(), pubkey: String::new(), sig: String::new(), intent: None }) };
+            assert!(engine.send(offer).unwrap().is_none());
+            let seed = engine.session_seed("sess-2").expect("judge seed");
+            let mut take_cmd = Command::Take(TakeCmd { stage: "verdict".into(), session: "sess-2".into(), attempt: 1, pubkey: String::new(), sig: String::new() });
+            apply_command_signature(&seed, "t-v", "900", &mut take_cmd);
+            let r = engine.send(Job { command_id: "t-v".into(), order: "900".into(), command: take_cmd }).unwrap();
+            assert!(r.is_none(), "judge takes verdict: {r:?}");
+            let r = engine.prove_and_done("900", "verdict").unwrap();
+            assert!(r.is_none(), "verdict proves: {r:?}");
+        }
+        // 無宣告：accept 須以 residual_risk 缺失被拒。
+        let (mut engine, dir) = setup("seal-nodecl", false, false);
+        prove_verdict(&mut engine);
+        let refused = engine.settle_as("900", "verdict", "sess-1").unwrap().expect("seal-less verdict refused");
+        assert!(refused.contains("residual_risk"), "residual named: {refused}");
+        let _ = std::fs::remove_dir_all(&dir);
+        // 完備宣告：accept 通過（補 feedback 宣告後歸檔）。
+        let (mut engine, dir) = setup("seal-decl", true, false);
+        prove_verdict(&mut engine);
+        {
+            let state = engine.order_state("900");
+            state.stages.get_mut("verdict").unwrap().feedback_refs = vec!["none:no derived gaps".into()];
+            state.version += 1;
+        }
+        let archived = engine.settle_as("900", "verdict", "sess-1").unwrap();
+        assert!(archived.is_none(), "sealed verdict settles: {archived:?}");
+        assert!(engine.board("900")["verdict"].state.is_settled());
+        let _ = std::fs::remove_dir_all(&dir);
+        // commit_sha 綁定：竄改 stamp sha 後 accept 以過期拒絕。
+        let (mut engine, dir) = setup("seal-sha", true, true);
+        prove_verdict(&mut engine);
+        let stamp = engine.board("900")["verdict"].quality.as_ref().and_then(|q| q.evidence.get("cv")).expect("cv stamp").clone();
+        assert!(!stamp.commit_sha.is_empty(), "git workspace head bound at prove");
+        assert_eq!(stamp.residual_risk, "env waiver residual");
+        {
+            let mut resigned = engine.board("900")["verdict"].quality.clone().expect("quality present");
+            resigned.evidence.get_mut("cv").unwrap().commit_sha = "0000deadbeef".into();
+            let sig = engine.quality_signature("900", "verdict", resigned.seq, &resigned).expect("signing key");
+            resigned.sig = sig;
+            let state = engine.order_state("900");
+            *state.stages.get_mut("verdict").unwrap().quality.as_mut().unwrap() = resigned;
+            state.version += 1;
+        }
+        let expired = engine.settle_as("900", "verdict", "sess-1").unwrap().expect("expired seal refused");
+        assert!(expired.contains("已過期"), "expiry named: {expired}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

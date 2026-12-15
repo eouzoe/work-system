@@ -80,6 +80,8 @@ pub struct WireInput {
     pub freeze: bool,
     #[serde(default, skip_serializing_if = "is_zero_u64")]
     pub expiry_seq: u64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub propositions: Vec<crate::orderdef::PropositionDecl>,
 }
 
 fn is_zero_u64(v: &u64) -> bool {
@@ -118,6 +120,7 @@ pub struct PlanCmd {
     pub flaky: bool,
     pub expedite: bool,
     pub freeze: bool,
+    pub propositions: Vec<crate::orderdef::PropositionDecl>,
 }
 
 #[derive(Clone, Debug)]
@@ -399,6 +402,7 @@ impl Command {
                 wire.flaky = c.flaky;
                 wire.expedite = c.expedite;
                 wire.freeze = c.freeze;
+                wire.propositions = c.propositions.clone();
             }
             Command::Intent(c) => wire.intent_event = Some((*c.event).clone()),
             Command::Accept(c) => {
@@ -497,6 +501,7 @@ impl Command {
                 flaky: wire.flaky,
                 expedite: wire.expedite,
                 freeze: wire.freeze,
+                propositions: wire.propositions,
             }),
             "IntentEvent" => Command::Intent(IntentCmd { event: Box::new(wire.intent_event?) }),
             "OfferStage" => Command::Offer(OfferCmd { stage: wire.stage, session: wire.session, pubkey: wire.pubkey, sig: String::new(), intent: None }),

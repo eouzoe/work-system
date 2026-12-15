@@ -169,6 +169,21 @@ pub struct StageFormat {
     pub expedite: bool,
     #[serde(default, skip_serializing_if = "is_false")]
     pub freeze: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub propositions: Vec<PropositionDecl>,
+}
+
+/// 命題密封宣告（seal v2）：by condition 宣告覆蓋域、證偽方式與殘餘風險（verdict 段必填）。
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct PropositionDecl {
+    #[serde(default)]
+    pub condition: String,
+    #[serde(default)]
+    pub domain: Vec<String>,
+    #[serde(default)]
+    pub falsifiers: Vec<String>,
+    #[serde(default)]
+    pub residual_risk: String,
 }
 
 pub fn is_zero_u8(v: &u8) -> bool {
@@ -495,6 +510,29 @@ pub fn sort_ready_rows(rows: &mut [ReadyRow]) {
     });
 }
 
+/// seal v2（verdict 段, epoch>=1）：執行型 stamp 須帶 domain_coverage 與 residual_risk；
+/// commit_sha 綁定與現行 HEAD 不符時視為已過期。回傳理由清單（空 = 通過）。
+pub fn seal_v2_refusals(stage: &str, format: &StageFormat, quality: &Quality, current_sha: &str) -> Vec<String> {
+    if format.quality_epoch == 0 || effective_stage_kind(stage, format).as_deref() != Some("verdict") {
+        return Vec::new();
+    }
+    let mut reasons: Vec<String> = Vec::new();
+    for cid in &quality.passed {
+        if let Some(stamp) = quality.evidence.get(cid) {
+            if stamp.residual_risk.trim().is_empty() {
+                reasons.push(format!("條件 {cid} 缺 residual_risk（命題密封必填）"));
+            }
+            if stamp.domain_coverage.is_empty() {
+                reasons.push(format!("條件 {cid} 缺 domain_coverage"));
+            }
+            if !stamp.commit_sha.is_empty() && !current_sha.is_empty() && stamp.commit_sha != current_sha {
+                reasons.push(format!("條件 {cid} seal 已過期（commit_sha 不符）"));
+            }
+        }
+    }
+    reasons
+}
+
 pub fn default_min_execution(kind: Option<&str>) -> f64 {
     match kind {
         Some("impl") => 0.5,
@@ -739,6 +777,14 @@ pub struct EvidenceStamp {
     pub capture: bool,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub env_fingerprint: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub domain_coverage: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub falsifiers: Vec<String>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub residual_risk: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub commit_sha: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

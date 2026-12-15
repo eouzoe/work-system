@@ -104,6 +104,8 @@ pub struct Task {
     pub boost_expiry_seq: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub boost_from: Option<crate::orderdef::PriorityClass>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub propositions: Vec<crate::orderdef::PropositionDecl>,
 }
 
 impl Task {
@@ -153,6 +155,7 @@ impl Task {
             freeze: false,
             boost_expiry_seq: 0,
             boost_from: None,
+            propositions: Vec::new(),
         }
     }
     pub fn tries(&self) -> u32 {

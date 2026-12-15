@@ -1056,11 +1056,11 @@ impl Engine {
         }
         if matches!(job.command, Command::Accept(_)) {
             let stage = job.command.stage().to_string();
-            let (prev, current, best, conditions, registry) = {
+            let (prev, current, best, conditions, registry, stage_kind_s, quality_epoch_s) = {
                 let board = self.board(&job.order);
                 match board.get(&stage) {
-                    Some(t) => (t.prev_quality.clone(), t.quality.clone(), t.best_quality.clone(), t.conditions.clone(), t.metric_dirs.clone()),
-                    None => (None, None, None, Vec::new(), BTreeMap::new()),
+                    Some(t) => (t.prev_quality.clone(), t.quality.clone(), t.best_quality.clone(), t.conditions.clone(), t.metric_dirs.clone(), t.stage_kind.clone(), t.quality_epoch),
+                    None => (None, None, None, Vec::new(), BTreeMap::new(), None, 0),
                 }
             };
             if let Some(cur_q) = &current
@@ -1085,6 +1085,15 @@ impl Engine {
                         stage: stage.clone(),
                         reasons: violations.iter().map(|v| v.render()).collect::<Vec<_>>().join("；"),
                     };
+                    let rendered = refusal.render();
+                    let state = self.order_state(&job.order);
+                    state.dedup.insert(job.command_id.clone(), DedupEntry { outcome: Some(rendered.clone()), stage: Some(job.command.stage().to_string()) });
+                    return Ok(Some(rendered));
+                }
+                let probe = crate::orderdef::StageFormat { stage_kind: stage_kind_s.clone(), quality_epoch: quality_epoch_s, ..Default::default() };
+                let seal_reasons = crate::orderdef::seal_v2_refusals(&stage, &probe, cur_q, &Self::git_head_sha(&self.workspace.clone()));
+                if !seal_reasons.is_empty() {
+                    let refusal = Refusal::VerdictResidual { stage: stage.clone(), reasons: seal_reasons.join("；") };
                     let rendered = refusal.render();
                     let state = self.order_state(&job.order);
                     state.dedup.insert(job.command_id.clone(), DedupEntry { outcome: Some(rendered.clone()), stage: Some(job.command.stage().to_string()) });
