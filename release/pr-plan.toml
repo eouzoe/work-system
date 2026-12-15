@@ -1305,3 +1305,17 @@ slug = "gen19-plan-entries"
 title = "chore: add gen19 plan entries pr-163/pr-166"
 mode = "cherry"
 source = "zlynynmsqpqpwumqxvpwryktluzxoppm"
+
+[[pr]]
+n = 168
+slug = "actor-read-api-test-sync"
+title = "fix(actor): sync integration tests to Result read API"
+mode = "cherry"
+source = "krkrqrvwosmtmmqmtnqyuvpoouuxvuus"
+
+[[pr]]
+n = 169
+slug = "gen20-plan-entries"
+title = "chore: add gen19 plan entries pr-163/pr-166"
+mode = "cherry"
+source = "wosksyylwowpvswzxzxwzpkkzxuqyllk"
