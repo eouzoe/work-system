@@ -8,12 +8,12 @@ description = "Work system kernel test version: single binary, kernel-first"
 [dependencies]
 clap = { version = "4", features = ["derive"] }
 ed25519-dalek = "3.0.0"
-getrandom = "0.3"
+getrandom = "0.4"
 hmac = "0.13"
 ignore = "0.4"
 libc = "0.2"
 regex = "1"
-rmcp = { version = "3.14", features = ["server", "macros", "transport-io"] }
+rmcp = { version = "3.15", features = ["server", "macros", "transport-io"] }
 schemars = { version = "1", features = ["derive"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value"] }

@@ -55,7 +55,7 @@ jobs:
   formal-check:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
   rust:
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -170,7 +170,7 @@ jobs:
   formal:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
       - name: Formal spec lint
         run: |
           true
@@ -294,7 +294,7 @@ class TestRealVerifyYmlMaterialization(unittest.TestCase):
             M.tier_transform(tmp, split_formal=True)
             out = (tmp / ".github/workflows/verify.yml").read_text(encoding="utf-8")
         self.assertNotIn("checkout@v4", out)
-        self.assertIn("actions/checkout@v6", out)
+        self.assertIn("actions/checkout@v7", out)
         self.assertEqual(on_block(out).rstrip("\n"), M.TIERED_ON.removesuffix("\npermissions:").rstrip("\n"))
         checks = {
             "formal-check": ("15", M.DEVPLUS), "rust": ("60", None), "audit": ("30", M.DEVPLUS),

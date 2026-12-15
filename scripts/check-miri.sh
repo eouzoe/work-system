@@ -6,7 +6,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 
-TOOLCHAIN="nightly-2026-12-12"
+TOOLCHAIN="nightly-2026-12-15"
 
 # First run builds Miri's custom libstd sysroot for this exact toolchain.
 rustup run "$TOOLCHAIN" cargo miri setup

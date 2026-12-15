@@ -33,7 +33,7 @@ jobs:
       contents: read
       checks: write
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
       - uses: rustsec/audit-check@v2
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
@@ -42,7 +42,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
         with:
           components: clippy, rustfmt
@@ -63,8 +63,8 @@ jobs:
     if: github.event_name == 'pull_request' || github.ref_name == 'dev' || github.ref_name == 'nightly' || github.ref_name == 'main'
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "21"
@@ -124,8 +124,8 @@ jobs:
     if: github.ref_name == 'nightly' || github.ref_name == 'main' || (github.event_name == 'pull_request' && (github.base_ref == 'nightly' || github.base_ref == 'main'))
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "21"
@@ -147,8 +147,8 @@ jobs:
     if: github.ref_name == 'nightly' || github.ref_name == 'main' || (github.event_name == 'pull_request' && (github.base_ref == 'nightly' || github.base_ref == 'main'))
     timeout-minutes: 120
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "21"
@@ -170,8 +170,8 @@ jobs:
     if: github.ref_name == 'nightly' || github.ref_name == 'main' || (github.event_name == 'pull_request' && (github.base_ref == 'nightly' || github.base_ref == 'main'))
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "21"
@@ -193,8 +193,8 @@ jobs:
     if: github.ref_name == 'nightly' || github.ref_name == 'main' || (github.event_name == 'pull_request' && (github.base_ref == 'nightly' || github.base_ref == 'main'))
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "21"
@@ -216,8 +216,8 @@ jobs:
     if: github.ref_name == 'nightly' || github.ref_name == 'main' || (github.event_name == 'pull_request' && (github.base_ref == 'nightly' || github.base_ref == 'main'))
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "21"
@@ -239,8 +239,8 @@ jobs:
     if: github.ref_name == 'nightly' || github.ref_name == 'main' || (github.event_name == 'pull_request' && (github.base_ref == 'nightly' || github.base_ref == 'main'))
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "21"
@@ -262,8 +262,8 @@ jobs:
     if: github.ref_name == 'nightly' || github.ref_name == 'main' || (github.event_name == 'pull_request' && (github.base_ref == 'nightly' || github.base_ref == 'main'))
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "21"
@@ -285,8 +285,8 @@ jobs:
     if: github.ref_name == 'nightly' || github.ref_name == 'main' || (github.event_name == 'pull_request' && (github.base_ref == 'nightly' || github.base_ref == 'main'))
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "21"
@@ -308,8 +308,8 @@ jobs:
     if: github.ref_name == 'nightly' || github.ref_name == 'main' || (github.event_name == 'pull_request' && (github.base_ref == 'nightly' || github.base_ref == 'main'))
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "21"
@@ -332,12 +332,12 @@ jobs:
     if: github.ref_name == 'nightly' || github.ref_name == 'main' || (github.event_name == 'pull_request' && (github.base_ref == 'nightly' || github.base_ref == 'main'))
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
       - name: Download pinned Verus
         run: |
           set -eu
-          curl -fsSL -o verus.zip "https://github.com/verus-lang/verus/releases/download/release/0.2026.12.06.d8ac11a/verus-0.2026.12.06.d8ac11a-x86-linux.zip"
-          echo "48b15010f46aa5a8f9bf3452dd8729643db2b99bd536dc74367310e15a156d0e  verus.zip" | sha256sum -c -
+          curl -fsSL -o verus.zip "https://github.com/verus-lang/verus/releases/download/release/0.2026.12.13.c2ee748/verus-0.2026.12.13.c2ee748-x86-linux.zip"
+          echo "89abcab3d7c28414c3f6b8a438e67a5d1f45d4432e67a6f565130be60d76e865  verus.zip" | sha256sum -c -
           unzip -q verus.zip -d verus-dist
           VERUS_BIN="$(find verus-dist -name verus -type f | head -n 1)"
           test -n "$VERUS_BIN"
@@ -359,7 +359,7 @@ jobs:
     if: github.ref_name == 'nightly' || github.ref_name == 'main' || (github.event_name == 'pull_request' && (github.base_ref == 'nightly' || github.base_ref == 'main'))
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
       - name: Install Kani
         run: cargo install --locked kani-verifier --version 0.68.0
@@ -372,14 +372,14 @@ jobs:
     if: github.ref_name == 'nightly' || github.ref_name == 'main' || (github.event_name == 'pull_request' && (github.base_ref == 'nightly' || github.base_ref == 'main'))
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
       - name: Install the date-pinned nightly with Miri
         run: |
           set -eu
-          rustup toolchain install nightly-2026-12-12 --component miri,rust-src --profile minimal
-          rustup run nightly-2026-12-12 cargo miri --version
-      - run: rustup run nightly-2026-12-12 cargo miri setup
+          rustup toolchain install nightly-2026-12-15 --component miri,rust-src --profile minimal
+          rustup run nightly-2026-12-15 cargo miri --version
+      - run: rustup run nightly-2026-12-15 cargo miri setup
       - run: sh scripts/check-miri.sh
 
   mutants:
@@ -391,7 +391,7 @@ jobs:
       matrix:
         shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
@@ -424,7 +424,7 @@ jobs:
             exit 1
           fi
           echo "ratchet ok: no new survivors beyond baselines/mutants-baseline.txt"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: mutants.out.shard${{ matrix.shard }}
@@ -435,7 +435,7 @@ jobs:
     if: github.event_name == 'pull_request' || github.ref_name == 'dev' || github.ref_name == 'nightly' || github.ref_name == 'main'
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
       - name: Build and test a clean copy in its own target dir
         run: |
@@ -457,7 +457,7 @@ jobs:
       id-token: write
       attestations: write
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
@@ -721,6 +721,7 @@ jobs:
       - name: Trivy scan (release phase)
         uses: aquasecurity/trivy-action@v0.36.0
         with:
+          version: v0.77.0
           scan-type: fs
           scan-ref: .
           format: json
@@ -735,7 +736,7 @@ jobs:
             dist/work-system-rust
             dist/sbom.spdx.json
             dist/sbom.cdx.json
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: release-supply-chain-${{ github.ref_name }}
           path: dist/
