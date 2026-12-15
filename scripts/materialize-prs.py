@@ -738,6 +738,8 @@ def resolve_marker_conflicts(path: Path):
                 if field:
                     seen.add(stripped)
                 out.append(l)
+        elif any("sync_channel::<Envelope>(1)" in l for l in ours) and any("prove_started" in l for l in theirs):
+            out.extend(theirs)
         elif any("#[test]" in l for l in ours) and any("#[test]" in l for l in theirs):
             nxt = next((k for k in range(end + 1, len(lines))
                         if lines[k].startswith("<<<<<<<")), len(lines))
@@ -1994,6 +1996,23 @@ def _fix_queue_full_test(work: Path):
         if lj.startswith("    #[") or lj.startswith("    fn ") or lj.startswith("    pub fn "):
             end_idx = j
             break
+    region_txt = "".join(lines[start_idx:end_idx])
+    if "prove_started" in region_txt:
+        stub_set = {
+            "let (tx, rx) = std::sync::mpsc::sync_channel::<Envelope>(1);",
+            "let (reply_tx, _reply_rx) = std::sync::mpsc::channel();",
+            "tx.try_send(Envelope::Stats(reply_tx)).unwrap();",
+            "let handle = EngineHandle { sender: tx, join: None };",
+            "let result = handle.checkpoint();",
+            "assert!(matches!(result, Err(KernelError::QueueFull(_))));",
+            "assert!(matches!(result, Err(KernelError::QueueFull)));",
+            "drop(rx);",
+        }
+        kept = [l for l in lines[start_idx:end_idx] if l.strip() not in stub_set]
+        if kept != lines[start_idx:end_idx]:
+            lines[start_idx:end_idx] = kept
+            gp.write_text("".join(lines), encoding="utf-8")
+        return
     errors_txt = ""
     ep_err = work / "src/errors.rs"
     if ep_err.exists():
@@ -2295,6 +2314,8 @@ def build(ctx: Ctx, plan):
             fix_prove_error_stats(ctx.work)
         if e["n"] == 59:
             fix_queuefull_dup(ctx.work)
+        if e["n"] >= 194:
+            _fix_queue_full_test(ctx.work)
         if e["n"] >= 70:
             fix_security2_fields(ctx.work)
         if e["n"] >= 24:

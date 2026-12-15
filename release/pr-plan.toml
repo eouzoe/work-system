@@ -1488,3 +1488,33 @@ slug = "rotation-era-bucket-whitelist"
 title = "fix(scripts): g1 era-bucket whitelist for rotation + trigger counts (169 impl-fix2)"
 mode = "cherry"
 source = "llzzkuoqouzztlkumosurvxvpywwurlo"
+
+[[pr]]
+n = 193
+slug = "supply-chain-release-job"
+title = "feat(ci): supply-chain release job — dual SBOM, reproducible double-build, L2 provenance (172 impl)"
+mode = "cherry"
+source = "ryvrvouvuxkzookzyzquwznxlrywmxws"
+exception = "Exception: supply-chain-release-job lands as one unit (over the 200-line guide)."
+
+[[pr]]
+n = 194
+slug = "de-flake-queue-sandbox"
+title = "fix(test): de-flake queue-full sync and sandbox escape path (161 impl-ci expedite)"
+mode = "cherry"
+source = "urrvnxnkmnssqqlouuvkkzwuulmrwlok"
+
+[[pr]]
+n = 195
+slug = "mutants-baseline-gen24-recalibration"
+title = "ci(mutants): recalibrate baseline from gen24 run artifacts (997 entries)"
+mode = "cherry"
+source = "xmqtupyqoukonmvkppmrsrwxozzpxzmz"
+exception = "Exception: mutants-baseline-gen24-recalibration lands as one unit (over the 200-line guide)."
+
+[[pr]]
+n = 196
+slug = "gen25-plan-entries"
+title = "chore: add gen19 plan entries pr-163/pr-166"
+mode = "cherry"
+source = "sprnurlrxrywytwmnuouyxslzrxntyvz"
