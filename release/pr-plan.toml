@@ -1518,3 +1518,47 @@ slug = "gen25-plan-entries"
 title = "chore: add gen19 plan entries pr-163/pr-166"
 mode = "cherry"
 source = "sprnurlrxrywytwmnuouyxslzrxntyvz"
+
+[[pr]]
+n = 197
+slug = "nightly-ci-failure-surface"
+title = "feat(scripts): nightly CI failure surface joins loop-triggers event (169 impl-fix)"
+mode = "cherry"
+source = "qqpyvmlpukwyxtstpzovszypsrrussxx"
+
+[[pr]]
+n = 198
+allow_empty = true
+slug = "nightly-green-check"
+title = "build(ci): nightly green check for freeze prove gate (141 freeze25)"
+mode = "cherry"
+source = "lpnmtoqlsvxnwvspnunkqovtwvrqooxn"
+
+[[pr]]
+n = 199
+slug = "queue-full-resolver-fix"
+title = "fix(scripts): resolve queue_full stub cherry-pick hybrid (141 freeze25)"
+mode = "cherry"
+source = "vsvqpxnwrntnplzysvppnkmsrrnovzut"
+
+[[pr]]
+n = 200
+slug = "gate-mutant-kill-tests"
+title = "test(gate): kill accept-archive, fold retract, and proof-done guard mutants (141 freeze25)"
+mode = "cherry"
+source = "qkqxptyvyvsmmqxnyrqruxsqwtrpkrry"
+
+[[pr]]
+n = 201
+slug = "mutants-drop-killed-gate"
+title = "ci(mutants): drop killed gate mutants from gen24 baseline (141 freeze25)"
+mode = "cherry"
+source = "rntxtolppmyqwrmxnskqlwmzwxquyqzn"
+exception = "Exception: mutants-drop-killed-gate lands as one unit (over the 200-line guide)."
+
+[[pr]]
+n = 202
+slug = "gen25-plan-entries-2"
+title = "chore: add gen19 plan entries pr-163/pr-166"
+mode = "cherry"
+source = "lkwykmzsvpouqlqnquzlyrzssskluxmt"
