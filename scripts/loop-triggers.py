@@ -18,18 +18,24 @@ gh failure is an explicit SKIP (never silently ok). Ordering (pr-197):
 loop-triggers.json is written+fsynced BEFORE the CI baseline advances, so a
 crash between the two duplicates the event on the next run instead of
 losing it; non-failure conclusions advance the baseline without triggering,
-recorded as disposition in the event detail. Escalations (169 impl-fix):
-ci-recurrence (consecutive nightly failure streak >= 2 within the last 10
-completed runs, count persisted as ci_recurrence_count, reset by a
-non-failure latest run) and recurring-unhandled:<name> (same trigger hit on
-consecutive evaluations with no baseline advance) surface as top-level
-`escalations` entries plus ESCALATION stdout lines; gh unavailable skips
-the CI recurrence surface explicitly without touching its stored count.
+recorded as disposition in the event detail. Escalations (169 impl-fix;
+formula form): candidates (ci-recurrence streak within the last 10 completed
+runs, count persisted as ci_recurrence_count and reset by a non-failure
+latest run; recurring-unhandled:<name> = same trigger hit on consecutive
+evaluations with no baseline advance) are scored
+esc = severity * (1 + ln(1+n)) * (1 + min(age_days,7)/7) per SEVERITY_BY_CLASS
+(timeout surface severity 2, other recurring surfaces 1); esc>=4 emits a
+warn (expedite candidate) entry, esc>=6 a critical (same-round
+mechanism/P0) entry, below warn produces no entry. age_days derives from
+the ci_recurrence_first_seen timestamp when recorded, else seq difference
+/500 as an approximation (age_source noted). gh unavailable skips the CI
+recurrence surface explicitly without touching its stored count.
 Writes ONLY state-dir files (loop-baseline.json / loop-triggers.json).
 Never opens orders, never writes board state.
 """
 import argparse
 import json
+import math
 import os
 import sqlite3
 import subprocess
@@ -62,6 +68,58 @@ is_whitelisted = rotation_list.is_whitelisted
 is_era_only = rotation_list.is_era_only
 CI_NIGHTLY_REPO = "eouzoe/work-system-ts"
 CI_NIGHTLY_BRANCH = "nightly"
+SEVERITY_BY_CLASS = {
+    "ci-recurrence": 3,
+    "isolation-leak": 3,
+    "lost-commit": 3,
+    "claim-without-evidence": 2,
+    "purify-collision": 2,
+    "recurring-unhandled": 1,
+}
+
+
+def severity_for_class(cls: str) -> int:
+    if cls == "recurring-unhandled:timeout":
+        return 2
+    if cls.startswith("recurring-unhandled"):
+        return 1
+    return SEVERITY_BY_CLASS.get(cls, 1)
+
+
+def escalation_score(severity: int, n: int, age_days: float) -> float:
+    return severity * (1 + math.log(1 + max(n, 0))) * (1 + min(max(age_days, 0.0), 7) / 7)
+
+
+def escalation_level(esc: float) -> str | None:
+    if esc >= 6:
+        return "critical"
+    if esc >= 4:
+        return "warn"
+    return None
+
+
+def suggested_action_for_level(level: str | None) -> str:
+    return {"warn": "expedite candidate",
+            "critical": "same-round mechanism/P0"}.get(level or "", "")
+
+
+def _escalation_entry(cls, n, age_days, age_source, extra=None):
+    if n is None or n < 1:
+        return None
+    severity = severity_for_class(cls)
+    esc = escalation_score(severity, n, age_days)
+    level = escalation_level(esc)
+    if level is None:
+        return None
+    entry = {
+        "class": cls, "severity": severity, "n": n, "count": n,
+        "age_days": round(float(age_days), 4), "age_source": age_source,
+        "esc": round(esc, 4), "level": level,
+        "suggested_action": suggested_action_for_level(level),
+    }
+    if extra:
+        entry.update(extra)
+    return entry
 
 
 def state_dir() -> Path:
@@ -225,6 +283,32 @@ def main() -> int:
             else:
                 break
         ci_recurrence_count = len(ci_streak_run_ids)
+    prev_ci_recurrence_count = baseline.get("ci_recurrence_count") if isinstance(baseline.get("ci_recurrence_count"), int) else 0
+    ci_first_seen = baseline.get("ci_recurrence_first_seen") if isinstance(baseline.get("ci_recurrence_first_seen"), dict) else None
+    ci_age_days = 0.0
+    ci_age_source = "unavailable"
+    if ci_recurrence_count is not None:
+        if ci_recurrence_count == 0:
+            ci_first_seen = None
+        elif not prev_ci_recurrence_count or ci_first_seen is None:
+            ci_first_seen = {
+                "run_id": ci_streak_run_ids[-1] if ci_streak_run_ids else None,
+                "seq": seq,
+                "at": now.isoformat().replace("+00:00", "Z"),
+            }
+        if ci_first_seen:
+            parsed = None
+            if ci_first_seen.get("at"):
+                try:
+                    parsed = datetime.fromisoformat(str(ci_first_seen["at"]).replace("Z", "+00:00"))
+                except ValueError:
+                    parsed = None
+            if parsed is not None:
+                ci_age_days = max(0.0, (now - parsed).total_seconds() / 86400)
+                ci_age_source = "first_seen_at"
+            elif isinstance(ci_first_seen.get("seq"), int):
+                ci_age_days = max(0, (seq - ci_first_seen["seq"]) / 500)
+                ci_age_source = "seq_diff_approx"
     baseline_ci = baseline.get("ci_nightly_baseline") if isinstance(baseline.get("ci_nightly_baseline"), dict) else None
     baseline_ci_run_id = baseline_ci.get("run_id") if baseline_ci else None
     if ci_latest is None:
@@ -266,16 +350,15 @@ def main() -> int:
     # on surface as first-class entries, not just another red trigger line.
     escalations: list[dict] = []
     if (ci_latest is not None and baseline_origin != "created"
-            and baseline_ci_run_id != ci_latest["run_id"]
-            and ci_recurrence_count is not None and ci_recurrence_count >= 2):
-        escalations.append({
-            "class": "ci-recurrence",
-            "count": ci_recurrence_count,
+            and baseline_ci_run_id != ci_latest["run_id"] and ci_recurrence_count):
+        entry = _escalation_entry("ci-recurrence", ci_recurrence_count, ci_age_days, ci_age_source, {
             "first_seen_run": ci_streak_run_ids[-1],
-            "first_seen_seq": None,
+            "first_seen_seq": (ci_first_seen or {}).get("seq"),
             "failure_run_ids": ci_streak_run_ids,
             "window_failure_run_ids": ci_window_failure_run_ids,
         })
+        if entry is not None:
+            escalations.append(entry)
 
     triggers = {
         "freeze": {"hit": publish_state == "archived", "detail": f"141 publish state={publish_state}"},
@@ -322,12 +405,12 @@ def main() -> int:
         new_streaks[name] = count
         new_since[name] = int(since_prev[name]) if count > 1 and name in since_prev else seq
         if prev_hits.get(name) and not baseline_advanced:
-            escalations.append({
-                "class": f"recurring-unhandled:{name}",
-                "count": count,
-                "first_seen_run": None,
-                "first_seen_seq": new_since[name],
-            })
+            entry = _escalation_entry(
+                f"recurring-unhandled:{name}", count,
+                max(0, (seq - new_since[name]) / 500), "seq_diff_approx",
+                {"first_seen_run": None, "first_seen_seq": new_since[name]})
+            if entry is not None:
+                escalations.append(entry)
 
     result = {
         "evaluated_at": now.isoformat().replace("+00:00", "Z"),
@@ -343,6 +426,10 @@ def main() -> int:
         baseline["ci_nightly_baseline"] = pending_ci_baseline
     if ci_recurrence_count is not None:
         baseline["ci_recurrence_count"] = ci_recurrence_count
+        if ci_first_seen is None:
+            baseline.pop("ci_recurrence_first_seen", None)
+        else:
+            baseline["ci_recurrence_first_seen"] = ci_first_seen
     baseline["trigger_hits_prev"] = cur_hits
     baseline["trigger_hit_streaks"] = new_streaks
     baseline["trigger_streak_since_seq"] = new_since
@@ -350,8 +437,10 @@ def main() -> int:
     for name, t in triggers.items():
         print(f"{name}: {'TRIGGERED' if t['hit'] else 'ok'} {t}")
     for esc in escalations:
-        print(f"ESCALATION class={esc['class']} count={esc['count']} "
-              f"first_seen_run={esc.get('first_seen_run')} first_seen_seq={esc.get('first_seen_seq')}")
+        print(f"ESCALATION class={esc['class']} level={esc.get('level')} esc={esc.get('esc')} "
+              f"severity={esc.get('severity')} n={esc.get('n')} age_days={esc.get('age_days')} "
+              f"count={esc['count']} first_seen_run={esc.get('first_seen_run')} "
+              f"first_seen_seq={esc.get('first_seen_seq')} action={esc.get('suggested_action')}")
     if ci_detail.get("skipped"):
         print(f"ci_nightly: SKIP {ci_detail.get('reason')}")
         print(f"ci_recurrence: SKIP {ci_detail.get('reason')}")
