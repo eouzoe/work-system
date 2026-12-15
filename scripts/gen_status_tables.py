@@ -29,8 +29,18 @@ def ci_jobs() -> list[str]:
     wf = ROOT / ".github/workflows"
     if wf.exists():
         for f in sorted(wf.rglob("*.yml")):
-            for m in re.finditer(r"^  ([\w-]+):\s*$", f.read_text(errors="ignore"), re.M):
-                jobs.append(m.group(1))
+            lines = f.read_text(errors="ignore").splitlines()
+            in_jobs = False
+            for line in lines:
+                if re.match(r"^jobs:\s*$", line):
+                    in_jobs = True
+                    continue
+                if in_jobs and re.match(r"^\S", line):
+                    in_jobs = False
+                if in_jobs:
+                    m = re.match(r"^  ([\w-]+):\s*$", line)
+                    if m:
+                        jobs.append(m.group(1))
     return sorted(set(jobs))
 
 

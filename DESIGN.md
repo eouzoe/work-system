@@ -38,5 +38,5 @@
 
 - MCP 工具（src/mcp.rs 字串集）：20 個 — work_accept, work_archive, work_checkpoint, work_doctor, work_done, work_init, work_intent_classify, work_intent_import, work_intent_status, work_next, work_offer, work_plan, work_priority_boost, work_prove, work_release, work_retract, work_seal, work_settle, work_status, work_take
 - formal 規格檔：11 — formal/capability.qnt, formal/condstrength.qnt, formal/dispatch.qnt, formal/eventchain.qnt, formal/increq.qnt, formal/intent.qnt, formal/intentgate.qnt, formal/mmaplog2.qnt, formal/shipdiff.qnt, formal/stepflow.qnt, formal/transitions.json
-- CI jobs（.github/workflows）：22 — audit, copy-build, formal-capability, formal-check, formal-condstrength, formal-eventchain, formal-increq, formal-intent, formal-intentgate, formal-mmaplog2, formal-shipdiff, formal-stepflow, kani, miri, mutants, pull_request, push, rust, supply-chain, title, verus, workflow_dispatch
+- CI jobs（.github/workflows）：19 — audit, copy-build, formal-capability, formal-check, formal-condstrength, formal-eventchain, formal-increq, formal-intent, formal-intentgate, formal-mmaplog2, formal-shipdiff, formal-stepflow, kani, miri, mutants, rust, supply-chain, title, verus
 - 測試總數：產品倉測試共 215 條（逐檔見 TESTING.md）

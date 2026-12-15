@@ -46,4 +46,4 @@
 ## 形式化與 CI 面（生成）
 
 - formal 檔：formal/capability.qnt, formal/condstrength.qnt, formal/dispatch.qnt, formal/eventchain.qnt, formal/increq.qnt, formal/intent.qnt, formal/intentgate.qnt, formal/mmaplog2.qnt, formal/shipdiff.qnt, formal/stepflow.qnt, formal/transitions.json
-- CI jobs：audit, copy-build, formal-capability, formal-check, formal-condstrength, formal-eventchain, formal-increq, formal-intent, formal-intentgate, formal-mmaplog2, formal-shipdiff, formal-stepflow, kani, miri, mutants, pull_request, push, rust, supply-chain, title, verus, workflow_dispatch
+- CI jobs：audit, copy-build, formal-capability, formal-check, formal-condstrength, formal-eventchain, formal-increq, formal-intent, formal-intentgate, formal-mmaplog2, formal-shipdiff, formal-stepflow, kani, miri, mutants, rust, supply-chain, title, verus

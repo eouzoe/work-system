@@ -2,6 +2,7 @@
 import argparse
 import json
 import os
+import re
 import sqlite3
 import subprocess
 import sys
@@ -9,13 +10,27 @@ from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 
-STATE_DB = Path.home() / ".local/state/opencode/work-system/said/work-system-rust-47668915d087.db"
-LEGACY_DB = Path("/home/eouzoe/src/active/cp-lab/docs/said/said.db")
+def state_db_for(repo: Path) -> Path:
+    override = os.environ.get("WS_SAID_DB_PATH") or os.environ.get("WS_SAID_DB")
+    if override:
+        return Path(override)
+    import hashlib
+
+    base = re.sub(r"[^a-zA-Z0-9_-]", "-", repo.name)
+    key = hashlib.sha256(str(repo).encode()).hexdigest()[:12]
+    return Path.home() / ".local/state/opencode/work-system/said" / f"{base}-{key}.db"
+
+
+STATE_DB = None  # resolved in said_counts(repo) to avoid import-time path binding
+
+
+def legacy_db_for(repo: Path) -> Path:
+    return repo.parent / "cp-lab" / "docs" / "said" / "said.db"
 DEFAULT_OUT = Path.home() / ".local/state/opencode/work-system/board-snapshot.json"
 STALE_SEQ_DELTA = 500
 
 
-def said_counts(classified: set[str]) -> dict:
+def said_counts(repo: Path, classified: set[str]) -> dict:
     # Isolation parity with plugin doctor_counts (169 impl-fix): state DB is
     # per-project (count all); legacy DB is shared across projects (count only
     # sids already classified into this board). Dedup by substr(id,1,8).
@@ -24,7 +39,7 @@ def said_counts(classified: set[str]) -> dict:
     ids: set[str] = set()
     sessions: Counter = Counter()
     env_override = os.environ.get("WS_SAID_DB_PATH") or os.environ.get("WS_SAID_DB")
-    for db, is_state in ((STATE_DB, True), (LEGACY_DB, False)):
+    for db, is_state in ((state_db_for(repo), True), (legacy_db_for(repo), False)):
         path = Path(env_override) if (is_state and env_override) else db
         if not Path(path).exists():
             continue
@@ -136,7 +151,7 @@ def main() -> int:
         "said_classified": classified,
         "stale": prev_seq is not None and (seq - prev_seq) > STALE_SEQ_DELTA,
         "prev_seq": prev_seq,
-        **said_counts(classified_set),
+        **said_counts(repo, classified_set),
     }
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(json.dumps(snapshot, ensure_ascii=False, indent=1), encoding="utf-8")
