@@ -243,6 +243,26 @@ impl Engine {
 
     pub(crate) fn open_inner(dir: &Path, checkpoint_every: u64, workspace_root: Option<PathBuf>) -> Result<Engine, KernelError> {
         let dir_buf = Self::absolutized_engine_dir(dir);
+        std::fs::create_dir_all(&dir_buf)?;
+        let has_segments = std::fs::read_dir(&dir_buf)
+            .map(|rd| rd.flatten().any(|e| e.file_name().to_string_lossy().starts_with("seg-")))
+            .unwrap_or(false);
+        let journal_path = dir_buf.join("journal.log");
+        let journal: Option<Box<dyn crate::journal::Journal>> = if has_segments {
+            Some(Box::new(crate::journal::MmapJournal::open(&dir_buf)?))
+        } else {
+            Some(Box::new(crate::journal::FileJournal::open(&journal_path)?))
+        };
+        Self::open_inner_with_journal(dir, checkpoint_every, workspace_root, journal)
+    }
+
+    /// 以注入的 journal 開引擎（DST 接縫，162 crash seam）：recovery 與寫入皆走該 journal。
+    pub fn open_with_journal(dir: &Path, checkpoint_every: u64, journal: Box<dyn crate::journal::Journal>) -> Result<Engine, KernelError> {
+        Self::open_inner_with_journal(dir, checkpoint_every, None, Some(journal))
+    }
+
+    pub(crate) fn open_inner_with_journal(dir: &Path, checkpoint_every: u64, workspace_root: Option<PathBuf>, journal: Option<Box<dyn crate::journal::Journal>>) -> Result<Engine, KernelError> {
+        let dir_buf = Self::absolutized_engine_dir(dir);
         let dir: &Path = &dir_buf;
         std::fs::create_dir_all(dir)?;
         {
@@ -251,15 +271,6 @@ impl Engine {
         }
         let secret_path = dir.join("secret");
         let secret_bytes = load_or_create_secret(&secret_path)?;
-        let has_segments = std::fs::read_dir(dir)
-            .map(|rd| rd.flatten().any(|e| e.file_name().to_string_lossy().starts_with("seg-")))
-            .unwrap_or(false);
-        let journal_path = dir.join("journal.log");
-        let journal: Option<Box<dyn crate::journal::Journal>> = if has_segments {
-            Some(Box::new(crate::journal::MmapJournal::open(dir)?))
-        } else {
-            Some(Box::new(crate::journal::FileJournal::open(&journal_path)?))
-        };
         let mut engine = Engine {
             baselines: HashMap::new(),
             baseline_seqs: HashMap::new(),

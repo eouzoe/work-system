@@ -3245,4 +3245,45 @@ mod tests {
         assert!(commit.expect("revoked credential refused").contains("已失效"), "epoch invalidation named");
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn injected_journal_syncs_every_batch_before_ack() {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        struct CountingJournal {
+            inner: crate::journal::MemoryJournal,
+            appends: std::sync::Arc<AtomicU64>,
+            syncs: std::sync::Arc<AtomicU64>,
+        }
+        impl crate::journal::Journal for CountingJournal {
+            fn append(&mut self, payload: &str) -> Result<(), KernelError> {
+                self.appends.fetch_add(1, Ordering::SeqCst);
+                self.inner.append(payload)
+            }
+            fn sync(&mut self) -> Result<(), KernelError> {
+                self.syncs.fetch_add(1, Ordering::SeqCst);
+                self.inner.sync()
+            }
+            fn read_all(&self) -> String {
+                self.inner.read_all()
+            }
+            fn reset(&mut self) -> Result<(), KernelError> {
+                self.inner.reset()
+            }
+        }
+        let dir = tmpdir("crash-seam");
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::write(dir.join("src/lib.rs"), "x\n").unwrap();
+        let appends = std::sync::Arc::new(AtomicU64::new(0));
+        let syncs = std::sync::Arc::new(AtomicU64::new(0));
+        let journal = CountingJournal { inner: crate::journal::MemoryJournal::new(), appends: appends.clone(), syncs: syncs.clone() };
+        let mut engine = Engine::open_with_journal(&dir.join(".work-system-rust"), 1_000_000_000, Box::new(journal)).expect("open with injected journal");
+        let planned = engine.send(gatekill_plan("p1", "s1")).unwrap();
+        assert!(planned.is_none(), "plan admitted: {planned:?}");
+        gatekill_take(&mut engine, "s1", "sess-a");
+        let committed = engine.send(Job { command_id: "c1".into(), order: "900".into(), command: Command::Commit(CommitCmd { stage: "s1".into(), session: "sess-a".into(), attempt: 1, change: "change-1".into(), pubkey: String::new(), sig: String::new() }) }).unwrap();
+        assert!(committed.is_none(), "commit admitted: {committed:?}");
+        assert_eq!(appends.load(Ordering::SeqCst), 4, "plan/offer/take/commit each append one batch");
+        assert_eq!(syncs.load(Ordering::SeqCst), 4, "F1: every drained batch synced before ack (non-key batches included)");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
