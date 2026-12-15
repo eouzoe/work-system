@@ -17,6 +17,7 @@ pub(crate) struct OrderState {
     pub(crate) version: u64,
     pub(crate) snapshot: Option<std::sync::Arc<BTreeMap<String, Task>>>,
     pub(crate) snapshot_version: u64,
+    pub(crate) spec: Option<crate::orderdef::OrderSpec>,
 }
 
 impl OrderState {
@@ -32,6 +33,7 @@ impl OrderState {
             version: 0,
             snapshot: None,
             snapshot_version: 0,
+            spec: None,
         }
     }
     pub(crate) fn rebuild_indexes(&mut self) {
@@ -56,6 +58,10 @@ impl OrderState {
 }
 
 impl Engine {
+    pub fn order_spec(&self, order: &str) -> Option<crate::orderdef::OrderSpec> {
+        self.orders.get(order).and_then(|s| s.spec.clone())
+    }
+
     pub(crate) fn stage_format_from_plan(p: &PlanCmd) -> crate::orderdef::StageFormat {
         crate::orderdef::StageFormat {
             conditions: p.conditions.clone(),
@@ -261,7 +267,7 @@ impl Engine {
                 t.boost_expiry_seq = c.expiry_seq;
                 Ok(())
             }),
-            Command::MemberRegistered(_) | Command::MemberRevoked(_) | Command::MemberRoleAssigned(_) => Ok(()),
+            Command::MemberRegistered(_) | Command::MemberRevoked(_) | Command::MemberRoleAssigned(_) | Command::OrderDeclared(_) => Ok(()),
             Command::Intent(_) => Err(Refusal::UnknownCommand { kind: "IntentEvent".to_string() }),
             Command::Retract(_) => {
                 let task = state

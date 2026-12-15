@@ -467,6 +467,7 @@ pub(crate) enum Envelope {
         reply: std::sync::mpsc::Sender<Option<Step>>,
     },
     IntentState(std::sync::mpsc::Sender<crate::intent::State>),
+    OrderSpec(String, std::sync::mpsc::Sender<Option<crate::orderdef::OrderSpec>>),
     RegisterSigner {
         session: String,
         seed: [u8; 32],

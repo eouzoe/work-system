@@ -223,6 +223,9 @@ pub enum Refusal {
     ExpediteSeatFull { stage: String },
     MainPaused { stage: String },
     RoleRefused { stage: String, action: String },
+    UnshapedNode { node: String, order: String },
+    ProcessesMissing { line: String },
+    ExpansionConflict { stage: String, reason: String },
 }
 
 impl Refusal {
@@ -289,6 +292,15 @@ impl Refusal {
             }
             Refusal::RoleRefused { stage, action } => {
                 format!("{stage} 沒有權限執行 {action}（授權矩陣拒絕）")
+            }
+            Refusal::UnshapedNode { node, order } => {
+                format!("節點 {node} 未形成（unshaped）：無指向 {order} 的 ordered 歷史，拒絕展開")
+            }
+            Refusal::ProcessesMissing { line } => {
+                format!("流程線 {line} 缺 steps，拒絕展開")
+            }
+            Refusal::ExpansionConflict { stage, reason } => {
+                format!("{stage} 展開衝突：{reason}")
             }
             Refusal::UnprovenChange { id, change } => format!("{id} 變更 {change} 未經證明就不能交"),
             Refusal::IntentRejected { stage } => format!("{stage} 的派工意圖被拒（合法性或憑證不符）"),

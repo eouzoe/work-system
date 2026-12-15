@@ -154,6 +154,9 @@ impl EngineHandle {
                                     Envelope::Board(order, reply) => {
                                         let _ = reply.send(core.board(&order));
                                     }
+                                    Envelope::OrderSpec(order, reply) => {
+                                        let _ = reply.send(core.order_spec(&order));
+                                    }
                                     Envelope::Stats(reply) => {
                                         let _ = reply.send(core.stats());
                                     }
@@ -321,6 +324,10 @@ impl EngineHandle {
 
     pub fn board(&self, order: &str) -> Result<std::sync::Arc<BTreeMap<String, Task>>, KernelError> {
         self.call_blocking(|tx| Envelope::Board(order.to_string(), tx))
+    }
+
+    pub fn order_spec(&self, order: &str) -> Result<Option<crate::orderdef::OrderSpec>, KernelError> {
+        self.call_blocking(|tx| Envelope::OrderSpec(order.to_string(), tx))
     }
 
     pub fn stats(&self) -> Result<(u64, usize, usize, String), KernelError> {

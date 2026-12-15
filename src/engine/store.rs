@@ -14,6 +14,8 @@ pub(crate) struct SavedOrder {
     pub(crate) dedup_refused: Vec<(String, String, String)>,
     pub(crate) stages: BTreeMap<String, Task>,
     pub(crate) version: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) spec: Option<crate::orderdef::OrderSpec>,
 }
 
 #[derive(Clone, Deserialize)]
@@ -444,6 +446,10 @@ impl Engine {
                     let pre_ready = self.orders.get(&order).and_then(|s| s.stages.get(command.stage())).map(|t| t.state);
                     if matches!(command, Command::MemberRegistered(_) | Command::MemberRevoked(_) | Command::MemberRoleAssigned(_)) {
                         self.apply_roster(&command);
+                    } else if let Command::OrderDeclared(c) = &command {
+                        let state = self.order_state(&order);
+                        state.spec = Some(c.spec.clone());
+                        state.version += 1;
                     } else {
                         let state = self.order_state(&order);
                         Self::apply_fold(state, &command, &at, seq).map_err(KernelError::Refusal)?;
@@ -522,6 +528,11 @@ impl Engine {
                 let command = Command::from_kind_str(&record.kind, input)
                     .ok_or_else(|| KernelError::JournalCorrupt { line: i + 1, detail: format!("roster replay unknown kind: {}", record.kind) })?;
                 self.apply_roster(&command);
+            } else if record.typ == "order_declared" {
+                let spec = record.input.clone().and_then(|w| w.spec).ok_or_else(|| KernelError::JournalCorrupt { line: i + 1, detail: "order_declared record without spec".to_string() })?;
+                let state = self.order_state(&record.order);
+                state.spec = Some(spec);
+                state.version += 1;
             } else if record.typ == "quality" {
                 let quality = record.quality.clone().ok_or_else(|| {
                     KernelError::JournalCorrupt { line: i + 1, detail: "quality record without quality".to_string() }
@@ -647,6 +658,7 @@ impl Engine {
                     for (id, reason, stage) in saved.dedup_refused {
                         state.dedup.insert(id, DedupEntry { outcome: Some(reason), stage: if stage.is_empty() { None } else { Some(stage) } });
                     }
+                    state.spec = saved.spec.clone();
                     state.stages = saved.stages;
                     state.version = saved.version;
                     state.rebuild_indexes();
@@ -734,6 +746,7 @@ impl Engine {
                     dedup.insert(id, DedupEntry { outcome: Some(reason), stage: if stage.is_empty() { None } else { Some(stage) } });
                 }
                 state.dedup = dedup;
+                state.spec = saved.spec.clone();
                 state.stages = saved.stages;
                 state.version = saved.version;
                 state.rebuild_indexes();
@@ -973,6 +986,7 @@ impl Engine {
                     },
                     stages: state.stages.clone(),
                     version: state.version,
+                    spec: state.spec.clone(),
                 },
             );
         }

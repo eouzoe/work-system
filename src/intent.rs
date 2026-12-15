@@ -384,6 +384,21 @@ pub fn evolve(state: &mut State, event: &Event) {
     }
 }
 
+/// 225 §6 unshaped 准入：回第一個不合格 node（不存在／無 ordered 史／ordered 指向他單）。
+pub fn unshaped_nodes(state: &State, order: &str, nodes: &[String]) -> Option<String> {
+    let prefix = format!("{order}:");
+    for node in nodes {
+        let Some(found) = state.nodes.get(node) else {
+            return Some(node.clone());
+        };
+        let has = found.history.iter().any(|s| matches!(s, Step::Ordered { order: o, .. } if o.starts_with(&prefix)));
+        if !has {
+            return Some(node.clone());
+        }
+    }
+    None
+}
+
 /// session 覆蓋計數：(帶 last_session 節點數, 節點總數)，供 doctor/覆蓋率量測（219 §4）。
 pub fn session_coverage(state: &State) -> (usize, usize) {
     let with = state.nodes.values().filter(|n| n.last_session.is_some()).count();

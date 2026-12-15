@@ -518,6 +518,391 @@ pub fn sort_ready_rows(rows: &mut [ReadyRow]) {
     });
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum SystemLine {
+    #[default]
+    Plan,
+    Engine,
+    Course,
+    Fullstack,
+    Art,
+    Him,
+}
+
+impl SystemLine {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            SystemLine::Plan => "plan",
+            SystemLine::Engine => "engine",
+            SystemLine::Course => "course",
+            SystemLine::Fullstack => "fullstack",
+            SystemLine::Art => "art",
+            SystemLine::Him => "him",
+        }
+    }
+    pub fn from_name(s: &str) -> Option<Self> {
+        match s {
+            "plan" => Some(SystemLine::Plan),
+            "engine" => Some(SystemLine::Engine),
+            "course" => Some(SystemLine::Course),
+            "fullstack" => Some(SystemLine::Fullstack),
+            "art" => Some(SystemLine::Art),
+            "him" => Some(SystemLine::Him),
+            _ => None,
+        }
+    }
+    pub fn required_lines() -> [SystemLine; 5] {
+        [SystemLine::Plan, SystemLine::Engine, SystemLine::Course, SystemLine::Fullstack, SystemLine::Art]
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct CoveredItem {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub item: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct OrderItem {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub after: Vec<String>,
+    #[serde(default)]
+    pub systems: Vec<SystemLine>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ParamFloor {
+    #[serde(default)]
+    pub importance: u8,
+    #[serde(default)]
+    pub urgency: u8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub priority: Option<PriorityClass>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct OrderSpec {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub topic: String,
+    #[serde(default)]
+    pub acceptance: Vec<CoveredItem>,
+    #[serde(default)]
+    pub appetite: String,
+    #[serde(default)]
+    pub constraints: Vec<String>,
+    #[serde(default)]
+    pub guarantees: Vec<String>,
+    #[serde(default)]
+    pub items: Vec<OrderItem>,
+    #[serde(default)]
+    pub level: u8,
+    #[serde(default)]
+    pub nodes: Vec<String>,
+    #[serde(default, rename = "outOfScope")]
+    pub out_of_scope: Vec<String>,
+    #[serde(default)]
+    pub said: Vec<String>,
+    #[serde(default)]
+    pub line: String,
+    #[serde(default, rename = "paramFloor")]
+    pub param_floor: ParamFloor,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Inherited {
+    #[serde(default)]
+    pub appetite: String,
+    #[serde(default)]
+    pub constraints: Vec<String>,
+    #[serde(default)]
+    pub guarantees: Vec<String>,
+    #[serde(default)]
+    pub level: u8,
+    #[serde(default)]
+    pub nodes: Vec<String>,
+    #[serde(default, rename = "outOfScope")]
+    pub out_of_scope: Vec<String>,
+    #[serde(default)]
+    pub said: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct PlannedStage {
+    #[serde(default)]
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub item: Option<String>,
+    #[serde(default)]
+    pub system: SystemLine,
+    #[serde(default)]
+    pub needs: Vec<String>,
+    #[serde(default)]
+    pub steps: Vec<String>,
+    #[serde(default)]
+    pub inherited: Inherited,
+    #[serde(default)]
+    pub importance: u8,
+    #[serde(default)]
+    pub urgency: u8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub priority: Option<PriorityClass>,
+    #[serde(default)]
+    pub touches: Vec<String>,
+    #[serde(default)]
+    pub kinds: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct ExpansionInput {
+    pub order: OrderSpec,
+    pub processes: BTreeMap<SystemLine, Vec<String>>,
+    pub allowed_touches: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct StageTree {
+    pub stages: Vec<PlannedStage>,
+}
+
+fn inherited_of(order: &OrderSpec) -> Inherited {
+    Inherited {
+        appetite: order.appetite.clone(),
+        constraints: order.constraints.clone(),
+        guarantees: order.guarantees.clone(),
+        level: order.level,
+        nodes: order.nodes.clone(),
+        out_of_scope: order.out_of_scope.clone(),
+        said: order.said.clone(),
+    }
+}
+
+fn planned_stage(order: &OrderSpec, input: &ExpansionInput, name: &str, item: Option<String>, system: SystemLine, needs: Vec<String>, steps: Vec<String>) -> PlannedStage {
+    PlannedStage {
+        name: name.to_string(),
+        item,
+        system,
+        needs,
+        steps,
+        inherited: inherited_of(order),
+        importance: order.param_floor.importance,
+        urgency: order.param_floor.urgency,
+        priority: order.param_floor.priority,
+        touches: input.allowed_touches.clone(),
+        kinds: Vec::new(),
+    }
+}
+
+fn him_steps(input: &ExpansionInput) -> Vec<String> {
+    input.processes.get(&SystemLine::Him).cloned().unwrap_or_else(|| vec!["look".to_string()])
+}
+
+fn check_processes(input: &ExpansionInput) -> Result<(), crate::model::Refusal> {
+    for line in SystemLine::required_lines() {
+        match input.processes.get(&line) {
+            Some(steps) if !steps.is_empty() => {}
+            _ => return Err(crate::model::Refusal::ProcessesMissing { line: line.as_str().to_string() }),
+        }
+    }
+    Ok(())
+}
+
+fn resolve_ref(id: &str, prior_names: &BTreeSet<String>, item_ids: &BTreeSet<String>) -> String {
+    if prior_names.contains(id) {
+        id.to_string()
+    } else if item_ids.contains(id) {
+        format!("{id}-fixed")
+    } else {
+        format!("{id}-missing")
+    }
+}
+
+fn item_pieces(order: &OrderSpec, item: &OrderItem, input: &ExpansionInput, prior_names: &BTreeSet<String>) -> Vec<PlannedStage> {
+    let item_ids: BTreeSet<String> = order.items.iter().map(|i| i.id.clone()).collect();
+    let mut out: Vec<PlannedStage> = Vec::new();
+    let him = him_steps(input);
+    let mut prev_name: Option<String> = None;
+    for (idx, sys) in item.systems.iter().enumerate() {
+        let name = format!("{}-{}", item.id, sys.as_str());
+        let steps = input.processes.get(sys).cloned().unwrap_or_default();
+        let needs = if idx == 0 {
+            let mut ns = vec!["tech".to_string()];
+            for after in &item.after {
+                ns.push(resolve_ref(after, prior_names, &item_ids));
+            }
+            ns
+        } else {
+            vec![prev_name.clone().unwrap_or_else(|| "tech".to_string())]
+        };
+        out.push(planned_stage(order, input, &name, Some(item.id.clone()), *sys, needs, steps));
+        prev_name = Some(name);
+    }
+    let last_name = prev_name.unwrap_or_else(|| "tech".to_string());
+    out.push(planned_stage(order, input, &format!("{}-fixed", item.id), Some(item.id.clone()), SystemLine::Him, vec![last_name], him));
+    out
+}
+
+fn closing_stages(order: &OrderSpec, input: &ExpansionInput, prior: &[PlannedStage]) -> Vec<PlannedStage> {
+    let all_names: Vec<String> = prior.iter().map(|s| s.name.clone()).collect();
+    vec![
+        planned_stage(order, input, "final-review", None, SystemLine::Him, all_names, him_steps(input)),
+        planned_stage(order, input, "settle", None, SystemLine::Plan, vec!["final-review".to_string()], input.processes.get(&SystemLine::Plan).cloned().unwrap_or_default()),
+    ]
+}
+
+/// 225 §2 plan() 固定形：tech 開場、每 item pieces、final-review、settle。
+pub fn plan_order(input: &ExpansionInput) -> Result<StageTree, crate::model::Refusal> {
+    check_processes(input)?;
+    coverage(&input.order)?;
+    let order = &input.order;
+    let mut stages: Vec<PlannedStage> = vec![planned_stage(order, input, "tech", None, SystemLine::Plan, Vec::new(), input.processes.get(&SystemLine::Plan).cloned().unwrap_or_default())];
+    let mut prior: BTreeSet<String> = stages.iter().map(|s| s.name.clone()).collect();
+    for item in &order.items {
+        let pieces = item_pieces(order, item, input, &prior);
+        for pc in pieces {
+            prior.insert(pc.name.clone());
+            stages.push(pc);
+        }
+    }
+    stages.extend(closing_stages(order, input, &stages));
+    Ok(StageTree { stages })
+}
+
+/// 225 §5 spawn 增量：保留既有段（去收尾），加入新 item pieces 並重算收尾。
+pub fn spawn_expand(input: &ExpansionInput, existing: &[(PlannedStage, crate::transitions::TaskState)], item_id: &str) -> Result<StageTree, crate::model::Refusal> {
+    check_processes(input)?;
+    coverage(&input.order)?;
+    for (st, state) in existing {
+        if (st.name == "final-review" || st.name == "settle")
+            && !matches!(state, crate::transitions::TaskState::Ready | crate::transitions::TaskState::Blocked | crate::transitions::TaskState::Offered)
+        {
+            return Err(crate::model::Refusal::ExpansionConflict { stage: st.name.clone(), reason: "收尾段已離開 open，拒絕增量展開".to_string() });
+        }
+    }
+    let item = input.order.items.iter().find(|i| i.id == item_id).ok_or_else(|| crate::model::Refusal::ExpansionConflict { stage: item_id.to_string(), reason: "item 不存在於工單規格".to_string() })?;
+    let mut stages: Vec<PlannedStage> = existing.iter().filter(|(s, _)| s.name != "final-review" && s.name != "settle").map(|(s, _)| s.clone()).collect();
+    let mut prior: BTreeSet<String> = stages.iter().map(|s| s.name.clone()).collect();
+    for pc in item_pieces(&input.order, item, input, &prior) {
+        if !prior.contains(&pc.name) {
+            prior.insert(pc.name.clone());
+            stages.push(pc);
+        }
+    }
+    stages.extend(closing_stages(&input.order, input, &stages));
+    Ok(StageTree { stages })
+}
+
+/// 225 §4 coverage 三檢：acceptance 非空、每 AC.item 與每 after 指向既有 item。
+pub fn coverage(order: &OrderSpec) -> Result<(), crate::model::Refusal> {
+    let conflict = |reason: String| crate::model::Refusal::ExpansionConflict { stage: order.id.clone(), reason };
+    if order.acceptance.is_empty() {
+        return Err(conflict("acceptance 為空".to_string()));
+    }
+    let item_ids: BTreeSet<String> = order.items.iter().map(|i| i.id.clone()).collect();
+    for ac in &order.acceptance {
+        if !item_ids.contains(&ac.item) {
+            return Err(conflict(format!("acceptance {} 指向不存在的 item {}", ac.id, ac.item)));
+        }
+    }
+    for item in &order.items {
+        for after in &item.after {
+            if !item_ids.contains(after) {
+                return Err(conflict(format!("item {} 的 after 指向不存在的 item {}", item.id, after)));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// 225 §4 拓撲序（inside 規則）：裸名為樹內依賴成環拒絕；跨單 "<oid>:<stage>" 原樣保留不入圖。
+pub fn topo_order(stages: &[PlannedStage]) -> Result<Vec<PlannedStage>, crate::model::Refusal> {
+    let names: BTreeSet<String> = stages.iter().map(|s| s.name.clone()).collect();
+    let mut done: BTreeSet<String> = BTreeSet::new();
+    let mut out: Vec<PlannedStage> = Vec::new();
+    let mut remaining: Vec<PlannedStage> = stages.to_vec();
+    while !remaining.is_empty() {
+        let mut progressed = false;
+        let mut next: Vec<PlannedStage> = Vec::new();
+        for st in remaining {
+            let ready = st.needs.iter().filter(|n| names.contains(*n)).all(|n| done.contains(n.as_str()));
+            if ready {
+                done.insert(st.name.clone());
+                out.push(st);
+                progressed = true;
+            } else {
+                next.push(st);
+            }
+        }
+        if !progressed {
+            let stage = next.first().map(|s| s.name.clone()).unwrap_or_default();
+            return Err(crate::model::Refusal::ExpansionConflict { stage, reason: "needs 成環或指向未規劃段".to_string() });
+        }
+        remaining = next;
+    }
+    Ok(out)
+}
+
+/// 225 §3 weaker 十檢：回非空理由清單即拒絕（集合包含＋下限比較，outcome 文字不入判據）。
+pub fn weaker(order: &OrderSpec, task: &PlannedStage, floor: &ParamFloor, allowed_touches: &[String]) -> Vec<String> {
+    let mut reasons: Vec<String> = Vec::new();
+    let subset = |need: &[String], have: &[String]| need.iter().all(|n| have.contains(n));
+    let inh = &task.inherited;
+    if !subset(&order.said, &inh.said) {
+        reasons.push("W1 said 未被段完整承接".to_string());
+    }
+    if !subset(&order.nodes, &inh.nodes) {
+        reasons.push("W2 nodes 未被段完整承接".to_string());
+    }
+    if !subset(&order.guarantees, &inh.guarantees) {
+        reasons.push("W3 guarantees 未被段完整承接".to_string());
+    }
+    if task.inherited.level < order.level {
+        reasons.push("W4 level 低於工單下限".to_string());
+    }
+    if inh.appetite.is_empty() || inh.appetite > order.appetite {
+        reasons.push("W5 appetite 超出工單期限".to_string());
+    }
+    if !subset(&order.constraints, &inh.constraints) {
+        reasons.push("W6 constraints 未被段完整承接".to_string());
+    }
+    if !subset(&order.out_of_scope, &inh.out_of_scope) {
+        reasons.push("W7 outOfScope 未被段完整承接".to_string());
+    }
+    if task.importance < floor.importance || task.urgency < floor.urgency {
+        reasons.push("W8 參數低於下限".to_string());
+    }
+    if let Some(fp) = floor.priority
+        && task.priority.is_some_and(|tp| tp.index() > fp.index())
+    {
+        reasons.push("W8 priority 低於下限".to_string());
+    }
+    if task.steps.is_empty() {
+        reasons.push("W9 段無執行步驟".to_string());
+    }
+    if !task.kinds.is_empty() && !task.kinds.iter().any(|k| matches!(k.as_str(), "example" | "property" | "invariant" | "trace" | "measure")) {
+        reasons.push("W9 無執行型 condition kind".to_string());
+    }
+    if task.touches.is_empty() {
+        reasons.push("W10 touches 為空".to_string());
+    } else if task.touches.iter().any(|t| !allowed_touches.iter().any(|a| path_intersects(t, a))) {
+        reasons.push("W10 touches 超出允許域".to_string());
+    }
+    reasons
+}
+
+/// OrderSpec 指紋（FingerprintMismatch 形狀比對用）：canonical JSON 的 SHA-256。
+pub fn spec_fingerprint(spec: &OrderSpec) -> String {
+    use sha2::Digest;
+    let bytes = serde_json::to_vec(spec).unwrap_or_default();
+    sha2::Sha256::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect()
+}
+
 /// seal v2（verdict 段, epoch>=1）：執行型 stamp 須帶 domain_coverage 與 residual_risk；
 /// commit_sha 綁定與現行 HEAD 不符時視為已過期。回傳理由清單（空 = 通過）。
 pub fn seal_v2_refusals(stage: &str, format: &StageFormat, quality: &Quality, current_sha: &str) -> Vec<String> {
@@ -757,6 +1142,7 @@ pub const GATE_MATRIX: &[GateRow] = &[
     GateRow { tool: "work_member_register", gates: &["signature", "roster"] },
     GateRow { tool: "work_member_revoke", gates: &["signature", "roster"] },
     GateRow { tool: "work_member_role", gates: &["signature", "roster"] },
+    GateRow { tool: "work_expand", gates: &["intent", "said", "format"] },
     GateRow { tool: "work_plan", gates: &["signature", "said", "format"] },
     GateRow { tool: "work_offer", gates: &["intent"] },
     GateRow { tool: "work_take", gates: &["signature", "capability"] },
@@ -1349,5 +1735,128 @@ mod tests {
         assert_eq!(purify(&touched, &allowed).unwrap_err(), vec!["etc/passwd".to_string()]);
         let ok: BTreeSet<String> = ["src/a.rs".into()].into_iter().collect();
         assert_eq!(purify(&ok, &allowed).unwrap(), vec!["src/a.rs".to_string()]);
+    }
+
+    fn expansion_fixture() -> ExpansionInput {
+        let mut processes: BTreeMap<SystemLine, Vec<String>> = BTreeMap::new();
+        processes.insert(SystemLine::Plan, vec!["echo plan".into()]);
+        processes.insert(SystemLine::Engine, vec!["cargo test".into()]);
+        processes.insert(SystemLine::Course, vec!["echo course".into()]);
+        processes.insert(SystemLine::Fullstack, vec!["echo full".into()]);
+        processes.insert(SystemLine::Art, vec!["echo art".into()]);
+        ExpansionInput {
+            order: OrderSpec {
+                id: "179".into(),
+                topic: "expand".into(),
+                acceptance: vec![CoveredItem { id: "AC-01".into(), item: "core".into() }, CoveredItem { id: "AC-02".into(), item: "docs".into() }],
+                appetite: "2027-01-01".into(),
+                constraints: vec!["c1".into()],
+                guarantees: vec!["g1".into()],
+                items: vec![
+                    OrderItem { id: "core".into(), after: vec![], systems: vec![SystemLine::Engine, SystemLine::Course] },
+                    OrderItem { id: "docs".into(), after: vec!["core".into()], systems: vec![SystemLine::Plan] },
+                ],
+                level: 2,
+                nodes: vec!["n1".into()],
+                out_of_scope: vec!["oos".into()],
+                said: vec!["aaaa0001".into()],
+                line: "feature".into(),
+                param_floor: ParamFloor { importance: 3, urgency: 2, priority: Some(PriorityClass::P1) },
+            },
+            processes,
+            allowed_touches: vec!["src/".into()],
+        }
+    }
+
+    #[test]
+    fn plan_order_golden_shape() {
+        let input = expansion_fixture();
+        let tree = plan_order(&input).expect("plan");
+        let names: Vec<&str> = tree.stages.iter().map(|s| s.name.as_str()).collect();
+        assert_eq!(names, vec!["tech", "core-engine", "core-course", "core-fixed", "docs-plan", "docs-fixed", "final-review", "settle"]);
+        let by_name = |n: &str| tree.stages.iter().find(|s| s.name == n).expect("stage").clone();
+        assert_eq!(by_name("core-engine").needs, vec!["tech"]);
+        assert_eq!(by_name("core-course").needs, vec!["core-engine"]);
+        assert_eq!(by_name("core-fixed").needs, vec!["core-course"]);
+        assert_eq!(by_name("docs-plan").needs, vec!["tech", "core-fixed"], "after resolves to item last piece");
+        assert_eq!(by_name("final-review").needs.len(), 6);
+        assert_eq!(by_name("settle").needs, vec!["final-review"]);
+        assert_eq!(by_name("core-fixed").steps, vec!["look"]);
+        let sorted = topo_order(&tree.stages).expect("topo");
+        assert_eq!(sorted.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), names);
+    }
+
+    #[test]
+    fn plan_order_processes_missing_and_coverage() {
+        let mut input = expansion_fixture();
+        input.processes.remove(&SystemLine::Engine);
+        assert!(matches!(plan_order(&input), Err(crate::model::Refusal::ProcessesMissing { .. })));
+        let mut input = expansion_fixture();
+        input.order.acceptance.clear();
+        assert!(matches!(coverage(&input.order), Err(crate::model::Refusal::ExpansionConflict { .. })));
+        let mut input = expansion_fixture();
+        input.order.items[1].after = vec!["ghost".into()];
+        assert!(matches!(coverage(&input.order), Err(crate::model::Refusal::ExpansionConflict { .. })));
+        let mut input = expansion_fixture();
+        input.order.acceptance[0].item = "ghost".into();
+        assert!(matches!(coverage(&input.order), Err(crate::model::Refusal::ExpansionConflict { .. })));
+    }
+
+    #[test]
+    fn weaker_each_check_bites() {
+        let input = expansion_fixture();
+        let tree = plan_order(&input).expect("plan");
+        let stage = &tree.stages[1];
+        assert!(weaker(&input.order, stage, &input.order.param_floor, &input.allowed_touches).is_empty(), "well-formed stage passes");
+        let mut bad = stage.clone();
+        bad.inherited.said.clear();
+        assert!(weaker(&input.order, &bad, &input.order.param_floor, &input.allowed_touches).iter().any(|r| r.starts_with("W1")), "W1 bites");
+        let mut bad = stage.clone();
+        bad.inherited.level = 1;
+        assert!(weaker(&input.order, &bad, &input.order.param_floor, &input.allowed_touches).iter().any(|r| r.starts_with("W4")), "W4 bites");
+        let mut bad = stage.clone();
+        bad.inherited.appetite = "2028-01-01".into();
+        assert!(weaker(&input.order, &bad, &input.order.param_floor, &input.allowed_touches).iter().any(|r| r.starts_with("W5")), "W5 bites");
+        let mut bad = stage.clone();
+        bad.importance = 1;
+        assert!(weaker(&input.order, &bad, &input.order.param_floor, &input.allowed_touches).iter().any(|r| r.starts_with("W8")), "W8 bites");
+        let mut bad = stage.clone();
+        bad.steps.clear();
+        assert!(weaker(&input.order, &bad, &input.order.param_floor, &input.allowed_touches).iter().any(|r| r.starts_with("W9")), "W9 bites");
+        let mut bad = stage.clone();
+        bad.touches = vec!["etc/passwd".into()];
+        assert!(weaker(&input.order, &bad, &input.order.param_floor, &input.allowed_touches).iter().any(|r| r.starts_with("W10")), "W10 bites");
+    }
+
+    #[test]
+    fn spawn_expand_adds_item_and_guards_closing() {
+        let input = expansion_fixture();
+        let tree = plan_order(&input).expect("plan");
+        let existing: Vec<(PlannedStage, crate::transitions::TaskState)> = tree.stages.iter().map(|s| (s.clone(), crate::transitions::TaskState::Ready)).collect();
+        let mut input2 = expansion_fixture();
+        input2.order.items.push(OrderItem { id: "extra".into(), after: vec!["docs".into()], systems: vec![SystemLine::Art] });
+        input2.order.acceptance.push(CoveredItem { id: "AC-03".into(), item: "extra".into() });
+        let grown = spawn_expand(&input2, &existing, "extra").expect("spawn");
+        let names: Vec<&str> = grown.stages.iter().map(|s| s.name.as_str()).collect();
+        assert!(names.contains(&"extra-art") && names.contains(&"extra-fixed"), "new item pieces added: {names:?}");
+        assert_eq!(names.iter().filter(|n| **n == "final-review").count(), 1, "closing recomputed once");
+        let mut taken = existing.clone();
+        for (s, st) in taken.iter_mut() {
+            if s.name == "final-review" {
+                *st = crate::transitions::TaskState::Taken;
+            }
+        }
+        assert!(matches!(spawn_expand(&input2, &taken, "extra"), Err(crate::model::Refusal::ExpansionConflict { .. })), "in-flight closing refuses spawn");
+    }
+
+    #[test]
+    fn topo_order_rejects_cycle() {
+        let mut stages = vec![
+            PlannedStage { name: "a".into(), needs: vec!["b".into()], ..Default::default() },
+            PlannedStage { name: "b".into(), needs: vec!["a".into()], ..Default::default() },
+        ];
+        assert!(matches!(topo_order(&stages), Err(crate::model::Refusal::ExpansionConflict { .. })));
+        stages[1].needs = vec!["179:impl".into()];
+        assert!(topo_order(&stages).is_ok(), "cross-order needs ignored by tree graph");
     }
 }

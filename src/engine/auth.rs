@@ -39,6 +39,7 @@ fn command_auth_fields(command: &Command) -> Option<(&str, &str, &str)> {
         Command::MemberRegistered(c) => Some((&c.session, &c.pubkey, &c.sig)),
         Command::MemberRevoked(c) => Some((&c.session, &c.pubkey, &c.sig)),
         Command::MemberRoleAssigned(c) => Some((&c.session, &c.pubkey, &c.sig)),
+        Command::OrderDeclared(c) => Some((&c.session, &c.pubkey, &c.sig)),
         _ => None,
     }
 }

@@ -82,6 +82,52 @@ impl Engine {
             self.apply_roster(&job.command);
             return Ok(None);
         }
+        if let Command::OrderDeclared(c) = &job.command {
+            if c.spec.id.is_empty() || c.spec.id != job.order {
+                let refusal = Refusal::FormatInvalid { stage: c.spec.id.clone(), reasons: "OrderSpec.id 須非空且與 job order 一致".to_string() };
+                let rendered = refusal.render();
+                let state = self.order_state(&job.order);
+                state.dedup.insert(job.command_id.clone(), DedupEntry { outcome: Some(rendered.clone()), stage: Some(job.command.stage().to_string()) });
+                return Ok(Some(rendered));
+            }
+            if let Some(stamped) = self.order_state(&job.order).spec.clone()
+                && stamped != c.spec
+            {
+                let refusal = Refusal::FingerprintMismatch { incoming: crate::orderdef::spec_fingerprint(&c.spec), stamped: crate::orderdef::spec_fingerprint(&stamped) };
+                let rendered = refusal.render();
+                let state = self.order_state(&job.order);
+                state.dedup.insert(job.command_id.clone(), DedupEntry { outcome: Some(rendered.clone()), stage: Some(job.command.stage().to_string()) });
+                return Ok(Some(rendered));
+            }
+            self.next_seq();
+            let mut line = JournalLine {
+                v: 3,
+                seq: self.seq,
+                prev: self.last_hash.clone(),
+                hash: String::new(),
+                typ: "order_declared".to_string(),
+                order: job.order.clone(),
+                kind: job.command.kind().to_string(),
+                command_id: job.command_id.clone(),
+                at: at.clone(),
+                input: Some(job.command.to_wire()),
+                outcome: Some("ok".to_string()),
+                stage: String::new(),
+                digest: String::new(),
+                payload: None,
+                intent_event: None,
+                quality: None,
+                epoch: self.epoch,
+            };
+            line.hash = self.hash_for(&line);
+            self.last_hash = line.hash.clone();
+            self.pending.push(serde_json::to_string(&line).map_err(|e| KernelError::Io(IoFailure::message(e.to_string())))?);
+            self.since_checkpoint += 1;
+            let state = self.order_state(&job.order);
+            state.spec = Some(c.spec.clone());
+            state.version += 1;
+            return Ok(None);
+        }
         let gated = matches!(job.command, Command::Commit(_) | Command::HandIn(_) | Command::Release(_) | Command::Refresh(_));
         {
             let state = self.order_state(&job.order);

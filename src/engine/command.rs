@@ -94,6 +94,8 @@ pub struct WireInput {
     pub member: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub roles: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spec: Option<crate::orderdef::OrderSpec>,
 }
 
 fn is_zero_u64(v: &u64) -> bool {
@@ -162,6 +164,14 @@ pub struct MemberRoleAssignedCmd {
     pub pubkey: String,
     pub sig: String,
     pub roles: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct OrderDeclaredCmd {
+    pub spec: crate::orderdef::OrderSpec,
+    pub session: String,
+    pub pubkey: String,
+    pub sig: String,
 }
 
 #[derive(Clone, Debug)]
@@ -350,6 +360,7 @@ pub enum Command {
     MemberRegistered(MemberRegisteredCmd),
     MemberRevoked(MemberRevokedCmd),
     MemberRoleAssigned(MemberRoleAssignedCmd),
+    OrderDeclared(OrderDeclaredCmd),
     Intent(IntentCmd),
 }
 
@@ -376,6 +387,7 @@ impl Command {
             Command::MemberRegistered(_) => "MemberRegistered",
             Command::MemberRevoked(_) => "MemberRevoked",
             Command::MemberRoleAssigned(_) => "MemberRoleAssigned",
+            Command::OrderDeclared(_) => "OrderDeclared",
             Command::Intent(_) => "IntentEvent",
         }
     }
@@ -401,6 +413,7 @@ impl Command {
             Command::MemberRegistered(c) => &c.member,
             Command::MemberRevoked(c) => &c.member,
             Command::MemberRoleAssigned(c) => &c.member,
+            Command::OrderDeclared(c) => &c.spec.id,
             Command::Intent(_) => "",
         }
     }
@@ -538,6 +551,11 @@ impl Command {
                 wire.pubkey = c.pubkey.clone();
                 wire.roles = c.roles.clone();
             }
+            Command::OrderDeclared(c) => {
+                wire.spec = Some(c.spec.clone());
+                wire.session = c.session.clone();
+                wire.pubkey = c.pubkey.clone();
+            }
             Command::FailMerge(c) => wire.reason = c.reason.clone(),
             _ => {}
         }
@@ -620,6 +638,7 @@ impl Command {
             "MemberRegistered" => Command::MemberRegistered(MemberRegisteredCmd { member: wire.member, session: wire.session, pubkey: wire.pubkey, sig: String::new(), pubkey_fp: wire.pubkey_fp, roles: wire.roles }),
             "MemberRevoked" => Command::MemberRevoked(MemberRevokedCmd { member: wire.member, session: wire.session, pubkey: wire.pubkey, sig: String::new() }),
             "MemberRoleAssigned" => Command::MemberRoleAssigned(MemberRoleAssignedCmd { member: wire.member, session: wire.session, pubkey: wire.pubkey, sig: String::new(), roles: wire.roles }),
+            "OrderDeclared" => Command::OrderDeclared(OrderDeclaredCmd { spec: wire.spec.unwrap_or_default(), session: wire.session, pubkey: wire.pubkey, sig: String::new() }),
             _ => return None,
         })
     }
