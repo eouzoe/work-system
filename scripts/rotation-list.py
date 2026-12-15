@@ -38,6 +38,24 @@ def state_dir() -> Path:
     return base / "opencode" / "work-system"
 
 
+def attributed_nodes(classified_map: dict, sid: str) -> list[str]:
+    raw = classified_map.get(sid)
+    if isinstance(raw, str):
+        return [raw]
+    if isinstance(raw, list):
+        return [str(n) for n in raw]
+    return []
+
+
+def is_whitelisted(classified_map: dict, sid: str) -> bool:
+    return any(not n.startswith(ERA_NODE_PREFIX) for n in attributed_nodes(classified_map, sid))
+
+
+def is_era_only(classified_map: dict, sid: str) -> bool:
+    nodes = attributed_nodes(classified_map, sid)
+    return bool(nodes) and all(n.startswith(ERA_NODE_PREFIX) for n in nodes)
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="Emit next rotation batch from keyword subset (read-only)")
     ap.add_argument("--count", type=int, default=39)
@@ -53,21 +71,6 @@ def main() -> int:
     classified_map: dict = classified_raw if isinstance(classified_raw, dict) else {}
     classified_set: set[str] = set(classified_map.keys()) if isinstance(classified_raw, dict) else (
         set(classified_raw) if isinstance(classified_raw, list) else set())
-
-    def attributed_nodes(sid: str) -> list[str]:
-        raw = classified_map.get(sid)
-        if isinstance(raw, str):
-            return [raw]
-        if isinstance(raw, list):
-            return [str(n) for n in raw]
-        return []
-
-    def is_whitelisted(sid: str) -> bool:
-        return any(not n.startswith(ERA_NODE_PREFIX) for n in attributed_nodes(sid))
-
-    def is_era_only(sid: str) -> bool:
-        nodes = attributed_nodes(sid)
-        return bool(nodes) and all(n.startswith(ERA_NODE_PREFIX) for n in nodes)
 
     rows: dict[str, tuple[str, str, str]] = {}
     seen: set[str] = set()
@@ -88,10 +91,10 @@ def main() -> int:
                     continue
                 seen.add(sid)
                 isolated_total += 1
-                if is_era_only(sid):
+                if is_era_only(classified_map, sid):
                     era_excluded += 1
                     continue
-                if not is_whitelisted(sid):
+                if not is_whitelisted(classified_map, sid):
                     continue
                 whitelisted_total += 1
                 if any(kw in (txt or "") for kw in KEYWORDS):

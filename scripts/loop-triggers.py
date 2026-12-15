@@ -14,7 +14,11 @@ CI surface (169 impl-fix): latest completed nightly run of CI_NIGHTLY_REPO is
 queried read-only via `gh api` and compared against ci_nightly_baseline in
 loop-baseline.json; a new completed run with conclusion=failure joins the
 event trigger (URL in detail), success only advances the baseline, and any
-gh failure is an explicit SKIP (never silently ok).
+gh failure is an explicit SKIP (never silently ok). Ordering (pr-197):
+loop-triggers.json is written+fsynced BEFORE the CI baseline advances, so a
+crash between the two duplicates the event on the next run instead of
+losing it; non-failure conclusions advance the baseline without triggering,
+recorded as disposition in the event detail.
 Writes ONLY state-dir files (loop-baseline.json / loop-triggers.json).
 Never opens orders, never writes board state.
 """
@@ -32,10 +36,24 @@ LEGACY_DB = Path("/home/eouzoe/src/active/cp-lab/docs/said/said.db")
 SAID_INCREMENT_THRESHOLD = 50
 TIMEOUT_DAYS = 7
 PRODUCT_UNCLASSIFIED_THRESHOLD = 20
-# G1 whitelist maintenance point (report 199), same constant as rotation-list.py:
-# era-bucket nodes sealed in bulk carry this prefix; saids attributed only to
-# such nodes are excluded from classified-population counts (era_excluded).
-ERA_NODE_PREFIX = "era-archived-"
+# G1 whitelist single source of truth (169 impl-fix2, 201 review pr-192):
+# rotation-list.py defines ERA_NODE_PREFIX / is_whitelisted / is_era_only;
+# this module loads that module so the copies cannot drift (identity is
+# test-guarded in scripts/test_loop_scripts.py).
+def _load_rotation_list():
+    import importlib.util
+
+    path = Path(__file__).resolve().with_name("rotation-list.py")
+    spec = importlib.util.spec_from_file_location("rotation_list", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+rotation_list = _load_rotation_list()
+ERA_NODE_PREFIX = rotation_list.ERA_NODE_PREFIX
+is_whitelisted = rotation_list.is_whitelisted
+is_era_only = rotation_list.is_era_only
 CI_NIGHTLY_REPO = "eouzoe/work-system-ts"
 CI_NIGHTLY_BRANCH = "nightly"
 
@@ -93,6 +111,14 @@ def query_latest_completed_nightly() -> tuple[dict | None, str]:
     return None, "no completed nightly run returned by gh api"
 
 
+def _write_json_fsync(path: Path, payload: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(json.dumps(payload, ensure_ascii=False, indent=1))
+        f.flush()
+        os.fsync(f.fileno())
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="Evaluate ops-loop triggers (read-only; never opens orders)")
     ap.add_argument("--repo", default=str(Path(__file__).resolve().parent.parent))
@@ -112,21 +138,6 @@ def main() -> int:
     classified_set = set(classified_map.keys())
     pop = said_population(classified_set)
 
-    def attributed_nodes(sid: str) -> list[str]:
-        raw = classified_map.get(sid)
-        if isinstance(raw, str):
-            return [raw]
-        if isinstance(raw, list):
-            return [str(n) for n in raw]
-        return []
-
-    def is_whitelisted(sid: str) -> bool:
-        return any(not n.startswith(ERA_NODE_PREFIX) for n in attributed_nodes(sid))
-
-    def is_era_only(sid: str) -> bool:
-        nodes = attributed_nodes(sid)
-        return bool(nodes) and all(n.startswith(ERA_NODE_PREFIX) for n in nodes)
-
     # Product-domain unclassified under isolation: sids in the isolated
     # population (state DB in full + legacy DB classified-only) that are not
     # classified into this board. Legacy contributes 0 by construction; the
@@ -138,9 +149,9 @@ def main() -> int:
     product_unclassified = len(pop["union"] - classified_set)
     state_unclassified = len(pop["state"] - classified_set)
     legacy_consistent = pop["legacy_included"] <= classified_set
-    era_excluded = sum(1 for sid in pop["union"] if is_era_only(sid))
-    legacy_whitelisted_included = sum(1 for sid in pop["legacy_included"] if is_whitelisted(sid))
-    whitelisted_total = sum(1 for sid in pop["union"] if is_whitelisted(sid))
+    era_excluded = sum(1 for sid in pop["union"] if is_era_only(classified_map, sid))
+    legacy_whitelisted_included = sum(1 for sid in pop["legacy_included"] if is_whitelisted(classified_map, sid))
+    whitelisted_total = sum(1 for sid in pop["union"] if is_whitelisted(classified_map, sid))
 
     sdir = state_dir()
     sdir.mkdir(parents=True, exist_ok=True)
@@ -169,7 +180,7 @@ def main() -> int:
             "scanned_at": now.isoformat().replace("+00:00", "Z"),
             "seq": seq,
         }
-        baseline_path.write_text(json.dumps(baseline, ensure_ascii=False, indent=1), encoding="utf-8")
+        _write_json_fsync(baseline_path, baseline)
         base_age = 0.0
         said_delta = 0
         debts_delta = 0
@@ -182,37 +193,45 @@ def main() -> int:
 
     # CI nightly surface: compare latest completed run against baseline.
     # New failure run -> ci_hit (joins event trigger, URL in detail). Success
-    # (or any non-failure conclusion) -> baseline advance only. gh failure ->
-    # explicit skip; baseline ci field left untouched.
+    # (or any non-failure conclusion) -> baseline advance only, recorded in
+    # detail disposition. gh failure -> explicit skip; baseline ci untouched.
+    # Ordering (201 review pr-197): the pending baseline advance is applied
+    # only AFTER loop-triggers.json is written+fsynced below, so a crash in
+    # between re-detects (duplicates) the event instead of losing it.
     ci_latest, ci_skip_reason = query_latest_completed_nightly()
     ci_hit = False
+    pending_ci_baseline = None
     baseline_ci = baseline.get("ci_nightly_baseline") if isinstance(baseline.get("ci_nightly_baseline"), dict) else None
     baseline_ci_run_id = baseline_ci.get("run_id") if baseline_ci else None
     if ci_latest is None:
         ci_detail = {"hit": False, "skipped": True, "reason": ci_skip_reason,
-                     "baseline_run_id": baseline_ci_run_id}
+                     "disposition": "skip", "baseline_run_id": baseline_ci_run_id}
     else:
         if baseline_origin == "created":
             ci_reason = "baseline established this run"
+            ci_disposition = "baseline-established"
         elif baseline_ci_run_id == ci_latest["run_id"]:
             ci_reason = "no new completed nightly run"
+            ci_disposition = "no-new-run"
         elif ci_latest["conclusion"] == "failure":
             ci_hit = True
             ci_reason = "new completed nightly run (failure)"
+            ci_disposition = "trigger-failure"
         else:
             ci_reason = f"new completed nightly run ({ci_latest['conclusion']})"
+            ci_disposition = "advance-baseline-no-trigger"
         ci_detail = {
             "hit": ci_hit, "skipped": False, "reason": ci_reason,
+            "disposition": ci_disposition,
             "run_id": ci_latest["run_id"], "head_sha": ci_latest["sha"],
             "conclusion": ci_latest["conclusion"], "url": ci_latest["url"],
             "baseline_run_id": baseline_ci_run_id,
         }
         if baseline_ci_run_id != ci_latest["run_id"]:
-            baseline["ci_nightly_baseline"] = {
+            pending_ci_baseline = {
                 "sha": ci_latest["sha"], "conclusion": ci_latest["conclusion"],
                 "run_id": ci_latest["run_id"],
             }
-            baseline_path.write_text(json.dumps(baseline, ensure_ascii=False, indent=1), encoding="utf-8")
 
     triggers = {
         "freeze": {"hit": publish_state == "archived", "detail": f"141 publish state={publish_state}"},
@@ -246,7 +265,10 @@ def main() -> int:
         "baseline": baseline,
         "triggers": triggers,
     }
-    (sdir / "loop-triggers.json").write_text(json.dumps(result, ensure_ascii=False, indent=1), encoding="utf-8")
+    _write_json_fsync(sdir / "loop-triggers.json", result)
+    if pending_ci_baseline is not None:
+        baseline["ci_nightly_baseline"] = pending_ci_baseline
+        _write_json_fsync(baseline_path, baseline)
     for name, t in triggers.items():
         print(f"{name}: {'TRIGGERED' if t['hit'] else 'ok'} {t}")
     if ci_detail.get("skipped"):
