@@ -1,9 +1,0 @@
-[changelog]
-header = "# Changelog\n"
-body = "{% for group, commits in commits | group_by(attribute=\"group\") %}### {{ group }}\n{% for commit in commits %} - {{ commit.message | upper_first }}\n{% endfor %}\n{% endfor %}"
-footer = ""
-[git]
-conventional_commits = true
-[remote.github]
-owner = "eouzoe"
-repo = "work-system"

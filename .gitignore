@@ -9,10 +9,6 @@
 # cutover archive (cp-lab copies, never shipped)
 /dev-archive/
 
-# cutover bridges (dev-archive mirrors, never shipped)
+# live path bridge: tools -> dev-archive/tools symlink (never shipped)
 /tools
-/orders
-/work
-/research
-/plan
 __pycache__/
