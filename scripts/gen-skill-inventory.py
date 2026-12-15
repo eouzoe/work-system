@@ -38,7 +38,7 @@ def plugin_tools(plugin_path: str) -> list[str]:
         return []
     text = open(plugin_path, encoding="utf-8").read()
     names = set(re.findall(r'name:\s*"([a-z0-9_]+)"', text))
-    return sorted(n for n in names if n.startswith(("work_", "doctor_", "micro_", "spawn_", "collect_", "verify_", "stage_")))
+    return sorted(n for n in names if n.startswith(("work_", "doctor_", "micro_", "spawn_", "collect_", "verify_", "stage_", "audit_")))
 
 
 def main() -> int:

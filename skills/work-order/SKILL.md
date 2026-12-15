@@ -80,6 +80,8 @@ MCP server 工具（生成時點 binary 的 tools/list）：
 - `work_status`
 - `work_take`
 plugin 工具（自 index.ts 定義掃描）：
+- `audit_query`
+- `audit_scope`
 - `collect_stage`
 - `doctor_counts`
 - `spawn_stage`
