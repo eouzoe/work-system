@@ -3291,4 +3291,42 @@ mod tests {
         assert_eq!(syncs.load(Ordering::SeqCst), 4, "F1: every drained batch synced before ack (non-key batches included)");
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn landlock_degrades_getter_reads_counter() {
+        let dir = tmpdir("landlock-getter");
+        let engine = Engine::open_memory(&dir, 1_000_000_000).unwrap();
+        super::LANDLOCK_DEGRADES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        assert_eq!(engine.landlock_degrades(), Engine::landlock_degrade_count());
+        assert!(engine.landlock_degrades() > 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn capability_consumed_blocks_commit_replay() {
+        let dir = tmpdir("cap-replay");
+        let mut engine = Engine::open_memory(&dir, 1_000_000_000).unwrap();
+        let seed = engine.session_seed("alice-sess").expect("alice seed");
+        let mut plan = gatekill_plan("p1", "s1");
+        if let Command::Plan(pc) = &mut plan.command {
+            pc.session = "alice-sess".into();
+        }
+        assert!(engine.send(plan).unwrap().is_none());
+        let offer = Job { command_id: "o1".into(), order: "900".into(), command: Command::Offer(OfferCmd { stage: "s1".into(), session: "alice-sess".into(), pubkey: String::new(), sig: String::new(), intent: None }) };
+        assert!(engine.send(offer).unwrap().is_none());
+        let mut take_cmd = Command::Take(TakeCmd { role: String::new(), stage: "s1".into(), session: "alice-sess".into(), attempt: 1, pubkey: String::new(), sig: String::new() });
+        apply_command_signature(&seed, "t1", "900", &mut take_cmd);
+        let took = engine.send(Job { command_id: "t1".into(), order: "900".into(), command: take_cmd }).unwrap();
+        assert!(took.is_none(), "signed take mints capability: {took:?}");
+        let mut commit_cmd = Command::Commit(CommitCmd { stage: "s1".into(), session: "alice-sess".into(), attempt: 1, change: "change-1".into(), pubkey: String::new(), sig: String::new() });
+        apply_command_signature(&seed, "c1", "900", &mut commit_cmd);
+        let first = engine.send(Job { command_id: "c1".into(), order: "900".into(), command: commit_cmd.clone() }).unwrap();
+        assert!(first.is_none(), "first commit consumes capability: {first:?}");
+        let mut replay_cmd = Command::Commit(CommitCmd { stage: "s1".into(), session: "alice-sess".into(), attempt: 1, change: "change-1".into(), pubkey: String::new(), sig: String::new() });
+        apply_command_signature(&seed, "c2", "900", &mut replay_cmd);
+        let replay = engine.send(Job { command_id: "c2".into(), order: "900".into(), command: replay_cmd }).unwrap();
+        let refused = replay.expect("capability replay refused");
+        assert!(refused.contains("已用過"), "consumed capability named: {refused}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

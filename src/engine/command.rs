@@ -702,4 +702,33 @@ mod tests {
         let missing = Command::from_kind_str("IntentEvent", WireInput::default());
         assert!(missing.is_none(), "IntentEvent 缺 intent_event 時不可偽造重建");
     }
+
+    #[test]
+    fn gated_fields_exact_tuples() {
+        let commit = Command::Commit(CommitCmd { stage: "s1".into(), session: "alice".into(), attempt: 2, change: "ch-1".into(), pubkey: "pk".into(), sig: "sg".into() });
+        assert_eq!(commit.gated_fields(), Some(("s1", "alice", 2, "ch-1")));
+        let handin = Command::HandIn(HandInCmd { stage: "s2".into(), session: "bob".into(), attempt: 3, changes: vec![Proven::from_proof("p1".to_string())], pubkey: "pk2".into(), sig: "sg2".into() });
+        assert_eq!(handin.gated_fields(), Some(("s2", "bob", 3, "p1")));
+        let release = Command::Release(ReleaseCmd { stage: "s3".into(), session: "carol".into(), attempt: 1, reason: "r".into(), pubkey: "pk3".into(), sig: "sg3".into() });
+        assert_eq!(release.gated_fields(), Some(("s3", "carol", 1, "")));
+        let refresh = Command::Refresh(RefreshCmd { stage: "s4".into(), session: "dan".into(), attempt: 5, pubkey: "pk4".into(), sig: "sg4".into() });
+        assert_eq!(refresh.gated_fields(), Some(("s4", "dan", 5, "")));
+    }
+
+    #[test]
+    fn accept_wire_roundtrip_preserves_session_pubkey() {
+        let accept = Command::Accept(AcceptCmd { stage: "s1".into(), session: "judge".into(), pubkey: "pk-judge".into(), sig: "sg".into(), sealed: Vec::new() });
+        let wire = accept.to_wire();
+        assert_eq!(wire.session, "judge");
+        assert_eq!(wire.pubkey, "pk-judge");
+        let back = Command::from_kind_str("AcceptStage", wire).expect("AcceptStage kind 必須能重建");
+        match back {
+            Command::Accept(c) => {
+                assert_eq!(c.session, "judge");
+                assert_eq!(c.pubkey, "pk-judge");
+                assert_eq!(c.stage, "s1");
+            }
+            other => panic!("expected Accept, got {}", other.kind()),
+        }
+    }
 }
