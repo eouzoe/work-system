@@ -1,0 +1,6 @@
+[Unit]
+Description=work-system board read-only snapshot (checkpoint + said counts)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/env python3 /home/eouzoe/src/active/work-system-rust/scripts/board-snapshot.py
