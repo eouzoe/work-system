@@ -1577,3 +1577,55 @@ slug = "gen26-plan-entries"
 title = "chore: add gen19 plan entries pr-163/pr-166"
 mode = "cherry"
 source = "nspxoystvxukqxsnoqknuztolstqpopw"
+
+[[pr]]
+n = 205
+allow_empty = true
+slug = "loop-scripts-fixture-suite"
+title = "test(scripts): fixture suite for loop scripts CI/whitelist/isolation (169 impl-fix)"
+mode = "cherry"
+source = "nuzynutxonyxyplyxqmtxlwtxkruptyz"
+
+[[pr]]
+n = 206
+slug = "mutants-kill-six-gen25"
+title = "test(mutants): kill six gen25 survivors + drop from baseline (141 freeze25)"
+mode = "cherry"
+source = "mxryuwxzqzlwkrsvkxtkxnwpwrvywwmt"
+
+[[pr]]
+n = 207
+slug = "recurring-error-escalation"
+title = "feat(scripts): recurring-error escalation surface in loop-triggers (169 impl-fix)"
+mode = "cherry"
+source = "pwprvmtozqtnzouvwkpkywnokuywrxrp"
+
+[[pr]]
+n = 208
+slug = "formula-escalation-scoring"
+title = "feat(scripts): formula-based escalation scoring for loop-triggers (169 impl-fix)"
+mode = "cherry"
+source = "zqsuskoskkrwyztxqlwnvooqvwkwoyrr"
+
+[[pr]]
+n = 209
+slug = "multiwindow-burn-rate"
+title = "feat(scripts): multiwindow burn-rate escalation levels (169 impl-fix)"
+mode = "cherry"
+source = "lotmrymmlnmxmzsqnnvrppustnzxyznn"
+exception = "Exception: multiwindow-burn-rate lands as one unit (over the 200-line guide)."
+
+[[pr]]
+n = 210
+slug = "mutants-baseline-gen26-recalibration"
+title = "ci(mutants): recalibrate baseline from gen26 run artifacts (141 freeze25)"
+mode = "cherry"
+source = "pozwvxvtootwtrkwkzssoxmnpnuvvssv"
+exception = "Exception: mutants-baseline-gen26-recalibration lands as one unit (over the 200-line guide)."
+
+[[pr]]
+n = 211
+slug = "gen27-plan-entries"
+title = "chore: add gen19 plan entries pr-163/pr-166"
+mode = "cherry"
+source = "msunzmsxknroswmplqozxrqsmywurwsz"
