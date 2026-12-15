@@ -1131,6 +1131,67 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
     #[test]
+    fn prove_sandbox_allows_mkdir_and_remove_file_in_allowed_roots() {
+        if !landlock_usable() {
+            eprintln!("landlock 不可用（降級模式），跳過沙箱放行斷言");
+            return;
+        }
+        use std::os::unix::process::CommandExt;
+        let cwd = std::env::current_dir().unwrap();
+        let unique = format!("{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0));
+        let cwd_subdir = cwd.join(format!(".ws-mk-{unique}"));
+        let tmp_subdir = std::env::temp_dir().join(format!("ws-mk-{unique}"));
+        let cwd_remove = cwd.join(format!(".ws-mk-remove-{unique}.txt"));
+        let tmp_remove = std::env::temp_dir().join(format!("ws-mk-remove-{unique}.txt"));
+        let _ = std::fs::remove_dir_all(&cwd_subdir);
+        let _ = std::fs::remove_dir_all(&tmp_subdir);
+        std::fs::write(&cwd_remove, b"x").unwrap();
+        std::fs::write(&tmp_remove, b"x").unwrap();
+        let script = format!(
+            "mkdir '{0}' && mkdir '{1}' && rmdir '{0}' && rmdir '{1}' && rm '{2}' && rm '{3}'",
+            cwd_subdir.display(),
+            tmp_subdir.display(),
+            cwd_remove.display(),
+            tmp_remove.display()
+        );
+        let mut cmd = std::process::Command::new("/bin/sh");
+        cmd.arg("-c").arg(&script);
+        unsafe {
+            cmd.pre_exec(|| {
+                libc::setsid();
+                libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0);
+                Engine::landlock_prove_sandbox()
+            });
+        }
+        let cleanup = |cwd_subdir: &Path, tmp_subdir: &Path, cwd_remove: &Path, tmp_remove: &Path| {
+            let _ = std::fs::remove_dir_all(cwd_subdir);
+            let _ = std::fs::remove_dir_all(tmp_subdir);
+            let _ = std::fs::remove_file(cwd_remove);
+            let _ = std::fs::remove_file(tmp_remove);
+        };
+        let output = match cmd.output() {
+            Ok(o) => o,
+            Err(e) if Engine::landlock_spawn_is_create_unsupported(&e) => {
+                eprintln!("landlock 建立不支援（{e}），降級跳過沙箱放行斷言");
+                cleanup(&cwd_subdir, &tmp_subdir, &cwd_remove, &tmp_remove);
+                return;
+            }
+            Err(e) => panic!("spawn sandboxed sh failed: {e}"),
+        };
+        assert!(
+            output.status.success(),
+            "沙箱內 cwd 與 /tmp 的 mkdir/rmdir/rm（FS_MAKE_DIR、FS_REMOVE_DIR、FS_REMOVE_FILE）應放行：status={} stdout={} stderr={}",
+            output.status,
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(!cwd_subdir.exists(), "cwd 內 mkdir+rmdir 應在沙箱內成功（已建已刪）");
+        assert!(!tmp_subdir.exists(), "/tmp 內 mkdir+rmdir 應在沙箱內成功（已建已刪）");
+        assert!(!cwd_remove.exists(), "cwd 內 remove_file 應在沙箱內成功");
+        assert!(!tmp_remove.exists(), "/tmp 內 remove_file 應在沙箱內成功");
+        cleanup(&cwd_subdir, &tmp_subdir, &cwd_remove, &tmp_remove);
+    }
+    #[test]
     fn queue_full_is_typed_refusal_not_block() {
         let (tx, rx) = std::sync::mpsc::sync_channel::<Envelope>(1);
         let (reply_tx, _reply_rx) = std::sync::mpsc::channel();
