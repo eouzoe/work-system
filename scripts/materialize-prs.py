@@ -2496,11 +2496,96 @@ def _smoke_nightly(ctx: Ctx):
     print("SMOKE nightly cargo check --all-targets ok")
 
 
+CHANGELOG_BASE_MARKER = "<!-- changelog-base: "
+ORDER_REF_RE = re.compile(r"\((\d{3})(?:\s+([^)]+))?\)\s*$")
+
+
+def changelog_group(first_line: str) -> tuple[str, str]:
+    m = ORDER_REF_RE.search(first_line.strip())
+    if m:
+        order = m.group(1)
+        stage = (m.group(2) or "").strip()
+        return (f"{order} {stage}".strip(), first_line.strip())
+    return ("misc", first_line.strip())
+
+
+def changelog_entries(lines: list[str]) -> dict[str, list[str]]:
+    grouped: dict[str, list[str]] = {}
+    for line in lines:
+        line = line.strip()
+        if not line:
+            continue
+        key, text = changelog_group(line)
+        grouped.setdefault(key, []).append(text)
+    return grouped
+
+
+def changelog_render_section(title: str, grouped: dict[str, list[str]]) -> str:
+    out = [title, ""]
+    for key in sorted(grouped, key=lambda k: (k == "misc", k)):
+        out.append(f"### {key}")
+        out.extend(f"- {entry}" for entry in grouped[key])
+        out.append("")
+    return "\n".join(out)
+
+
+def changelog_base_of(text: str) -> str | None:
+    for line in text.splitlines():
+        if line.startswith(CHANGELOG_BASE_MARKER):
+            return line[len(CHANGELOG_BASE_MARKER):].strip().removesuffix("-->").strip()
+    return None
+
+
+def changelog_apply(repo: Path, release: str | None, log_file: str | None) -> str:
+    path = repo / "CHANGELOG.md"
+    text = path.read_text(encoding="utf-8") if path.exists() else "# Changelog\n\n## [Unreleased]\n"
+    base = changelog_base_of(text)
+    if log_file:
+        lines = Path(log_file).read_text(encoding="utf-8").splitlines()
+    else:
+        rev = f"{base}..@" if base else "@"
+        raw = subprocess.run(
+            ["jj", "log", "-r", rev, "--no-graph", "-T", 'description.first_line() ++ "\\n"'],
+            cwd=repo, capture_output=True, text=True, check=True,
+        ).stdout
+        lines = raw.splitlines()
+    grouped = changelog_entries(lines)
+    new_base_marker = None
+    if not log_file:
+        top = subprocess.run(
+            ["jj", "log", "-r", "@", "--no-graph", "-T", 'change_id ++ "\\n"'],
+            cwd=repo, capture_output=True, text=True, check=True,
+        ).stdout.strip()
+        new_base_marker = top
+    if release:
+        section = changelog_render_section(f"## [{release}]", grouped)
+        if "## [Unreleased]" in text:
+            text = text.replace("## [Unreleased]", section.rstrip() + "\n\n## [Unreleased]", 1)
+        else:
+            text = text.rstrip() + "\n\n" + section
+    elif grouped:
+        section = changelog_render_section("## [Unreleased]", grouped)
+        if "## [Unreleased]" in text:
+            text = text.replace("## [Unreleased]\n", section, 1)
+        else:
+            text = text.rstrip() + "\n\n" + section
+    marker_line = f"{CHANGELOG_BASE_MARKER}{new_base_marker or base or ''} -->"
+    if CHANGELOG_BASE_MARKER in text:
+        kept = [ln for ln in text.splitlines() if not ln.startswith(CHANGELOG_BASE_MARKER)]
+        text = "\n".join(kept).rstrip() + "\n" + marker_line + "\n"
+    else:
+        text = text.rstrip() + "\n" + marker_line + "\n"
+    path.write_text(text, encoding="utf-8")
+    return text
+
+
 def main():
     ap = argparse.ArgumentParser(
         description="Materialize the release PR stack from release/pr-plan.toml.",
         epilog="Correct invocation: --repo is a jj clone of the product repo containing release/pr-plan.toml (change-ID anchors resolve through jj); --work is a NEW empty directory that will be deleted and rebuilt; --clone-from optionally adds object sources (e.g. /tmp/opencode/ws-split) fetched into the scratch clone.")
-    ap.add_argument("command", choices=["build", "verify", "push", "freeze-report"])
+    ap.add_argument("command", choices=["build", "verify", "push", "freeze-report", "changelog"])
+    ap.add_argument("--release", default="", help="changelog only: consolidate Unreleased into this version section")
+    ap.add_argument("--log-file", default="", help="changelog only: read commit first-lines from file instead of jj log")
     ap.add_argument("--repo", default=".")
     ap.add_argument("--work", default="/tmp/opencode/ws-materialized")
     ap.add_argument("--remote", default="")
@@ -2509,6 +2594,9 @@ def main():
     ap.add_argument("--claims", default="", help="freeze-report only: JSON file mapping stage -> claimed tokens")
     args = ap.parse_args()
     repo = Path(args.repo).resolve()
+    if args.command == "changelog":
+        print(changelog_apply(repo, args.release or None, args.log_file or None), end="")
+        return
     plan = tomllib.loads((repo / "release/pr-plan.toml").read_text(encoding="utf-8"))["pr"]
     ctx = Ctx(repo, Path(args.work))
     ctx.clone_from = Path(args.clone_from).resolve() if args.clone_from else repo
