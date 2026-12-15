@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use work_system_rust::engine::{apply_command_signature, derive_session_seed, ed25519_pubkey_hex_from_seed, sealed_commitment, AcceptCmd, ArchiveCmd, Command, CommitCmd, Engine, HandInCmd, Job, MergeCmd, OfferCmd, PlanCmd, RefreshCmd, SealCommitCmd, TakeCmd};
+use work_system_rust::engine::{apply_command_signature, derive_session_seed, ed25519_pubkey_hex_from_seed, sealed_commitment, AcceptCmd, ArchiveCmd, Command, CommitCmd, Engine, HandInCmd, Job, MergeCmd, OfferCmd, PlanCmd, RefreshCmd, ReleaseCmd, SealCommitCmd, TakeCmd};
 use work_system_rust::orderdef::{Direction, SealedReveal};
 
 static COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -154,6 +154,25 @@ fn expired_credentials_are_refused_on_both_clocks() {
     let refused = send_refusal(&mut engine, signed(worker_a, "c-exp-mono", commit_cmd("s1", "sess-a", "change-1")));
     assert!(refused.contains("憑證已過期"), "monotonic expiry refused: {refused}");
     assert!(engine.board("900")["s1"].changes.is_empty());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn expired_credential_release_succeeds_but_commit_still_refused() {
+    let dir = tempdir("expired-release");
+    let mut engine = Engine::open_no_sync(&dir, 1_000_000_000).expect("open engine");
+    let worker_a = seed(66);
+    setup_taken(&mut engine, worker_a);
+    let fp = ed25519_pubkey_hex_from_seed(&worker_a);
+
+    let expired = engine.mint_credential_for_test("900", "s1", "sess-a", 1, &fp, 1000, true);
+    engine.install_credential_for_test(expired);
+    let refused = send_refusal(&mut engine, signed(worker_a, "c-exp-rel", commit_cmd("s1", "sess-a", "change-1")));
+    assert!(refused.contains("憑證已過期"), "commit still refused on expiry: {refused}");
+
+    let release = Command::Release(ReleaseCmd { stage: "s1".to_string(), session: "sess-a".to_string(), attempt: 1, reason: "credential expired; release to recover".to_string(), pubkey: String::new(), sig: String::new() });
+    send_ok(&mut engine, signed(worker_a, "r-exp", release));
+    assert_eq!(engine.board("900")["s1"].state.as_str(), "ready");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

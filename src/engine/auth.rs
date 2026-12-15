@@ -151,6 +151,9 @@ impl Engine {
                 p.session, p.attempt, p.order, p.stage
             ));
         }
+        if kind == "ReleaseStage" {
+            return None;
+        }
         let wall_expired = p.expires_at <= parse_iso_ms(at);
         let mono_expired = cap.deadline.map(|d| std::time::Instant::now() >= d).unwrap_or(false);
         if wall_expired || mono_expired {
