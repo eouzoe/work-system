@@ -94,6 +94,9 @@ impl Engine {
         if let Some(reason) = self.gate_priority_boost(job)? {
             return Ok(Some(reason));
         }
+        if let Some(reason) = self.gate_expedite_take(job)? {
+            return Ok(Some(reason));
+        }
         if let Some(reason) = self.gate_plan_quality(job)? {
             return Ok(Some(reason));
         }
@@ -707,17 +710,46 @@ impl Engine {
     }
 
     pub fn ready_lines(&mut self, line: &str) -> Vec<String> {
-        let mut rows: Vec<(crate::orderdef::PriorityClass, u64, String, String)> = Vec::new();
+        let mut rows: Vec<crate::orderdef::ReadyRow> = Vec::new();
         for order in self.order_ids() {
             let board = self.board(&order);
+            let param_rows: Vec<crate::orderdef::ParamRow> = board.values().map(|t| (t.id.clone(), t.needs.clone(), t.importance, t.urgency, t.flaky)).collect();
+            let params = crate::orderdef::effective_params(&param_rows);
             for t in board.values() {
                 if t.state.as_str() == "ready" && (line.is_empty() || t.line == line) {
-                    rows.push((self.effective_priority(t), t.ready_since_seq, order.clone(), t.id.clone()));
+                    let (ei, eu, blocking) = params.get(&t.id).copied().unwrap_or((2, 2, 0));
+                    let age_windows = if t.ready_since_seq > 0 && self.seq > t.ready_since_seq {
+                        (self.seq - t.ready_since_seq) / crate::orderdef::AGE_WINDOW_SEQ
+                    } else {
+                        0
+                    };
+                    let score = crate::orderdef::task_score(ei, eu, blocking, age_windows);
+                    let seat_rank = if self.effective_priority(t) == crate::orderdef::PriorityClass::P0 { 0 } else { 1 };
+                    let suffix = if t.importance != 0 || t.urgency != 0 || t.flaky || t.expedite || t.freeze {
+                        let mut s = format!(" I{ei} U{eu} b{blocking} score={score}");
+                        if t.expedite {
+                            s.push_str(" expedite");
+                        }
+                        if t.freeze {
+                            s.push_str(" freeze");
+                        }
+                        s
+                    } else {
+                        String::new()
+                    };
+                    rows.push(crate::orderdef::ReadyRow {
+                        seat_rank,
+                        score,
+                        ready_since_seq: t.ready_since_seq,
+                        order: order.clone(),
+                        stage: t.id.clone(),
+                        text: format!("{order}:{} ready{suffix}", t.id),
+                    });
                 }
             }
         }
-        rows.sort();
-        rows.iter().map(|(_, _, order, stage)| format!("{order}:{stage} ready")).collect()
+        crate::orderdef::sort_ready_rows(&mut rows);
+        rows.iter().map(|r| r.text.clone()).collect()
     }
 
     pub(crate) fn effective_priority(&self, task: &Task) -> crate::orderdef::PriorityClass {
@@ -752,6 +784,15 @@ impl Engine {
         if exempt > 0 {
             let note = format!("quality-exempt={exempt}");
             err = if err.is_empty() { note } else { format!("{err} {note}") };
+        }
+        let expedite_active = self
+            .orders
+            .values()
+            .flat_map(|s| s.stages.values())
+            .any(|t| t.expedite && !t.state.is_settled());
+        if expedite_active {
+            let note = "expedite_active=1 main_paused=1";
+            err = if err.is_empty() { note.to_string() } else { format!("{err} {note}") };
         }
         (self.seq, self.orders.len(), stages, err)
     }
@@ -802,6 +843,49 @@ impl Engine {
         state.dedup.insert(job.command_id.clone(), DedupEntry { outcome: Some(rendered.clone()), stage: Some(stage) });
         self.maybe_gate_debt(&job.order.clone(), &refusal);
         Ok(Some(rendered))
+    }
+
+    fn gate_expedite_take(&mut self, job: &Job) -> Result<Option<String>, KernelError> {
+        let Command::Take(c) = &job.command else {
+            return Ok(None);
+        };
+        let (is_expedite, is_freeze) = {
+            let board = self.board(&job.order);
+            let Some(t) = board.get(&c.stage) else {
+                return Ok(None);
+            };
+            let probe = crate::orderdef::StageFormat { stage_kind: t.stage_kind.clone(), ..Default::default() };
+            let freeze = t.freeze || crate::orderdef::effective_stage_kind(&c.stage, &probe).as_deref() == Some("freeze");
+            (t.expedite, freeze)
+        };
+        let mut expedite_active = false;
+        let mut seat_taken: usize = 0;
+        for oid in self.order_ids() {
+            for t in self.board(&oid).values() {
+                if t.expedite && !t.state.is_settled() {
+                    expedite_active = true;
+                    let self_task = oid == job.order && t.id == c.stage;
+                    if !self_task && matches!(t.state, crate::transitions::TaskState::Taken) {
+                        seat_taken += 1;
+                    }
+                }
+            }
+        }
+        let refusal = if is_expedite && !crate::orderdef::expedite_seat_free(seat_taken) {
+            Some(Refusal::ExpediteSeatFull { stage: c.stage.clone() })
+        } else if !crate::orderdef::admission_allows(is_expedite, is_freeze, expedite_active) {
+            Some(Refusal::MainPaused { stage: c.stage.clone() })
+        } else {
+            None
+        };
+        if let Some(refusal) = refusal {
+            let rendered = refusal.render();
+            let state = self.order_state(&job.order);
+            state.dedup.insert(job.command_id.clone(), DedupEntry { outcome: Some(rendered.clone()), stage: Some(job.command.stage().to_string()) });
+            self.maybe_gate_debt(&job.order.clone(), &refusal);
+            return Ok(Some(rendered));
+        }
+        Ok(None)
     }
 
     fn gate_priority_boost(&mut self, job: &Job) -> Result<Option<String>, KernelError> {

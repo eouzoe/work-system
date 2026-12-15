@@ -66,6 +66,18 @@ pub struct WireInput {
     pub sealed_id: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub commitment: String,
+    #[serde(default, skip_serializing_if = "crate::orderdef::is_zero_u8")]
+    pub importance: u8,
+    #[serde(default, skip_serializing_if = "crate::orderdef::is_zero_u8")]
+    pub urgency: u8,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub cost: String,
+    #[serde(default, skip_serializing_if = "crate::orderdef::is_false")]
+    pub flaky: bool,
+    #[serde(default, skip_serializing_if = "crate::orderdef::is_false")]
+    pub expedite: bool,
+    #[serde(default, skip_serializing_if = "crate::orderdef::is_false")]
+    pub freeze: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -94,6 +106,12 @@ pub struct PlanCmd {
     pub touches_undeclared: bool,
     pub priority: Option<crate::orderdef::PriorityClass>,
     pub quality_epoch: Option<u64>,
+    pub importance: u8,
+    pub urgency: u8,
+    pub cost: String,
+    pub flaky: bool,
+    pub expedite: bool,
+    pub freeze: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -368,6 +386,12 @@ impl Command {
                 wire.touches_undeclared = c.touches_undeclared;
                 wire.priority = c.priority;
                 wire.quality_epoch = c.quality_epoch;
+                wire.importance = c.importance;
+                wire.urgency = c.urgency;
+                wire.cost = c.cost.clone();
+                wire.flaky = c.flaky;
+                wire.expedite = c.expedite;
+                wire.freeze = c.freeze;
             }
             Command::Intent(c) => wire.intent_event = Some((*c.event).clone()),
             Command::Accept(c) => {
@@ -459,6 +483,12 @@ impl Command {
                 touches_undeclared: wire.touches_undeclared,
                 priority: wire.priority,
                 quality_epoch: wire.quality_epoch,
+                importance: wire.importance,
+                urgency: wire.urgency,
+                cost: wire.cost,
+                flaky: wire.flaky,
+                expedite: wire.expedite,
+                freeze: wire.freeze,
             }),
             "IntentEvent" => Command::Intent(IntentCmd { event: Box::new(wire.intent_event?) }),
             "OfferStage" => Command::Offer(OfferCmd { stage: wire.stage, session: wire.session, pubkey: wire.pubkey, sig: String::new(), intent: None }),

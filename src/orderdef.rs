@@ -157,6 +157,26 @@ pub struct StageFormat {
     pub feedback_refs: Vec<String>,
     #[serde(default)]
     pub quality_epoch: u64,
+    #[serde(default, skip_serializing_if = "is_zero_u8")]
+    pub importance: u8,
+    #[serde(default, skip_serializing_if = "is_zero_u8")]
+    pub urgency: u8,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub cost: String,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub flaky: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub expedite: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub freeze: bool,
+}
+
+pub fn is_zero_u8(v: &u8) -> bool {
+    *v == 0
+}
+
+pub fn is_false(v: &bool) -> bool {
+    !*v
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -381,6 +401,93 @@ pub fn effective_priority(declared: PriorityClass, ready_since_seq: u64, current
     let windows = (current_seq - ready_since_seq) / AGE_WINDOW_SEQ;
     let shifted = declared.index().saturating_sub(windows.min(2) as u8);
     PriorityClass::from_index(declared.index().min(shifted.max(1)))
+}
+
+/// 參數行：(id, needs, declared importance, declared urgency, flaky)。0 = 未宣告（預設 2）。
+pub type ParamRow = (String, Vec<String>, u8, u8, bool);
+
+fn param_base(declared: u8) -> u8 {
+    match declared {
+        0 => 2,
+        1..=5 => declared,
+        _ => 5,
+    }
+}
+
+/// 205 §3.1 priority inheritance：I/U 沿 blocking 圖傳播 max（下游傳播值拉升上游）；
+/// 直接依賴數為 blocking 計數項。回傳 id → (effI, effU, direct_dependents)。
+pub fn effective_params(rows: &[ParamRow]) -> BTreeMap<String, (u8, u8, usize)> {
+    let mut dependents: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut base: BTreeMap<String, (u8, u8)> = BTreeMap::new();
+    for (id, needs, i_decl, u_decl, flaky) in rows {
+        let u_base = if *flaky { param_base(*u_decl).max(4) } else { param_base(*u_decl) };
+        base.insert(id.clone(), (param_base(*i_decl), u_base));
+        for need in needs {
+            dependents.entry(need.clone()).or_default().push(id.clone());
+        }
+    }
+    fn eff(id: &str, base: &BTreeMap<String, (u8, u8)>, dependents: &BTreeMap<String, Vec<String>>, memo: &mut BTreeMap<String, (u8, u8)>, visiting: &mut BTreeSet<String>) -> (u8, u8) {
+        if let Some(v) = memo.get(id) {
+            return *v;
+        }
+        let own = base.get(id).copied().unwrap_or((2, 2));
+        if !visiting.insert(id.to_string()) {
+            return own;
+        }
+        let mut out = own;
+        if let Some(deps) = dependents.get(id) {
+            for d in deps {
+                let dv = eff(d, base, dependents, memo, visiting);
+                out.0 = out.0.max(dv.0);
+                out.1 = out.1.max(dv.1);
+            }
+        }
+        visiting.remove(id);
+        memo.insert(id.to_string(), out);
+        out
+    }
+    let mut memo: BTreeMap<String, (u8, u8)> = BTreeMap::new();
+    let mut out: BTreeMap<String, (u8, u8, usize)> = BTreeMap::new();
+    for (id, _, _, _, _) in rows {
+        let (ei, eu) = eff(id, &base, &dependents, &mut memo, &mut BTreeSet::new());
+        let blocking = dependents.get(id).map(|v| v.len()).unwrap_or(0);
+        out.insert(id.clone(), (ei, eu, blocking));
+    }
+    out
+}
+
+/// 196 §2 score：I*4 + U*2 + min(blocking,5) + min(age_windows,2)*2。
+pub fn task_score(eff_i: u8, eff_u: u8, blocking: usize, age_windows: u64) -> i64 {
+    eff_i as i64 * 4 + eff_u as i64 * 2 + (blocking.min(5) as i64) + (age_windows.min(2) as i64) * 2
+}
+
+/// 211 admission：expedite 進行中主線停准入；freeze 鏈與 expedite 自身不受限。
+pub fn admission_allows(is_expedite: bool, is_freeze: bool, expedite_active: bool) -> bool {
+    is_freeze || is_expedite || !expedite_active
+}
+
+/// expedite 1 席：全板面 expedite taken/offered 計數須為 0 才可再准入 expedite。
+pub fn expedite_seat_free(active_expedite_taken: usize) -> bool {
+    active_expedite_taken == 0
+}
+
+#[derive(Clone, Debug)]
+pub struct ReadyRow {
+    pub seat_rank: u8,
+    pub score: i64,
+    pub ready_since_seq: u64,
+    pub order: String,
+    pub stage: String,
+    pub text: String,
+}
+
+/// ready 排序純函式：Boost 席位恆前列，其餘 score 降序、ready_since 升序、同序以 (order, stage) 斷平。
+pub fn sort_ready_rows(rows: &mut [ReadyRow]) {
+    use std::cmp::Reverse;
+    rows.sort_by(|a, b| {
+        (a.seat_rank, Reverse(a.score), a.ready_since_seq, &a.order, &a.stage)
+            .cmp(&(b.seat_rank, Reverse(b.score), b.ready_since_seq, &b.order, &b.stage))
+    });
 }
 
 pub fn default_min_execution(kind: Option<&str>) -> f64 {

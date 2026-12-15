@@ -1642,8 +1642,8 @@ mod tests {
         assert_eq!(engine.board("901")["s1"].priority, crate::orderdef::PriorityClass::P1, "undeclared order defaults P1");
         assert_eq!(
             engine.ready_lines(""),
-            vec!["900:s1 ready".to_string(), "900:s2 ready".to_string(), "901:s1 ready".to_string(), "900:s3 ready".to_string()],
-            "ready order = (priority, ready_since_seq, order, stage)"
+            vec!["900:s1 ready".to_string(), "900:s2 ready".to_string(), "900:s3 ready".to_string(), "901:s1 ready".to_string()],
+            "ready order = (P0 seat, score desc, ready_since_seq, order, stage); equal scores fall to ready_since"
         );
         // 老化：P2 段等待一窗後有效類升至 P1（上限，不產生新 P0）。
         let s3_since = engine.board("900")["s3"].ready_since_seq;
@@ -2894,6 +2894,128 @@ mod tests {
         engine.on_proof_done("900", "s1", "sess-a", 1, mk());
         assert!(engine.prove_error.as_deref().unwrap_or_default().contains("prove stale dropped"), "non-taken state dropped: {:?}", engine.prove_error);
         assert_eq!(engine.board("900")["s1"].state.as_str(), "handed_in");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn params_inheritance_flaky_and_score() {
+        // 純函式：低優先 blocker 擋高優先下游 → eff 被拉升；flaky 使 effU 下限 4。
+        let rows: Vec<crate::orderdef::ParamRow> = vec![
+            ("s1".into(), vec![], 1, 1, false),
+            ("s2".into(), vec!["s1".into()], 5, 5, false),
+            ("s3".into(), vec![], 1, 1, true),
+        ];
+        let eff = crate::orderdef::effective_params(&rows);
+        assert_eq!(eff["s1"], (5, 5, 1), "blocker inherits downstream I/U");
+        assert_eq!(eff["s2"], (5, 5, 0));
+        assert_eq!(eff["s3"].1, 4, "flaky floors urgency at 4");
+        assert_eq!(crate::orderdef::task_score(5, 5, 1, 0), 31);
+        assert_eq!(crate::orderdef::task_score(2, 2, 9, 7), 2 * 4 + 2 * 2 + 5 + 4, "blocking and age terms capped");
+        // ready_lines 參數輸出：s1 ready（s2 blocked 傳播）行含繼承後參數。
+        let (mut engine, dir) = gatekill_setup("params-inherit");
+        for (cid, stage, imp, urg, flaky) in [("p1", "s1", 1u8, 1u8, false), ("p3", "s3", 1u8, 1u8, true)] {
+            let mut j = gatekill_plan(cid, stage);
+            if let Command::Plan(p) = &mut j.command {
+                p.importance = imp;
+                p.urgency = urg;
+                p.flaky = flaky;
+            }
+            let r = engine.send(j).unwrap();
+            assert!(r.is_none(), "plan {stage}: {r:?}");
+        }
+        let mut j2 = gatekill_plan("p2", "s2");
+        if let Command::Plan(p) = &mut j2.command {
+            p.importance = 5;
+            p.urgency = 5;
+            p.needs = vec!["s1".into()];
+        }
+        let r = engine.send(j2).unwrap();
+        assert!(r.is_none(), "plan s2: {r:?}");
+        let lines = engine.ready_lines("");
+        assert!(lines.iter().any(|l| l == "900:s1 ready I5 U5 b1 score=31"), "inherited params in ready_lines: {lines:?}");
+        assert!(lines.iter().any(|l| l == "900:s3 ready I1 U4 b0 score=12"), "flaky floor in ready_lines: {lines:?}");
+        assert!(!lines.iter().any(|l| l.starts_with("900:s2")), "blocked dependent not ready: {lines:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn expedite_seat_admission_and_freeze_exemption() {
+        let dir = tmpdir("expedite-seat");
+        let mut engine = Engine::open_memory(&dir, 1_000_000_000).unwrap();
+        let plan = |cid: &str, stage: &str, expedite: bool, freeze: bool| {
+            let mut j = gatekill_plan(cid, stage);
+            if let Command::Plan(p) = &mut j.command {
+                p.expedite = expedite;
+                p.freeze = freeze;
+            }
+            j
+        };
+        for j in [plan("p-e1", "e1", true, false), plan("p-e2", "e2", true, false), plan("p-m1", "m1", false, false), plan("p-f1", "f1", false, true)] {
+            let r = engine.send(j).unwrap();
+            assert!(r.is_none(), "plan admitted: {r:?}");
+        }
+        let offer = |engine: &mut Engine, stage: &str| {
+            let r = engine.send(Job { command_id: format!("o-{stage}"), order: "900".into(), command: Command::Offer(OfferCmd { stage: stage.into(), session: "sess-a".into(), pubkey: String::new(), sig: String::new(), intent: None }) }).unwrap();
+            assert!(r.is_none(), "offer {stage}: {r:?}");
+        };
+        let take = |engine: &mut Engine, stage: &str| {
+            engine.send(Job { command_id: format!("t-{stage}"), order: "900".into(), command: Command::Take(TakeCmd { stage: stage.into(), session: "sess-a".into(), attempt: 1, pubkey: String::new(), sig: String::new() }) }).unwrap()
+        };
+        offer(&mut engine, "e1");
+        offer(&mut engine, "e2");
+        offer(&mut engine, "m1");
+        offer(&mut engine, "f1");
+        assert!(take(&mut engine, "e1").is_none(), "first expedite takes the seat");
+        let seat = take(&mut engine, "e2").expect("second expedite refused");
+        assert!(seat.contains("expedite 席位已滿"), "seat named: {seat}");
+        let paused = take(&mut engine, "m1").expect("main take paused while expedite active");
+        assert!(paused.contains("主線暫停中"), "pause named: {paused}");
+        assert_eq!(engine.board("900")["m1"].state.as_str(), "offered");
+        assert!(take(&mut engine, "f1").is_none(), "freeze chain exempt from pause");
+        assert!(engine.stats().3.contains("main_paused=1"), "snapshot pause flag: {}", engine.stats().3);
+        assert!(!crate::orderdef::admission_allows(false, false, true));
+        assert!(crate::orderdef::admission_allows(false, true, true));
+        assert!(crate::orderdef::admission_allows(true, false, true));
+        assert!(crate::orderdef::admission_allows(false, false, false));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn ready_lines_seat_first_and_sort_determinism() {
+        let mk = |seat_rank: u8, score: i64, since: u64, order: &str, stage: &str| crate::orderdef::ReadyRow {
+            seat_rank,
+            score,
+            ready_since_seq: since,
+            order: order.into(),
+            stage: stage.into(),
+            text: format!("{order}:{stage} ready"),
+        };
+        let base = vec![mk(1, 31, 30, "901", "hi"), mk(0, 8, 10, "900", "p0"), mk(1, 12, 20, "900", "mid")];
+        let mut a = base.clone();
+        crate::orderdef::sort_ready_rows(&mut a);
+        let mut b = vec![base[2].clone(), base[0].clone(), base[1].clone()];
+        crate::orderdef::sort_ready_rows(&mut b);
+        let texts = |rows: &Vec<crate::orderdef::ReadyRow>| rows.iter().map(|r| r.text.clone()).collect::<Vec<_>>();
+        assert_eq!(texts(&a), texts(&b), "permuted input sorts identically");
+        assert_eq!(texts(&a)[0], "900:p0 ready", "P0 seat beats higher score");
+        // engine 層：P0 宣告低參數仍排在高參數非 P0 之前。
+        let (mut engine, dir) = gatekill_setup("params-seat");
+        let mut jp = gatekill_plan("p-p0", "s1");
+        if let Command::Plan(p) = &mut jp.command {
+            p.priority = Some(crate::orderdef::PriorityClass::P0);
+            p.importance = 1;
+            p.urgency = 1;
+        }
+        assert!(engine.send(jp).unwrap().is_none());
+        let mut jh = gatekill_plan("p-hi", "s9");
+        jh.order = "901".into();
+        if let Command::Plan(p) = &mut jh.command {
+            p.importance = 5;
+            p.urgency = 5;
+        }
+        assert!(engine.send(jh).unwrap().is_none());
+        let lines = engine.ready_lines("");
+        assert!(lines[0].starts_with("900:s1"), "seat first at engine level: {lines:?}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

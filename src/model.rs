@@ -88,6 +88,18 @@ pub struct Task {
     pub lane_conflict: bool,
     #[serde(default, skip_serializing_if = "is_zero_u64")]
     pub quality_epoch: u64,
+    #[serde(default, skip_serializing_if = "crate::orderdef::is_zero_u8")]
+    pub importance: u8,
+    #[serde(default, skip_serializing_if = "crate::orderdef::is_zero_u8")]
+    pub urgency: u8,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub cost: String,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub flaky: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub expedite: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub freeze: bool,
 }
 
 impl Task {
@@ -129,6 +141,12 @@ impl Task {
             lane_id: String::new(),
             lane_conflict: false,
             quality_epoch: 0,
+            importance: 0,
+            urgency: 0,
+            cost: String::new(),
+            flaky: false,
+            expedite: false,
+            freeze: false,
         }
     }
     pub fn tries(&self) -> u32 {
@@ -176,6 +194,8 @@ pub enum Refusal {
     VerdictResidual { stage: String, reasons: String },
     PriorityBoostRefused { stage: String, reason: String },
     ContractUnfulfilled { stage: String, paths: String },
+    ExpediteSeatFull { stage: String },
+    MainPaused { stage: String },
 }
 
 impl Refusal {
@@ -233,6 +253,12 @@ impl Refusal {
             }
             Refusal::ContractUnfulfilled { stage, paths } => {
                 format!("{stage} contract-first 未履約：實際觸及內核路徑 {paths} 但無 formal deliverable 或聯署豁免，拒絕入帳")
+            }
+            Refusal::ExpediteSeatFull { stage } => {
+                format!("{stage} expedite 席位已滿（同時至多一段加急進行中），拒絕接單")
+            }
+            Refusal::MainPaused { stage } => {
+                format!("{stage} 主線暫停中（expedite 任務進行中），本段暫不准入")
             }
             Refusal::UnprovenChange { id, change } => format!("{id} 變更 {change} 未經證明就不能交"),
             Refusal::IntentRejected { stage } => format!("{stage} 的派工意圖被拒（合法性或憑證不符）"),

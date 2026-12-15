@@ -764,6 +764,12 @@ impl Engine {
                 verify_envs: t.verify_envs.clone(),
                 feedback_refs: t.feedback_refs.clone(),
                 quality_epoch: t.quality_epoch,
+                importance: t.importance,
+                urgency: t.urgency,
+                cost: t.cost.clone(),
+                flaky: t.flaky,
+                expedite: t.expedite,
+                freeze: t.freeze,
             }, all_saids)
         };
         if let Some(refusal) = crate::orderdef::decide_verdict_residual(stage, &format) {

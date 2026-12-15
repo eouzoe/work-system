@@ -69,6 +69,12 @@ impl Engine {
             verify_envs: p.verify_envs.clone(),
             feedback_refs: p.feedback_refs.clone(),
             quality_epoch: p.quality_epoch.unwrap_or(0),
+            importance: p.importance,
+            urgency: p.urgency,
+            cost: p.cost.clone(),
+            flaky: p.flaky,
+            expedite: p.expedite,
+            freeze: p.freeze,
         }
     }
 
@@ -161,6 +167,12 @@ impl Engine {
                     state.stamp_priority = p.priority;
                 }
                 task.priority = p.priority.or(state.stamp_priority).unwrap_or_default();
+                task.importance = p.importance;
+                task.urgency = p.urgency;
+                task.cost = p.cost.clone();
+                task.flaky = p.flaky;
+                task.expedite = p.expedite;
+                task.freeze = p.freeze;
                 task.lane_id = crate::orderdef::assign_lane(&p.touches);
                 task.quality_epoch = p.quality_epoch.unwrap_or(0);
                 task.line = p.line.clone();
