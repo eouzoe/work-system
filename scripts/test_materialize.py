@@ -75,20 +75,18 @@ jobs:
 class TestResolveMarkerConflicts(unittest.TestCase):
     def test_queue_full_stub_yields_to_deterministic_source(self):
         content = """mod tests {
-<<<<<<< HEAD
     #[test]
     fn handle_queue_full_refuses_instead_of_hanging() {
+<<<<<<< HEAD
         let (tx, rx) = std::sync::mpsc::sync_channel::<Envelope>(1);
         let handle = EngineHandle { sender: tx, join: None };
         assert!(matches!(handle.checkpoint(), Err(KernelError::QueueFull(_))));
-    }
 =======
-    #[test]
-    fn handle_queue_full_refuses_instead_of_hanging() {
+        let dir = tmpdir("queuefull");
         let prove_started = std::time::Instant::now();
         assert!(prove_started.elapsed() < std::time::Duration::from_secs(10));
-    }
 >>>>>>> pr194
+    }
 }
 """
         with tempfile.TemporaryDirectory() as td:

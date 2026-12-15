@@ -728,6 +728,8 @@ def resolve_marker_conflicts(path: Path):
             out.extend(theirs)
         elif any("if !self.pending.is_empty()" in l for l in ours) and any("if !self.pending.is_empty()" in l for l in theirs) and any("self.journal.as_mut()" in l for l in theirs):
             out.extend(theirs)
+        elif any("sync_channel::<Envelope>(1)" in l for l in ours) and any("prove_started" in l for l in theirs):
+            out.extend(theirs)
         elif _security2_disjoint(ours, theirs):
             seen = set()
             for l in ours + theirs:
@@ -738,8 +740,6 @@ def resolve_marker_conflicts(path: Path):
                 if field:
                     seen.add(stripped)
                 out.append(l)
-        elif any("sync_channel::<Envelope>(1)" in l for l in ours) and any("prove_started" in l for l in theirs):
-            out.extend(theirs)
         elif any("#[test]" in l for l in ours) and any("#[test]" in l for l in theirs):
             nxt = next((k for k in range(end + 1, len(lines))
                         if lines[k].startswith("<<<<<<<")), len(lines))
