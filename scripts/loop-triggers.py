@@ -19,23 +19,23 @@ loop-triggers.json is written+fsynced BEFORE the CI baseline advances, so a
 crash between the two duplicates the event on the next run instead of
 losing it; non-failure conclusions advance the baseline without triggering,
 recorded as disposition in the event detail. Escalations (169 impl-fix;
-formula form): candidates (ci-recurrence streak within the last 10 completed
-runs, count persisted as ci_recurrence_count and reset by a non-failure
-latest run; recurring-unhandled:<name> = same trigger hit on consecutive
-evaluations with no baseline advance) are scored
-esc = severity * (1 + ln(1+n)) * (1 + min(age_days,7)/7) per SEVERITY_BY_CLASS
-(timeout surface severity 2, other recurring surfaces 1); esc>=4 emits a
-warn (expedite candidate) entry, esc>=6 a critical (same-round
-mechanism/P0) entry, below warn produces no entry. age_days derives from
-the ci_recurrence_first_seen timestamp when recorded, else seq difference
-/500 as an approximation (age_source noted). gh unavailable skips the CI
-recurrence surface explicitly without touching its stored count.
+Google SRE multiwindow burn-rate form, workbook ch.5, windows counted in
+events): short = last 3, long = last 10 (nightly runs for ci-recurrence,
+evaluations for recurring-unhandled); burn_short/burn_long are the failure
+(or hit) fractions. Page (critical) at sev2: burn_short>=2/3 and
+burn_long>=2/10; ticket (warn): burn_long>=3/10 or burn_short>=1/3. Severity
+adjusts thresholds: sev3 page = short>=2/3 or long>=4/10, ticket =
+long>=2/10 or short>=1/3; sev1 page = short=3/3 and long>=5/10, ticket =
+long>=6/10 or short>=2/3 (timeout surface sev2, other recurring sev1).
+Level-triggered: burns recompute from persisted windows/counts each run,
+so entries persist until successes slide the windows down; ci_recurrence_
+count persists the long-window failure count (gh skip leaves it untouched).
+Successes entering the short window decay the level naturally.
 Writes ONLY state-dir files (loop-baseline.json / loop-triggers.json).
 Never opens orders, never writes board state.
 """
 import argparse
 import json
-import math
 import os
 import sqlite3
 import subprocess
@@ -86,15 +86,26 @@ def severity_for_class(cls: str) -> int:
     return SEVERITY_BY_CLASS.get(cls, 1)
 
 
-def escalation_score(severity: int, n: int, age_days: float) -> float:
-    return severity * (1 + math.log(1 + max(n, 0))) * (1 + min(max(age_days, 0.0), 7) / 7)
-
-
-def escalation_level(esc: float) -> str | None:
-    if esc >= 6:
-        return "critical"
-    if esc >= 4:
-        return "warn"
+def burn_level(severity: int, burn_short: float, burn_long: float) -> str | None:
+    # Google SRE multiwindow burn-rate shape (workbook ch.5), windows counted
+    # in events (low-traffic domain): short = last 3, long = last 10.
+    # Page = critical, ticket = warn. Severity adjusts the thresholds:
+    # sev3 halved (page also fires on the long window alone), sev1 doubled.
+    if severity >= 3:
+        if burn_short >= 2 / 3 or burn_long >= 4 / 10:
+            return "critical"
+        if burn_long >= 2 / 10 or burn_short >= 1 / 3:
+            return "warn"
+    elif severity <= 1:
+        if burn_short >= 1.0 and burn_long >= 5 / 10:
+            return "critical"
+        if burn_long >= 6 / 10 or burn_short >= 2 / 3:
+            return "warn"
+    else:
+        if burn_short >= 2 / 3 and burn_long >= 2 / 10:
+            return "critical"
+        if burn_long >= 3 / 10 or burn_short >= 1 / 3:
+            return "warn"
     return None
 
 
@@ -103,19 +114,17 @@ def suggested_action_for_level(level: str | None) -> str:
             "critical": "same-round mechanism/P0"}.get(level or "", "")
 
 
-def _escalation_entry(cls, n, age_days, age_source, extra=None):
-    if n is None or n < 1:
+def _escalation_entry(cls, n_long, burn_short, burn_long, extra=None):
+    if n_long is None or n_long < 1:
         return None
     severity = severity_for_class(cls)
-    esc = escalation_score(severity, n, age_days)
-    level = escalation_level(esc)
+    level = burn_level(severity, burn_short, burn_long)
     if level is None:
         return None
     entry = {
-        "class": cls, "severity": severity, "n": n, "count": n,
-        "age_days": round(float(age_days), 4), "age_source": age_source,
-        "esc": round(esc, 4), "level": level,
-        "suggested_action": suggested_action_for_level(level),
+        "class": cls, "severity": severity, "n": n_long, "count": n_long,
+        "burn_short": round(float(burn_short), 4), "burn_long": round(float(burn_long), 4),
+        "level": level, "suggested_action": suggested_action_for_level(level),
     }
     if extra:
         entry.update(extra)
@@ -275,6 +284,8 @@ def main() -> int:
     ci_recurrence_count = None
     ci_streak_run_ids: list = []
     ci_window_failure_run_ids: list = []
+    ci_burn_short = None
+    ci_burn_long = None
     if ci_runs:
         ci_window_failure_run_ids = [r["run_id"] for r in ci_runs if r["conclusion"] == "failure"]
         for r in ci_runs:
@@ -283,6 +294,8 @@ def main() -> int:
             else:
                 break
         ci_recurrence_count = len(ci_streak_run_ids)
+        ci_burn_short = sum(1 for r in ci_runs[:3] if r["conclusion"] == "failure") / 3
+        ci_burn_long = len(ci_window_failure_run_ids) / 10
     prev_ci_recurrence_count = baseline.get("ci_recurrence_count") if isinstance(baseline.get("ci_recurrence_count"), int) else 0
     ci_first_seen = baseline.get("ci_recurrence_first_seen") if isinstance(baseline.get("ci_recurrence_first_seen"), dict) else None
     ci_age_days = 0.0
@@ -315,7 +328,7 @@ def main() -> int:
         ci_detail = {"hit": False, "skipped": True, "reason": ci_skip_reason,
                      "disposition": "skip", "baseline_run_id": baseline_ci_run_id,
                      "recurrence_count": None, "recurrence_failure_run_ids": [],
-                     "window_failure_count": None}
+                     "window_failure_count": None, "burn_short": None, "burn_long": None}
     else:
         if baseline_origin == "created":
             ci_reason = "baseline established this run"
@@ -339,6 +352,7 @@ def main() -> int:
             "recurrence_count": ci_recurrence_count,
             "recurrence_failure_run_ids": ci_streak_run_ids,
             "window_failure_count": len(ci_window_failure_run_ids),
+            "burn_short": ci_burn_short, "burn_long": ci_burn_long,
         }
         if baseline_ci_run_id != ci_latest["run_id"]:
             pending_ci_baseline = {
@@ -348,11 +362,14 @@ def main() -> int:
 
     # Escalations (169 impl-fix): repeated failures that keep not being acted
     # on surface as first-class entries, not just another red trigger line.
+    # Level-triggered: recomputed from persisted counts/first_seen on every
+    # evaluation (gh reachable), so warn/critical entries persist across
+    # no-new-run evaluations until the streak resets to 0.
     escalations: list[dict] = []
-    if (ci_latest is not None and baseline_origin != "created"
-            and baseline_ci_run_id != ci_latest["run_id"] and ci_recurrence_count):
-        entry = _escalation_entry("ci-recurrence", ci_recurrence_count, ci_age_days, ci_age_source, {
-            "first_seen_run": ci_streak_run_ids[-1],
+    if ci_latest is not None and ci_runs:
+        entry = _escalation_entry("ci-recurrence", len(ci_window_failure_run_ids),
+                                  ci_burn_short, ci_burn_long, {
+            "first_seen_run": ci_streak_run_ids[-1] if ci_streak_run_ids else None,
             "first_seen_seq": (ci_first_seen or {}).get("seq"),
             "failure_run_ids": ci_streak_run_ids,
             "window_failure_run_ids": ci_window_failure_run_ids,
@@ -392,25 +409,27 @@ def main() -> int:
         "event": triggers["event"]["hit"],
         "ci": ci_hit,
     }
-    prev_hits = baseline.get("trigger_hits_prev") if isinstance(baseline.get("trigger_hits_prev"), dict) else {}
     streaks_prev = baseline.get("trigger_hit_streaks") if isinstance(baseline.get("trigger_hit_streaks"), dict) else {}
     since_prev = baseline.get("trigger_streak_since_seq") if isinstance(baseline.get("trigger_streak_since_seq"), dict) else {}
-    baseline_advanced = pending_ci_baseline is not None or baseline_origin == "created"
+    history_prev = baseline.get("trigger_hit_history") if isinstance(baseline.get("trigger_hit_history"), dict) else {}
     new_streaks: dict[str, int] = {}
     new_since: dict[str, int] = {}
+    new_history: dict[str, list] = {}
     for name, hit in cur_hits.items():
-        if not hit:
-            continue
-        count = int(streaks_prev.get(name, 0)) + 1
-        new_streaks[name] = count
-        new_since[name] = int(since_prev[name]) if count > 1 and name in since_prev else seq
-        if prev_hits.get(name) and not baseline_advanced:
-            entry = _escalation_entry(
-                f"recurring-unhandled:{name}", count,
-                max(0, (seq - new_since[name]) / 500), "seq_diff_approx",
-                {"first_seen_run": None, "first_seen_seq": new_since[name]})
-            if entry is not None:
-                escalations.append(entry)
+        if hit:
+            count = int(streaks_prev.get(name, 0)) + 1
+            new_streaks[name] = count
+            new_since[name] = int(since_prev[name]) if count > 1 and name in since_prev else seq
+        hist = list(history_prev.get(name) or [])[-9:] + [bool(hit)]
+        new_history[name] = hist
+        short_hits = sum(1 for h in hist[-3:] if h)
+        long_hits = sum(1 for h in hist if h)
+        entry = _escalation_entry(
+            f"recurring-unhandled:{name}", long_hits, short_hits / 3, long_hits / 10,
+            {"first_seen_run": None,
+             "first_seen_seq": new_since.get(name, since_prev.get(name))})
+        if entry is not None:
+            escalations.append(entry)
 
     result = {
         "evaluated_at": now.isoformat().replace("+00:00", "Z"),
@@ -425,7 +444,7 @@ def main() -> int:
     if pending_ci_baseline is not None:
         baseline["ci_nightly_baseline"] = pending_ci_baseline
     if ci_recurrence_count is not None:
-        baseline["ci_recurrence_count"] = ci_recurrence_count
+        baseline["ci_recurrence_count"] = len(ci_window_failure_run_ids)
         if ci_first_seen is None:
             baseline.pop("ci_recurrence_first_seen", None)
         else:
@@ -433,12 +452,14 @@ def main() -> int:
     baseline["trigger_hits_prev"] = cur_hits
     baseline["trigger_hit_streaks"] = new_streaks
     baseline["trigger_streak_since_seq"] = new_since
+    baseline["trigger_hit_history"] = new_history
     _write_json_fsync(baseline_path, baseline)
     for name, t in triggers.items():
         print(f"{name}: {'TRIGGERED' if t['hit'] else 'ok'} {t}")
     for esc in escalations:
-        print(f"ESCALATION class={esc['class']} level={esc.get('level')} esc={esc.get('esc')} "
-              f"severity={esc.get('severity')} n={esc.get('n')} age_days={esc.get('age_days')} "
+        print(f"ESCALATION class={esc['class']} level={esc.get('level')} "
+              f"burn_short={esc.get('burn_short')} burn_long={esc.get('burn_long')} "
+              f"severity={esc.get('severity')} n={esc.get('n')} "
               f"count={esc['count']} first_seen_run={esc.get('first_seen_run')} "
               f"first_seen_seq={esc.get('first_seen_seq')} action={esc.get('suggested_action')}")
     if ci_detail.get("skipped"):

@@ -19,7 +19,6 @@ import contextlib
 import importlib.util
 import io
 import json
-import math
 import os
 import sqlite3
 import sys
@@ -161,9 +160,13 @@ class LoopTriggersCiTest(unittest.TestCase):
         triggers, after, _ = run_loop_triggers(
             self.tmp, self.repo, baseline, (ci_run(2, "failure"), ""))
         event = triggers["triggers"]["event"]
-        self.assertFalse(event["hit"])
+        self.assertFalse(event["hit"])  # ci_hit (edge) stays False with no new run
         self.assertEqual(event["ci_nightly"]["disposition"], "no-new-run")
         self.assertEqual(after["ci_nightly_baseline"], ci)
+        # level-triggered: persisted window still recomputes to ticket (warn)
+        esc = {e["class"]: e for e in triggers.get("escalations", [])}
+        self.assertEqual(esc["ci-recurrence"]["level"], "warn")
+        self.assertAlmostEqual(esc["ci-recurrence"]["burn_short"], 1 / 3, places=4)
 
     def test_ci_skip_when_gh_unavailable(self):
         ci = {"sha": "a" * 40, "conclusion": "success", "run_id": 1}
@@ -220,10 +223,13 @@ class LoopTriggersCiTest(unittest.TestCase):
         triggers, after, _ = run_loop_triggers(
             self.tmp, self.repo, None, (ci_run(2, "failure"), ""))
         event = triggers["triggers"]["event"]
-        self.assertFalse(event["hit"])
+        self.assertFalse(event["hit"])  # edge ci_hit stays False on establishment
         self.assertEqual(event["ci_nightly"]["disposition"], "baseline-established")
         self.assertEqual(triggers["baseline_origin"], "created")
         self.assertEqual(after["ci_nightly_baseline"]["run_id"], 2)
+        # level-triggered: established window (single failure) already tickets
+        esc = {e["class"]: e for e in triggers.get("escalations", [])}
+        self.assertEqual(esc["ci-recurrence"]["level"], "warn")
 
 
 class EscalationTest(unittest.TestCase):
@@ -242,10 +248,11 @@ class EscalationTest(unittest.TestCase):
         self.assertEqual(esc["ci-recurrence"]["count"], 2)
         self.assertEqual(esc["ci-recurrence"]["first_seen_run"], 101)
         self.assertEqual(esc["ci-recurrence"]["failure_run_ids"], [102, 101])
-        # formula: sev3 n=2 age~0 -> esc = 3*(1+ln3) >= 6 -> critical
+        # burn-rate sev3: short 2/3 -> page (critical); long 2/10
         self.assertEqual(esc["ci-recurrence"]["severity"], 3)
         self.assertEqual(esc["ci-recurrence"]["n"], 2)
-        self.assertAlmostEqual(esc["ci-recurrence"]["esc"], 3 * (1 + math.log(3)), places=2)
+        self.assertAlmostEqual(esc["ci-recurrence"]["burn_short"], 2 / 3, places=4)
+        self.assertAlmostEqual(esc["ci-recurrence"]["burn_long"], 0.2, places=4)
         self.assertEqual(esc["ci-recurrence"]["level"], "critical")
         self.assertTrue(esc["ci-recurrence"]["suggested_action"])
         self.assertTrue(triggers["triggers"]["event"]["hit"])
@@ -253,21 +260,25 @@ class EscalationTest(unittest.TestCase):
         self.assertEqual(after["ci_recurrence_count"], 2)
         self.assertEqual(after["ci_nightly_baseline"]["run_id"], 102)
 
-    def test_ci_recurrence_success_resets_count(self):
+    def test_ci_recurrence_success_decays_not_resets(self):
+        # Burn-rate semantics changed (was: success resets count to 0):
+        # windows slide by count, so one success entering short decays the
+        # level gradually. short=[S,F,F] 2/3 + long 2/10 -> sev3 page persists.
         baseline = base_baseline(ci={"sha": "a" * 40, "conclusion": "failure", "run_id": 100})
         baseline["ci_recurrence_count"] = 2
         recent = ([ci_run(103, "success"), ci_run(102, "failure"), ci_run(101, "failure")], "")
         triggers, after, _ = run_loop_triggers(
             self.tmp, self.repo, baseline, (ci_run(103, "success"), ""), recent_result=recent)
-        self.assertNotIn("escalations", triggers)  # n reset to 0 -> effective esc 0 (no entry)
-        self.assertFalse(triggers["triggers"]["event"]["hit"])
-        self.assertEqual(triggers["triggers"]["event"]["ci_nightly"]["recurrence_count"], 0)
-        self.assertEqual(after["ci_recurrence_count"], 0)
+        esc = {e["class"]: e for e in triggers["escalations"]}
+        self.assertEqual(esc["ci-recurrence"]["level"], "critical")
+        self.assertAlmostEqual(esc["ci-recurrence"]["burn_short"], 2 / 3, places=4)
+        self.assertFalse(triggers["triggers"]["event"]["hit"])  # latest itself succeeded
+        self.assertEqual(triggers["triggers"]["event"]["ci_nightly"]["recurrence_count"], 0)  # streak
+        self.assertEqual(after["ci_recurrence_count"], 2)  # stored long-window failure count
         self.assertEqual(after["ci_nightly_baseline"]["run_id"], 103)
 
     def test_ci_recurrence_single_failure_warns_not_critical(self):
-        # Formula semantics changed (was: no escalation below streak 2):
-        # sev3 n=1 age0 -> esc = 3*(1+ln2) = 5.08 -> warn, not critical.
+        # Burn-rate: sev3 short=[F,S] 1/3 -> ticket (warn), not page.
         baseline = base_baseline(ci={"sha": "a" * 40, "conclusion": "success", "run_id": 100})
         baseline["ci_recurrence_count"] = 0
         recent = ([ci_run(102, "failure"), ci_run(101, "success")], "")
@@ -278,7 +289,8 @@ class EscalationTest(unittest.TestCase):
         self.assertEqual(esc["ci-recurrence"]["level"], "warn")
         self.assertEqual(esc["ci-recurrence"]["severity"], 3)
         self.assertEqual(esc["ci-recurrence"]["n"], 1)
-        self.assertAlmostEqual(esc["ci-recurrence"]["esc"], 3 * (1 + math.log(2)), places=2)
+        self.assertAlmostEqual(esc["ci-recurrence"]["burn_short"], 1 / 3, places=4)
+        self.assertAlmostEqual(esc["ci-recurrence"]["burn_long"], 0.1, places=4)
         self.assertEqual(esc["ci-recurrence"]["suggested_action"], "expedite candidate")
         self.assertEqual(after["ci_recurrence_count"], 1)
 
@@ -290,19 +302,47 @@ class EscalationTest(unittest.TestCase):
         query = (ci_run(5, "success"), "")
         triggers1, _, stdout1 = run_loop_triggers(self.tmp, self.repo, baseline, query)
         self.assertTrue(triggers1["triggers"]["timeout"]["hit"])
-        self.assertNotIn("escalations", triggers1)
-        self.assertNotIn("ESCALATION", stdout1)
-        # second evaluation against the baseline file left by the first run
+        # burn-rate semantics: first hit already reaches ticket (sev2 short 1/3)
+        esc1 = {e["class"]: e for e in triggers1.get("escalations", [])}
+        self.assertEqual(esc1["recurring-unhandled:timeout"]["level"], "warn")
+        self.assertEqual(esc1["recurring-unhandled:timeout"]["count"], 1)
+        self.assertIn("ESCALATION", stdout1)
+        # second evaluation: short 2/3 + long 2/10 -> sev2 page (critical)
         triggers2, _, stdout2 = run_loop_triggers(self.tmp, self.repo, None, query)
         esc = {e["class"]: e for e in triggers2.get("escalations", [])}
         self.assertIn("recurring-unhandled:timeout", esc)
         self.assertEqual(esc["recurring-unhandled:timeout"]["count"], 2)
         self.assertEqual(esc["recurring-unhandled:timeout"]["first_seen_seq"], 7)
-        # timeout surface severity 2, n=2, age 0 (seq-diff) -> esc 4.20 -> warn
         self.assertEqual(esc["recurring-unhandled:timeout"]["severity"], 2)
-        self.assertEqual(esc["recurring-unhandled:timeout"]["level"], "warn")
-        self.assertAlmostEqual(esc["recurring-unhandled:timeout"]["esc"], 2 * (1 + math.log(3)), places=2)
+        self.assertEqual(esc["recurring-unhandled:timeout"]["level"], "critical")
+        self.assertAlmostEqual(esc["recurring-unhandled:timeout"]["burn_short"], 2 / 3, places=4)
         self.assertIn("ESCALATION", stdout2)
+        # third evaluation: level persists while the trigger keeps hitting
+        triggers3, _, _ = run_loop_triggers(self.tmp, self.repo, None, query)
+        esc3 = {e["class"]: e for e in triggers3.get("escalations", [])}
+        self.assertEqual(esc3["recurring-unhandled:timeout"]["level"], "critical")
+        self.assertEqual(esc3["recurring-unhandled:timeout"]["count"], 3)
+
+    def test_ci_recurrence_level_persists_then_decays(self):
+        # Level-triggered: same latest run re-evaluated still shows the entry;
+        # successes sliding into the short window decay page -> ticket -> none.
+        baseline = base_baseline(ci={"sha": "a" * 40, "conclusion": "success", "run_id": 100})
+        baseline["ci_recurrence_count"] = 0
+        r_fail = ([ci_run(102, "failure"), ci_run(101, "failure"), ci_run(100, "success")], "")
+        t1, _, _ = run_loop_triggers(self.tmp, self.repo, baseline, (ci_run(102, "failure"), ""), recent_result=r_fail)
+        self.assertEqual({e["class"]: e for e in t1["escalations"]}["ci-recurrence"]["level"], "critical")
+        t2, _, _ = run_loop_triggers(self.tmp, self.repo, None, (ci_run(102, "failure"), ""), recent_result=r_fail)
+        self.assertEqual({e["class"]: e for e in t2["escalations"]}["ci-recurrence"]["level"], "critical")  # no new run, still level
+        r_decay = ([ci_run(103, "success"), ci_run(102, "failure"), ci_run(101, "failure"), ci_run(100, "success")], "")
+        t3, _, _ = run_loop_triggers(self.tmp, self.repo, None, (ci_run(103, "success"), ""), recent_result=r_decay)
+        self.assertEqual({e["class"]: e for e in t3["escalations"]}["ci-recurrence"]["level"], "critical")  # short still 2/3
+        r_warn = ([ci_run(104, "success"), ci_run(103, "success"), ci_run(102, "failure"), ci_run(101, "success"), ci_run(100, "success")], "")
+        t4, _, _ = run_loop_triggers(self.tmp, self.repo, None, (ci_run(104, "success"), ""), recent_result=r_warn)
+        self.assertEqual({e["class"]: e for e in t4["escalations"]}["ci-recurrence"]["level"], "warn")  # short 1/3
+        r_clear = ([ci_run(n, "success") for n in (105, 104, 103, 102, 101, 100)], "")
+        t5, after5, _ = run_loop_triggers(self.tmp, self.repo, None, (ci_run(105, "success"), ""), recent_result=r_clear)
+        self.assertNotIn("escalations", t5)
+        self.assertEqual(after5["ci_recurrence_count"], 0)
 
     def test_ci_recurrence_skip_preserves_count(self):
         baseline = base_baseline(ci={"sha": "a" * 40, "conclusion": "success", "run_id": 1})
@@ -314,7 +354,7 @@ class EscalationTest(unittest.TestCase):
         self.assertEqual(after["ci_recurrence_count"], 3)
 
 
-class EscalationFormulaTest(unittest.TestCase):
+class BurnRateTest(unittest.TestCase):
     def test_severity_table(self):
         self.assertEqual(LT.severity_for_class("ci-recurrence"), 3)
         self.assertEqual(LT.severity_for_class("isolation-leak"), 3)
@@ -325,26 +365,28 @@ class EscalationFormulaTest(unittest.TestCase):
         self.assertEqual(LT.severity_for_class("recurring-unhandled:event"), 1)
         self.assertEqual(LT.severity_for_class("recurring-unhandled:ci"), 1)
 
-    def test_formula_boundary_cases(self):
-        # sev3 n=1 age0 -> warn, not critical (5.08)
-        esc = LT.escalation_score(3, 1, 0)
-        self.assertAlmostEqual(esc, 3 * (1 + math.log(2)), places=6)
-        self.assertEqual(LT.escalation_level(esc), "warn")
-        # sev3 n=6 age1 -> critical (10.10), action non-empty
-        esc = LT.escalation_score(3, 6, 1)
-        self.assertAlmostEqual(esc, 3 * (1 + math.log(7)) * (1 + 1 / 7), places=6)
-        self.assertEqual(LT.escalation_level(esc), "critical")
+    def test_burn_level_boundaries(self):
+        # sev2 base: page needs short>=2/3 AND long>=2/10; ticket long>=3/10 or short>=1/3
+        self.assertEqual(LT.burn_level(2, 2 / 3, 2 / 10), "critical")
+        self.assertEqual(LT.burn_level(2, 2 / 3, 1 / 10), "warn")
+        self.assertEqual(LT.burn_level(2, 1 / 3, 1 / 10), "warn")
+        self.assertEqual(LT.burn_level(2, 0.0, 3 / 10), "warn")
+        self.assertIsNone(LT.burn_level(2, 0.0, 2 / 10))
+        self.assertIsNone(LT.burn_level(2, 0.0, 0.0))
+        # sev3 halved: page short>=2/3 OR long>=4/10; ticket long>=2/10 or short>=1/3
+        self.assertEqual(LT.burn_level(3, 2 / 3, 0.0), "critical")
+        self.assertEqual(LT.burn_level(3, 0.0, 4 / 10), "critical")
+        self.assertEqual(LT.burn_level(3, 0.0, 2 / 10), "warn")
+        self.assertEqual(LT.burn_level(3, 1 / 3, 0.0), "warn")
+        self.assertIsNone(LT.burn_level(3, 0.0, 1 / 10))
+        # sev1 doubled: page short=3/3 AND long>=5/10; ticket long>=6/10 or short>=2/3
+        self.assertEqual(LT.burn_level(1, 1.0, 5 / 10), "critical")
+        self.assertEqual(LT.burn_level(1, 1.0, 4 / 10), "warn")
+        self.assertEqual(LT.burn_level(1, 2 / 3, 5 / 10), "warn")
+        self.assertIsNone(LT.burn_level(1, 1 / 3, 0.0))
+        # actions defined for both levels
         self.assertTrue(LT.suggested_action_for_level("critical"))
-        # sev2 n=2 age0 -> warn (4.20)
-        esc = LT.escalation_score(2, 2, 0)
-        self.assertAlmostEqual(esc, 2 * (1 + math.log(3)), places=6)
-        self.assertEqual(LT.escalation_level(esc), "warn")
-        # sev1 n=2 age0 -> below warn threshold (2.10), no level
-        esc = LT.escalation_score(1, 2, 0)
-        self.assertAlmostEqual(esc, 1 + math.log(3), places=6)
-        self.assertIsNone(LT.escalation_level(esc))
-        # age factor caps at 7 days
-        self.assertAlmostEqual(LT.escalation_score(3, 1, 700), LT.escalation_score(3, 1, 7), places=9)
+        self.assertTrue(LT.suggested_action_for_level("warn"))
 
 
 class WhitelistTest(unittest.TestCase):
