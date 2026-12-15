@@ -198,6 +198,34 @@ struct IntentImportParams {
 }
 
 #[derive(Deserialize, JsonSchema)]
+struct MemberRegisterParams {
+    #[serde(default)]
+    project: Option<String>,
+    member: String,
+    #[serde(rename = "pubkeyFp")]
+    pubkey_fp: String,
+    roles: Vec<String>,
+    session: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct MemberRevokeParams {
+    #[serde(default)]
+    project: Option<String>,
+    member: String,
+    session: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct MemberRoleParams {
+    #[serde(default)]
+    project: Option<String>,
+    member: String,
+    roles: Vec<String>,
+    session: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
 struct DispositionParams {
     node: String,
     disposition: String,
@@ -764,6 +792,21 @@ impl WorkServer {
         format!("ok imported={total}")
     }
 
+    #[tool(name = "work_member_register", description = "註冊授權名冊成員（genesis 由 genesis-admin 簽署首位，其後限 admin 簽署；roles 為 admin/planner/engineer/verifier 子集）")]
+    fn work_member_register(&self, Parameters(p): Parameters<MemberRegisterParams>) -> String {
+        self.signed_send(p.project.as_deref(), "", Command::MemberRegistered(crate::engine::MemberRegisteredCmd { member: p.member, session: p.session.clone(), pubkey: String::new(), sig: String::new(), pubkey_fp: p.pubkey_fp, roles: p.roles }), &p.session)
+    }
+
+    #[tool(name = "work_member_revoke", description = "撤銷名冊成員（限 admin 簽署；撤銷推進 credential_epoch 使舊憑證全失效）")]
+    fn work_member_revoke(&self, Parameters(p): Parameters<MemberRevokeParams>) -> String {
+        self.signed_send(p.project.as_deref(), "", Command::MemberRevoked(crate::engine::MemberRevokedCmd { member: p.member, session: p.session.clone(), pubkey: String::new(), sig: String::new() }), &p.session)
+    }
+
+    #[tool(name = "work_member_role", description = "指派名冊成員角色（限 admin 簽署；roles 為 admin/planner/engineer/verifier 子集）")]
+    fn work_member_role(&self, Parameters(p): Parameters<MemberRoleParams>) -> String {
+        self.signed_send(p.project.as_deref(), "", Command::MemberRoleAssigned(crate::engine::MemberRoleAssignedCmd { member: p.member, session: p.session.clone(), pubkey: String::new(), sig: String::new(), roles: p.roles }), &p.session)
+    }
+
     #[tool(name = "work_disposition", description = "寫入意圖節點處置（ordered/parked/archived；parked 必須附理由，沿用 intent decide 驗證）")]
     fn work_disposition(&self, Parameters(p): Parameters<DispositionParams>) -> String {
         let disposition = match p.disposition.trim().to_lowercase().as_str() {
@@ -928,7 +971,7 @@ impl WorkServer {
         self.send_project(
             p.project.as_deref(),
             &p.order,
-            Command::PriorityBoost(crate::engine::PriorityBoostCmd { stage: p.stage, to_class, said: p.said, reason: p.reason, expiry_seq: p.expiry_seq }),
+            Command::PriorityBoost(crate::engine::PriorityBoostCmd { stage: p.stage, to_class, said: p.said, reason: p.reason, expiry_seq: p.expiry_seq, session: "mcp-plan".to_string(), pubkey: String::new() }),
         )
     }
 

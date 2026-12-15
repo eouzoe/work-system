@@ -570,3 +570,21 @@ fn disposition_tool_writes_node_disposition_with_parked_reason_gate() {
     assert!(missing.contains("沒有節點"), "unknown node named: {missing}");
     mcp.shutdown();
 }
+
+#[test]
+fn roster_tools_genesis_register_and_post_genesis_refusals() {
+    let base = tempdir("roster-tools");
+    let engine_dir = base.join("engine");
+    let work_cwd = base.join("cwd");
+    std::fs::create_dir_all(&work_cwd).unwrap();
+    let mut mcp = Mcp::spawn(&engine_dir, &work_cwd);
+    assert_eq!(
+        mcp.call_text("work_member_register", serde_json::json!({"member": "alice", "pubkeyFp": "fp-alice-x", "roles": ["admin"], "session": "genesis-admin"})),
+        "ok"
+    );
+    let rogue = mcp.call_text("work_member_register", serde_json::json!({"member": "mallory", "pubkeyFp": "fp-mallory", "roles": ["admin"], "session": "mallory"}));
+    assert!(rogue.contains("權限"), "non-admin register refused: {rogue}");
+    let late_genesis = mcp.call_text("work_member_revoke", serde_json::json!({"member": "alice", "session": "genesis-admin"}));
+    assert!(late_genesis.contains("權限"), "genesis-admin bootstrap does not persist as admin: {late_genesis}");
+    mcp.shutdown();
+}
