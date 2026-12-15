@@ -224,6 +224,18 @@ struct PlanParams {
     feedback_refs: Vec<String>,
     #[serde(default)]
     priority: Option<crate::orderdef::PriorityClass>,
+    #[serde(default)]
+    importance: u8,
+    #[serde(default)]
+    urgency: u8,
+    #[serde(default)]
+    cost: String,
+    #[serde(default)]
+    flaky: bool,
+    #[serde(default)]
+    expedite: bool,
+    #[serde(default)]
+    freeze: bool,
 }
 
 pub struct WorkServer {
@@ -675,6 +687,12 @@ impl WorkServer {
                 verify_envs: p.verify_envs,
                 feedback_refs: p.feedback_refs,
                 priority: p.priority,
+                importance: p.importance,
+                urgency: p.urgency,
+                cost: p.cost,
+                flaky: p.flaky,
+                expedite: p.expedite,
+                freeze: p.freeze,
                 ..Default::default()
             }),
             "mcp-plan",
