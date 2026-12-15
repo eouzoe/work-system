@@ -250,6 +250,10 @@ struct PlanParams {
     freeze: bool,
     #[serde(default)]
     propositions: Vec<crate::orderdef::PropositionDecl>,
+    #[serde(default, rename = "orchestraRoles")]
+    orchestra_roles: Vec<String>,
+    #[serde(default, rename = "resourceNeeds")]
+    resource_needs: Vec<String>,
 }
 
 pub struct WorkServer {
@@ -735,6 +739,8 @@ impl WorkServer {
                 expedite: p.expedite,
                 freeze: p.freeze,
                 propositions: p.propositions,
+                orchestra_roles: p.orchestra_roles,
+                resource_needs: p.resource_needs,
                 ..Default::default()
             }),
             "mcp-plan",
