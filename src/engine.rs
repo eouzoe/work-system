@@ -2683,4 +2683,156 @@ mod tests {
         assert_eq!(crate::orderdef::effective_priority(crate::orderdef::PriorityClass::P1, 10, 10 + 5 * w), crate::orderdef::PriorityClass::P1, "aging never creates P0 from P1");
         assert_eq!(crate::orderdef::effective_priority(crate::orderdef::PriorityClass::P2, 10, 10 + w), crate::orderdef::PriorityClass::P1, "P2 improves one class per window");
     }
+
+    fn gatekill_setup(tag: &str) -> (Engine, std::path::PathBuf) {
+        let dir = tmpdir(tag);
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::write(dir.join("src/lib.rs"), "x\n").unwrap();
+        let engine = Engine::open_no_sync(&dir.join(".work-system-rust"), 1_000_000_000).unwrap();
+        (engine, dir)
+    }
+
+    fn gatekill_plan(cid: &str, stage: &str) -> Job {
+        Job {
+            command_id: cid.into(),
+            order: "900".into(),
+            command: Command::Plan(PlanCmd {
+                stage: stage.into(),
+                line: "feature".into(),
+                run: "true".into(),
+                outcome: "deliver".into(),
+                conditions: vec![crate::orderdef::ConditionDef { id: "c1".into(), kind: crate::orderdef::ConditionKind::Example { run: "true".into() } }],
+                deliverables: vec![crate::orderdef::Deliverable { path: "src/lib.rs".into(), conditions: vec!["c1".into()] }],
+                stage_kind: Some("impl".into()),
+                matrix: vec![crate::orderdef::MatrixCell { id: "m1".into(), env: "local".into(), scenario: "s".into(), expect: "e".into(), condition: Some("c1".into()) }],
+                touches: vec!["src/lib.rs".into()],
+                ..Default::default()
+            }),
+        }
+    }
+
+    fn gatekill_take(engine: &mut Engine, stage: &str, session: &str) {
+        for (cid, cmd) in [
+            (format!("o-{stage}"), Command::Offer(OfferCmd { stage: stage.into(), session: session.into(), pubkey: String::new(), sig: String::new(), intent: None })),
+            (format!("t-{stage}"), Command::Take(TakeCmd { stage: stage.into(), session: session.into(), attempt: 1, pubkey: String::new(), sig: String::new() })),
+        ] {
+            let r = engine.send(Job { command_id: cid.clone(), order: "900".into(), command: cmd }).unwrap();
+            assert!(r.is_none(), "{cid}: {r:?}");
+        }
+    }
+
+    fn gatekill_signed_accept(engine: &Engine, cid: &str, stage: &str, session: &str) -> Job {
+        let seed = engine.session_seed(session).expect("derived seed");
+        let mut cmd = Command::Accept(AcceptCmd { stage: stage.into(), session: session.into(), pubkey: String::new(), sig: String::new(), sealed: Vec::new() });
+        apply_command_signature(&seed, cid, "900", &mut cmd);
+        Job { command_id: cid.into(), order: "900".into(), command: cmd }
+    }
+
+    #[test]
+    fn gate_accept_self_accept_negation_group() {
+        let (mut engine, dir) = gatekill_setup("gatekill-selfaccept");
+        let planned = engine.send(gatekill_plan("p1", "s1")).unwrap();
+        assert!(planned.is_none(), "s1 plan admitted: {planned:?}");
+        gatekill_take(&mut engine, "s1", "sess-a");
+        assert!(engine.prove_and_done("900", "s1").unwrap().is_none(), "s1 proves");
+        assert_eq!(engine.board("900")["s1"].state.as_str(), "handed_in");
+        // clause2 quadrant: no owner fingerprint, accepter == owner name (own-seed signed to reach the gate).
+        {
+            let state = engine.order_state("900");
+            let t = state.stages.get_mut("s1").unwrap();
+            t.owner_pubkey_fp = String::new();
+            state.version += 1;
+        }
+        let self_accept = gatekill_signed_accept(&engine, "a-self", "s1", "sess-a");
+        let refused = engine.send(self_accept).unwrap().expect("self-accept must be refused");
+        assert!(refused.contains("不能自己驗收"), "clause2 self-accept named: {refused}");
+        assert_eq!(engine.board("900")["s1"].state.as_str(), "handed_in");
+        // clause1 &&-group: owner fp present, different signed judge must pass.
+        {
+            let state = engine.order_state("900");
+            let t = state.stages.get_mut("s1").unwrap();
+            t.owner_pubkey_fp = "fp-owner".into();
+            state.version += 1;
+        }
+        let judge_accept = gatekill_signed_accept(&engine, "a-judge", "s1", "judge-1");
+        let r = engine.send(judge_accept).unwrap();
+        assert!(r.is_none(), "different signed judge passes self-accept gate: {r:?}");
+        assert_eq!(engine.board("900")["s1"].state.as_str(), "merging");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn gate_accept_evidence_signature_negation() {
+        let (mut engine, dir) = gatekill_setup("gatekill-evsig");
+        let planned = engine.send(gatekill_plan("p1", "s1")).unwrap();
+        assert!(planned.is_none(), "s1 plan admitted: {planned:?}");
+        gatekill_take(&mut engine, "s1", "sess-a");
+        assert!(engine.prove_and_done("900", "s1").unwrap().is_none(), "s1 proves");
+        assert!(engine.board("900")["s1"].quality.is_some(), "quality recorded");
+        {
+            let state = engine.order_state("900");
+            state.stages.get_mut("s1").unwrap().quality.as_mut().unwrap().sig = "bogus".into();
+            state.version += 1;
+        }
+        let bogus = gatekill_signed_accept(&engine, "a-bogus", "s1", "judge-1");
+        let refused = engine.send(bogus).unwrap().expect("bogus evidence signature must be refused");
+        assert!(refused.contains("品質證據簽名不符"), "evidence signature named: {refused}");
+        assert_eq!(engine.board("900")["s1"].state.as_str(), "handed_in");
+        {
+            let state = engine.order_state("900");
+            state.stages.get_mut("s1").unwrap().quality.as_mut().unwrap().sig = String::new();
+            state.version += 1;
+        }
+        let empty = gatekill_signed_accept(&engine, "a-empty", "s1", "judge-1");
+        let r = engine.send(empty).unwrap();
+        assert!(r.is_none(), "empty evidence signature skips signature gate: {r:?}");
+        assert_eq!(engine.board("900")["s1"].state.as_str(), "merging");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn fold_retract_dependents_filter() {
+        let dir = tmpdir("gatekill-retract");
+        let mut engine = Engine::open_memory(&dir, 1_000_000_000).unwrap();
+        let plan = |cid: &str, stage: &str, needs: Vec<String>| Job {
+            command_id: cid.into(),
+            order: "900".into(),
+            command: Command::Plan(PlanCmd { stage: stage.into(), line: "feature".into(), run: "true".into(), outcome: "x".into(), needs, ..Default::default() }),
+        };
+        for j in [plan("p1", "s1", vec![]), plan("p2", "s2", vec!["s1".into()]), plan("p3", "s3", vec![])] {
+            let r = engine.send(j).unwrap();
+            assert!(r.is_none(), "plan admitted: {r:?}");
+        }
+        let blocked = engine.send(Job { command_id: "r1".into(), order: "900".into(), command: Command::Retract(RetractCmd { stage: "s1".into() }) }).unwrap();
+        let reason = blocked.expect("retracting a needed stage must be refused");
+        assert!(reason.contains("還有段在等"), "dependents named: {reason}");
+        assert!(engine.board("900").contains_key("s1"), "needed stage survives");
+        let ok = engine.send(Job { command_id: "r3".into(), order: "900".into(), command: Command::Retract(RetractCmd { stage: "s3".into() }) }).unwrap();
+        assert!(ok.is_none(), "leaf retract succeeds beside siblings: {ok:?}");
+        assert!(!engine.board("900").contains_key("s3"), "leaf stage removed");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn on_proof_done_stale_guard() {
+        let (mut engine, dir) = gatekill_setup("gatekill-stale");
+        let planned = engine.send(gatekill_plan("p1", "s1")).unwrap();
+        assert!(planned.is_none(), "s1 plan admitted: {planned:?}");
+        gatekill_take(&mut engine, "s1", "sess-a");
+        let committed = engine.send(Job { command_id: "c1".into(), order: "900".into(), command: Command::Commit(CommitCmd { stage: "s1".into(), session: "sess-a".into(), attempt: 1, change: "change-1".into(), pubkey: String::new(), sig: String::new() }) }).unwrap();
+        assert!(committed.is_none(), "commit admitted: {committed:?}");
+        let mk = || ProofOutcome { passed: true, quality: None, failure: None, failure_reason: String::new() };
+        engine.on_proof_done("900", "s1", "sess-b", 1, mk());
+        assert!(engine.prove_error.as_deref().unwrap_or_default().contains("prove stale dropped"), "wrong owner dropped: {:?}", engine.prove_error);
+        assert_eq!(engine.board("900")["s1"].state.as_str(), "taken");
+        engine.on_proof_done("900", "s1", "sess-a", 2, mk());
+        assert!(engine.prove_error.as_deref().unwrap_or_default().contains("prove stale dropped"), "wrong attempt dropped: {:?}", engine.prove_error);
+        assert_eq!(engine.board("900")["s1"].state.as_str(), "taken");
+        engine.on_proof_done("900", "s1", "sess-a", 1, mk());
+        assert_eq!(engine.board("900")["s1"].state.as_str(), "handed_in", "correct callback lands");
+        engine.on_proof_done("900", "s1", "sess-a", 1, mk());
+        assert!(engine.prove_error.as_deref().unwrap_or_default().contains("prove stale dropped"), "non-taken state dropped: {:?}", engine.prove_error);
+        assert_eq!(engine.board("900")["s1"].state.as_str(), "handed_in");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
