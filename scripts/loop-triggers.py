@@ -10,6 +10,11 @@ additionally apply the G1 whitelist (report 199): attributed nodes must
 contain at least one non-era node (see ERA_NODE_PREFIX); era-only counts are
 reported separately as era_excluded. Trigger judgments are unchanged: the
 product-unclassified term stays on the state-DB isolation caliber.
+CI surface (169 impl-fix): latest completed nightly run of CI_NIGHTLY_REPO is
+queried read-only via `gh api` and compared against ci_nightly_baseline in
+loop-baseline.json; a new completed run with conclusion=failure joins the
+event trigger (URL in detail), success only advances the baseline, and any
+gh failure is an explicit SKIP (never silently ok).
 Writes ONLY state-dir files (loop-baseline.json / loop-triggers.json).
 Never opens orders, never writes board state.
 """
@@ -17,6 +22,7 @@ import argparse
 import json
 import os
 import sqlite3
+import subprocess
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -30,6 +36,8 @@ PRODUCT_UNCLASSIFIED_THRESHOLD = 20
 # era-bucket nodes sealed in bulk carry this prefix; saids attributed only to
 # such nodes are excluded from classified-population counts (era_excluded).
 ERA_NODE_PREFIX = "era-archived-"
+CI_NIGHTLY_REPO = "eouzoe/work-system-ts"
+CI_NIGHTLY_BRANCH = "nightly"
 
 
 def state_dir() -> Path:
@@ -57,6 +65,32 @@ def said_population(classified: set[str]) -> dict[str, set[str]]:
         finally:
             con.close()
     return {"union": state_ids | legacy_ids, "state": state_ids, "legacy_included": legacy_ids}
+
+
+def query_latest_completed_nightly() -> tuple[dict | None, str]:
+    # Read-only gh api query. Returns (latest completed nightly run, "") or
+    # (None, skip_reason). Callers must surface the skip explicitly.
+    url = f"repos/{CI_NIGHTLY_REPO}/actions/runs?branch={CI_NIGHTLY_BRANCH}&status=completed&per_page=10"
+    try:
+        r = subprocess.run(["gh", "api", url], capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.SubprocessError) as e:
+        return None, f"gh unavailable: {e}"
+    if r.returncode != 0:
+        return None, f"gh api failed (exit {r.returncode}): {(r.stderr or '').strip()[:200]}"
+    try:
+        data = json.loads(r.stdout)
+    except ValueError:
+        return None, "gh api returned invalid JSON"
+    for run in data.get("workflow_runs") or []:
+        if run.get("head_branch") != CI_NIGHTLY_BRANCH or run.get("status") != "completed":
+            continue
+        return {
+            "run_id": run.get("id"),
+            "sha": run.get("head_sha"),
+            "conclusion": run.get("conclusion"),
+            "url": run.get("html_url"),
+        }, ""
+    return None, "no completed nightly run returned by gh api"
 
 
 def main() -> int:
@@ -98,8 +132,9 @@ def main() -> int:
     # classified into this board. Legacy contributes 0 by construction; the
     # legacy term is kept explicit as a consistency check below. This caliber
     # is unchanged by the G1 whitelist (state-DB caliber untouched), so the
-    # four trigger judgments below are unaffected. The whitelist applies to
-    # the classified-population (legacy) counts reported alongside.
+    # existing judgment terms below are unaffected (the CI surface joins the
+    # event trigger separately). The whitelist applies to the
+    # classified-population (legacy) counts reported alongside.
     product_unclassified = len(pop["union"] - classified_set)
     state_unclassified = len(pop["state"] - classified_set)
     legacy_consistent = pop["legacy_included"] <= classified_set
@@ -145,6 +180,40 @@ def main() -> int:
         debts_delta = debts_open - int(baseline.get("gate_debts_open", debts_open))
         baseline_origin = "existing"
 
+    # CI nightly surface: compare latest completed run against baseline.
+    # New failure run -> ci_hit (joins event trigger, URL in detail). Success
+    # (or any non-failure conclusion) -> baseline advance only. gh failure ->
+    # explicit skip; baseline ci field left untouched.
+    ci_latest, ci_skip_reason = query_latest_completed_nightly()
+    ci_hit = False
+    baseline_ci = baseline.get("ci_nightly_baseline") if isinstance(baseline.get("ci_nightly_baseline"), dict) else None
+    baseline_ci_run_id = baseline_ci.get("run_id") if baseline_ci else None
+    if ci_latest is None:
+        ci_detail = {"hit": False, "skipped": True, "reason": ci_skip_reason,
+                     "baseline_run_id": baseline_ci_run_id}
+    else:
+        if baseline_origin == "created":
+            ci_reason = "baseline established this run"
+        elif baseline_ci_run_id == ci_latest["run_id"]:
+            ci_reason = "no new completed nightly run"
+        elif ci_latest["conclusion"] == "failure":
+            ci_hit = True
+            ci_reason = "new completed nightly run (failure)"
+        else:
+            ci_reason = f"new completed nightly run ({ci_latest['conclusion']})"
+        ci_detail = {
+            "hit": ci_hit, "skipped": False, "reason": ci_reason,
+            "run_id": ci_latest["run_id"], "head_sha": ci_latest["sha"],
+            "conclusion": ci_latest["conclusion"], "url": ci_latest["url"],
+            "baseline_run_id": baseline_ci_run_id,
+        }
+        if baseline_ci_run_id != ci_latest["run_id"]:
+            baseline["ci_nightly_baseline"] = {
+                "sha": ci_latest["sha"], "conclusion": ci_latest["conclusion"],
+                "run_id": ci_latest["run_id"],
+            }
+            baseline_path.write_text(json.dumps(baseline, ensure_ascii=False, indent=1), encoding="utf-8")
+
     triggers = {
         "freeze": {"hit": publish_state == "archived", "detail": f"141 publish state={publish_state}"},
         "said_increment": {
@@ -154,7 +223,7 @@ def main() -> int:
         },
         "timeout": {"hit": base_age >= TIMEOUT_DAYS, "age_days": round(base_age, 2), "threshold_days": TIMEOUT_DAYS},
         "event": {
-            "hit": (debts_delta != 0) or (product_unclassified > PRODUCT_UNCLASSIFIED_THRESHOLD),
+            "hit": (debts_delta != 0) or (product_unclassified > PRODUCT_UNCLASSIFIED_THRESHOLD) or ci_hit,
             "gate_debts_open": debts_open,
             "gate_debts_delta_vs_baseline": debts_delta,
             "product_unclassified": product_unclassified,
@@ -166,6 +235,7 @@ def main() -> int:
             "era_excluded": era_excluded,
             "whitelisted_total": whitelisted_total,
             "era_node_prefix": ERA_NODE_PREFIX,
+            "ci_nightly": ci_detail,
             "isolated_total": len(pop["union"]),
         },
     }
@@ -179,6 +249,11 @@ def main() -> int:
     (sdir / "loop-triggers.json").write_text(json.dumps(result, ensure_ascii=False, indent=1), encoding="utf-8")
     for name, t in triggers.items():
         print(f"{name}: {'TRIGGERED' if t['hit'] else 'ok'} {t}")
+    if ci_detail.get("skipped"):
+        print(f"ci_nightly: SKIP {ci_detail.get('reason')}")
+    else:
+        print(f"ci_nightly: {'TRIGGERED' if ci_hit else 'ok'} run_id={ci_detail.get('run_id')} "
+              f"conclusion={ci_detail.get('conclusion')} url={ci_detail.get('url')} reason={ci_detail.get('reason')}")
     print(f"loop-triggers.json written; baseline_origin={baseline_origin}")
     return 0
 
