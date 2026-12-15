@@ -48,6 +48,8 @@ pub struct WireInput {
     pub min_execution: Option<f64>,
     #[serde(default, rename = "verifyEnvs")]
     pub verify_envs: Vec<crate::orderdef::EnvDecl>,
+    #[serde(default, rename = "feedbackRefs")]
+    pub feedback_refs: Vec<String>,
     #[serde(default, rename = "touchesUndeclared")]
     pub touches_undeclared: bool,
     #[serde(default, skip_serializing_if = "Option::is_none", rename = "priority")]
@@ -88,6 +90,7 @@ pub struct PlanCmd {
     pub stage_kind: Option<String>,
     pub min_execution: Option<f64>,
     pub verify_envs: Vec<crate::orderdef::EnvDecl>,
+    pub feedback_refs: Vec<String>,
     pub touches_undeclared: bool,
     pub priority: Option<crate::orderdef::PriorityClass>,
     pub quality_epoch: Option<u64>,
@@ -361,6 +364,7 @@ impl Command {
                 wire.stage_kind = c.stage_kind.clone();
                 wire.min_execution = c.min_execution;
                 wire.verify_envs = c.verify_envs.clone();
+                wire.feedback_refs = c.feedback_refs.clone();
                 wire.touches_undeclared = c.touches_undeclared;
                 wire.priority = c.priority;
                 wire.quality_epoch = c.quality_epoch;
@@ -451,6 +455,7 @@ impl Command {
                 stage_kind: wire.stage_kind,
                 min_execution: wire.min_execution,
                 verify_envs: wire.verify_envs,
+                feedback_refs: wire.feedback_refs,
                 touches_undeclared: wire.touches_undeclared,
                 priority: wire.priority,
                 quality_epoch: wire.quality_epoch,

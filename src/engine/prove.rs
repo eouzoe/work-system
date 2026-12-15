@@ -591,7 +591,7 @@ impl Engine {
         stage: &str,
         quality: crate::orderdef::Quality,
     ) -> Result<Option<String>, KernelError> {
-        let (current, prev, best, conditions, registry, stage_kind, min_execution, impl_fingerprints, waivers, quality_epoch) = {
+        let (current, prev, best, conditions, registry, stage_kind, min_execution, impl_fingerprints, waivers, quality_epoch, deliverables_of_task) = {
             let board = self.board(order);
             match board.get(stage) {
                 Some(t) => {
@@ -604,7 +604,7 @@ impl Engine {
                         .filter(|s| s.capture && s.origin == "visible" && !s.env_fingerprint.is_empty())
                         .map(|s| s.env_fingerprint.clone())
                         .collect();
-                    (t.quality.clone(), t.prev_quality.clone(), t.best_quality.clone(), t.conditions.clone(), t.metric_dirs.clone(), t.stage_kind.clone(), t.min_execution, impl_fingerprints, waivers, t.quality_epoch)
+                    (t.quality.clone(), t.prev_quality.clone(), t.best_quality.clone(), t.conditions.clone(), t.metric_dirs.clone(), t.stage_kind.clone(), t.min_execution, impl_fingerprints, waivers, t.quality_epoch, t.deliverables.clone())
                 }
                 None => return Ok(Some(Refusal::StageMissing { stage: stage.to_string() }.render())),
             }
@@ -615,6 +615,12 @@ impl Engine {
         } else {
             min_execution.unwrap_or_else(|| crate::orderdef::default_min_execution(crate::orderdef::effective_stage_kind(stage, &kind_probe).as_deref()))
         };
+        if crate::orderdef::effective_stage_kind(stage, &kind_probe).as_deref() == Some("impl") {
+            let actual = self.purify_touched_set(order, stage);
+            if let Some(refusal) = crate::orderdef::contract_prove_refusal(stage, quality_epoch, true, &actual, &deliverables_of_task, &waivers) {
+                return Ok(Some(refusal.render()));
+            }
+        }
         if let Some(refusal) = crate::orderdef::evidence_floor(stage, &conditions, &quality, floor) {
             return Ok(Some(refusal.render()));
         }
@@ -725,6 +731,17 @@ impl Engine {
         }
     }
 
+    pub(crate) fn purify_touched_set(&mut self, order: &str, stage: &str) -> std::collections::BTreeSet<String> {
+        let Some(baseline) = self.baselines.get(&(order.to_string(), stage.to_string())).cloned() else {
+            return std::collections::BTreeSet::new();
+        };
+        let root = self.workspace_root();
+        match crate::snapshot::scan_fenced(&root, &baseline, &self.dir.join("blobs")) {
+            Ok(outcome) => crate::snapshot::touched(&baseline, &outcome.manifest),
+            Err(_) => std::collections::BTreeSet::new(),
+        }
+    }
+
     pub(crate) fn verdict_gate_refusal(&mut self, order: &str, stage: &str) -> Option<String> {
         // 祖父條款：引進前凍結段落（epoch 0）不受 prove 期品質閘回溯約束。
         let frozen_epoch = self.orders.get(order).and_then(|s| s.stages.get(stage)).map(|t| t.quality_epoch).unwrap_or(0);
@@ -745,6 +762,7 @@ impl Engine {
                 priority: Some(t.priority),
                 min_execution: t.min_execution,
                 verify_envs: t.verify_envs.clone(),
+                feedback_refs: t.feedback_refs.clone(),
                 quality_epoch: t.quality_epoch,
             }, all_saids)
         };

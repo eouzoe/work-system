@@ -153,6 +153,8 @@ pub struct StageFormat {
     pub min_execution: Option<f64>,
     #[serde(default)]
     pub verify_envs: Vec<EnvDecl>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub feedback_refs: Vec<String>,
     #[serde(default)]
     pub quality_epoch: u64,
 }
@@ -171,6 +173,7 @@ pub enum Violation {
     DeliverableUncovered { path: String },
     TouchesUndeclared { stage: String },
     TouchesUncovered { prefix: String },
+    ContractMissing { stage: String },
 }
 
 impl Violation {
@@ -211,6 +214,9 @@ impl Violation {
             }
             Violation::TouchesUncovered { prefix } => {
                 format!("touches 前綴 {prefix} 與任何 deliverable 或條件路徑不相交")
+            }
+            Violation::ContractMissing { stage } => {
+                format!("{stage} contract-first：內核路徑段缺少 formal deliverable 且無 contract 聯署豁免，拒絕建段")
             }
         }
     }
@@ -525,6 +531,21 @@ pub fn evidence_floor(stage: &str, conditions: &[ConditionDef], quality: &Qualit
     }
 }
 
+pub fn contract_prove_refusal(stage: &str, quality_epoch: u64, is_impl: bool, actual_touched: &std::collections::BTreeSet<String>, deliverables: &[Deliverable], waivers: &[Waiver]) -> Option<crate::model::Refusal> {
+    if quality_epoch == 0 || !is_impl {
+        return None;
+    }
+    let hits: Vec<&str> = actual_touched
+        .iter()
+        .filter(|p| KERNEL_PATHS.iter().any(|k| path_intersects(p, k)))
+        .map(|p| p.as_str())
+        .collect();
+    if hits.is_empty() || has_formal_deliverable(deliverables) || waiver_covers(waivers, "contract") {
+        return None;
+    }
+    Some(crate::model::Refusal::ContractUnfulfilled { stage: stage.to_string(), paths: hits.join(",") })
+}
+
 /// 157 §3c 純判定：verdict 段殘餘矩陣節門。
 pub fn decide_verdict_residual(stage: &str, format: &StageFormat) -> Option<crate::model::Refusal> {
     if effective_stage_kind(stage, format).as_deref() != Some("verdict") {
@@ -778,6 +799,26 @@ mod tests {
             ..Default::default()
         };
         assert!(decide_stage("s1", &format).is_empty());
+    }
+
+    #[test]
+    fn contract_prove_refusal_covers_actual_kernel_touch() {
+        let store_only = vec![Deliverable { path: "src/engine/store.rs".into(), conditions: vec!["c-test".into()] }];
+        let with_formal = vec![
+            Deliverable { path: "src/engine/store.rs".into(), conditions: vec!["c-test".into()] },
+            Deliverable { path: "formal/dispatch.qnt".into(), conditions: vec!["c-test".into()] },
+        ];
+        let waived = vec![Waiver { id: "w1".into(), scope: "contract".into(), reason: "r".into(), signed_by: "acceptor".into(), at: String::new() }];
+        let kernel_actual: std::collections::BTreeSet<String> = ["src/engine/store.rs".to_string()].into_iter().collect();
+        let clean_actual: std::collections::BTreeSet<String> = ["src/lib.rs".to_string()].into_iter().collect();
+
+        let refusal = contract_prove_refusal("impl", 1, true, &kernel_actual, &store_only, &[]);
+        assert!(matches!(refusal, Some(crate::model::Refusal::ContractUnfulfilled { .. })), "kernel actual touch without formal refused: {refusal:?}");
+        assert!(contract_prove_refusal("impl", 1, true, &kernel_actual, &with_formal, &[]).is_none(), "formal deliverable clears");
+        assert!(contract_prove_refusal("impl", 1, true, &kernel_actual, &store_only, &waived).is_none(), "contract waiver clears");
+        assert!(contract_prove_refusal("impl", 0, true, &kernel_actual, &store_only, &[]).is_none(), "epoch0 grandfather clears");
+        assert!(contract_prove_refusal("impl", 1, false, &kernel_actual, &store_only, &[]).is_none(), "non-impl kind clears");
+        assert!(contract_prove_refusal("impl", 1, true, &clean_actual, &store_only, &[]).is_none(), "non-kernel actual touch clears");
     }
 
     #[test]

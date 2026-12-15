@@ -72,6 +72,8 @@ pub struct Task {
     pub min_execution: Option<f64>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub verify_envs: Vec<crate::orderdef::EnvDecl>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub feedback_refs: Vec<String>,
     #[serde(default, skip_serializing_if = "is_false")]
     pub touches_undeclared: bool,
     #[serde(default, skip_serializing_if = "is_default_priority")]
@@ -119,6 +121,7 @@ impl Task {
             waivers: Vec::new(),
             min_execution: None,
             verify_envs: Vec::new(),
+            feedback_refs: Vec::new(),
             touches_undeclared: false,
             priority: crate::orderdef::PriorityClass::P1,
             ready_since_seq: 0,
@@ -172,6 +175,7 @@ pub enum Refusal {
     EvidenceFloor { stage: String, got: String, floor: f64 },
     VerdictResidual { stage: String, reasons: String },
     PriorityBoostRefused { stage: String, reason: String },
+    ContractUnfulfilled { stage: String, paths: String },
 }
 
 impl Refusal {
@@ -226,6 +230,9 @@ impl Refusal {
             }
             Refusal::PriorityBoostRefused { stage, reason } => {
                 format!("{stage} 優先級升級被拒：{reason}")
+            }
+            Refusal::ContractUnfulfilled { stage, paths } => {
+                format!("{stage} contract-first 未履約：實際觸及內核路徑 {paths} 但無 formal deliverable 或聯署豁免，拒絕入帳")
             }
             Refusal::UnprovenChange { id, change } => format!("{id} 變更 {change} 未經證明就不能交"),
             Refusal::IntentRejected { stage } => format!("{stage} 的派工意圖被拒（合法性或憑證不符）"),

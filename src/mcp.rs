@@ -220,6 +220,8 @@ struct PlanParams {
     min_execution: Option<f64>,
     #[serde(default, rename = "verifyEnvs")]
     verify_envs: Vec<crate::orderdef::EnvDecl>,
+    #[serde(default, rename = "feedbackRefs")]
+    feedback_refs: Vec<String>,
     #[serde(default)]
     priority: Option<crate::orderdef::PriorityClass>,
 }
@@ -671,6 +673,7 @@ impl WorkServer {
                 stage_kind: p.stage_kind,
                 min_execution: p.min_execution,
                 verify_envs: p.verify_envs,
+                feedback_refs: p.feedback_refs,
                 priority: p.priority,
                 ..Default::default()
             }),

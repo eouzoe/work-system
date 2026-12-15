@@ -67,6 +67,7 @@ impl Engine {
             priority: p.priority,
             min_execution: p.min_execution,
             verify_envs: p.verify_envs.clone(),
+            feedback_refs: p.feedback_refs.clone(),
             quality_epoch: p.quality_epoch.unwrap_or(0),
         }
     }
@@ -154,6 +155,7 @@ impl Engine {
                 task.waivers = p.waivers.clone();
                 task.min_execution = p.min_execution;
                 task.verify_envs = p.verify_envs.clone();
+                task.feedback_refs = p.feedback_refs.clone();
                 task.touches_undeclared = p.touches_undeclared;
                 if p.priority.is_some() && state.stamp_priority.is_none() {
                     state.stamp_priority = p.priority;

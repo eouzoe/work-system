@@ -126,6 +126,31 @@ impl Engine {
                     return Ok(Some(reason));
                 }
             }
+            {
+                let board = self.board(&job.order);
+                let taker = match &job.command {
+                    Command::Take(c) => c.session.clone(),
+                    _ => String::new(),
+                };
+                let verdict_kind = |stage_name: &str, kind: &Option<String>| {
+                    crate::orderdef::effective_stage_kind(stage_name, &crate::orderdef::StageFormat { stage_kind: kind.clone(), ..Default::default() }).as_deref() == Some("verdict")
+                };
+                let is_verdict = board.get(&take_stage_name).map(|t| verdict_kind(&take_stage_name, &t.stage_kind)).unwrap_or(false);
+                if is_verdict && !taker.is_empty() {
+                    let impl_authors: Vec<String> = board
+                        .values()
+                        .filter(|o| o.id != take_stage_name)
+                        .filter(|o| crate::orderdef::effective_stage_kind(&o.id, &crate::orderdef::StageFormat { stage_kind: o.stage_kind.clone(), ..Default::default() }).as_deref() == Some("impl"))
+                        .filter_map(|o| self.capabilities.get(&format!("{}:{}", job.order, o.id)).map(|c| c.payload.session.clone()))
+                        .collect();
+                    if impl_authors.iter().any(|a| a == &taker) {
+                        let reason = format!("段 {take_stage_name} verdict 執行者不得為 impl 作者（裁判換人）：{taker}");
+                        let state = self.order_state(&job.order);
+                        state.dedup.insert(job.command_id.clone(), DedupEntry { outcome: Some(reason.clone()), stage: Some(job.command.stage().to_string()) });
+                        return Ok(Some(reason));
+                    }
+                }
+            }
             if !touches.is_empty() {
                 let root = self.workspace_root();
                 match crate::snapshot::scan_fenced(&root, &BTreeMap::new(), &self.dir.join("blobs")) {
@@ -757,7 +782,14 @@ impl Engine {
         };
         let format = Self::stage_format_from_plan(p);
         let stage = job.command.stage().to_string();
-        let violations = crate::orderdef::decide_quality(&stage, &format, &p.touches, p.touches_undeclared);
+        let mut violations = crate::orderdef::decide_quality(&stage, &format, &p.touches, p.touches_undeclared);
+        if crate::orderdef::effective_stage_kind(&stage, &format).as_deref() == Some("impl")
+            && crate::orderdef::kernel_touches(&p.touches)
+            && !crate::orderdef::has_formal_deliverable(&p.deliverables)
+            && !crate::orderdef::waiver_covers(&p.waivers, "contract")
+        {
+            violations.push(crate::orderdef::Violation::ContractMissing { stage: stage.clone() });
+        }
         if violations.is_empty() {
             return Ok(None);
         }
@@ -953,6 +985,19 @@ impl Engine {
                     let state = self.order_state(&job.order);
                     state.dedup.insert(job.command_id.clone(), DedupEntry { outcome: Some(rendered.clone()), stage: Some(job.command.stage().to_string()) });
                     return Ok(Some(rendered));
+                }
+            }
+        }
+        if matches!(job.command, Command::Archive(_)) {
+            let archive_stage = job.command.stage().to_string();
+            let board = self.board(&job.order);
+            if let Some(t) = board.get(&archive_stage) {
+                let is_verdict = crate::orderdef::effective_stage_kind(&archive_stage, &crate::orderdef::StageFormat { stage_kind: t.stage_kind.clone(), ..Default::default() }).as_deref() == Some("verdict");
+                if is_verdict && t.quality_epoch >= 1 && t.feedback_refs.is_empty() {
+                    let reason = format!("段 {archive_stage} archive 缺回饋宣告：verdict 段須以 feedback_refs 宣告衍生單或 none 理由");
+                    let state = self.order_state(&job.order);
+                    state.dedup.insert(job.command_id.clone(), DedupEntry { outcome: Some(reason.clone()), stage: Some(job.command.stage().to_string()) });
+                    return Ok(Some(reason));
                 }
             }
         }

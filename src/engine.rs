@@ -1263,7 +1263,10 @@ mod tests {
                     id: "c1".into(),
                     kind: crate::orderdef::ConditionKind::Example { run: "true".into() },
                 }],
-                deliverables: vec![crate::orderdef::Deliverable { path: "src/lib.rs".into(), conditions: vec!["c1".into()] }],
+                deliverables: vec![
+                    crate::orderdef::Deliverable { path: "src/lib.rs".into(), conditions: vec!["c1".into()] },
+                    crate::orderdef::Deliverable { path: "formal/dispatch.qnt".into(), conditions: vec!["c1".into()] },
+                ],
                 stage_kind: Some("impl".into()),
                 min_execution: Some(1.0),
                 touches: vec!["src/".into()],
@@ -1869,10 +1872,14 @@ mod tests {
                     ..Default::default()
                 }),
             };
-            assert!(engine.send(plan).unwrap().is_none(), "plan {order} admitted");
+            if let Some(r) = engine.send(plan).unwrap() {
+                return Some(r);
+            }
             if epoch0 {
                 let state = engine.order_state(order);
-                state.stages.get_mut("impl").unwrap().quality_epoch = 0;
+                let task = state.stages.get_mut("impl").unwrap();
+                task.quality_epoch = 0;
+                task.deliverables.retain(|d| !d.path.starts_with("formal/"));
                 state.version += 1;
             }
             let offer = Job { command_id: format!("o-{order}"), order: order.into(), command: Command::Offer(OfferCmd { stage: "impl".into(), session: "sess-1".into(), pubkey: String::new(), sig: String::new(), intent: None }) };
@@ -1882,13 +1889,157 @@ mod tests {
         }
         let dir = tmpdir("contract-first");
         let mut engine = Engine::open_memory(&dir, 1_000_000_000).unwrap();
-        let refused = plan_take(&mut engine, "901", vec!["src/engine/store.rs"], vec![], false).expect("kernel stage without formal contract must be refused at take");
+        let refused = plan_take(&mut engine, "901", vec!["src/engine/store.rs"], vec![], false).expect("kernel stage without formal contract must be refused");
         assert!(refused.contains("contract-first"), "refusal names contract-first: {refused}");
         assert!(plan_take(&mut engine, "902", vec!["src/engine/store.rs", "formal/dispatch.qnt"], vec![], false).is_none(), "formal deliverable admits take");
         let waiver = crate::orderdef::Waiver { id: "w1".into(), scope: "contract".into(), reason: "test waiver".into(), signed_by: "acceptor-1".into(), at: "2026-12-15".into() };
         assert!(plan_take(&mut engine, "903", vec!["src/engine/store.rs"], vec![waiver], false).is_none(), "contract waiver admits take");
-        assert!(plan_take(&mut engine, "904", vec!["src/engine/store.rs"], vec![], true).is_none(), "epoch0 grandfather admits take");
+        assert!(plan_take(&mut engine, "904", vec!["src/engine/store.rs", "formal/dispatch.qnt"], vec![], true).is_none(), "epoch0 grandfather admits take");
+        assert!(plan_take(&mut engine, "905", vec!["src/engine/store.rs", "formal/dispatch.qnt"], vec![], false).is_none(), "formal deliverable admits take");
+        {
+            let state = engine.order_state("905");
+            let task = state.stages.get_mut("impl").unwrap();
+            task.deliverables.retain(|d| !d.path.starts_with("formal/"));
+            task.state = crate::transitions::TaskState::Ready;
+            task.owner = String::new();
+            state.version += 1;
+        }
+        let take905 = Job { command_id: "t-905b".into(), order: "905".into(), command: Command::Take(TakeCmd { stage: "impl".into(), session: "sess-1".into(), attempt: 2, pubkey: String::new(), sig: String::new() }) };
+        let refused905 = engine.send(take905).unwrap().expect("take gate must refuse when formal deliverable removed post-plan");
+        assert!(refused905.contains("contract-first"), "take refusal names contract-first: {refused905}");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn verdict_executor_must_not_be_impl_author_and_archive_requires_feedback() {
+        let dir = tmpdir("verdict-judge");
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::write(dir.join("src/lib.rs"), "x\n").unwrap();
+        let mut engine = Engine::open_no_sync(&dir.join(".work-system-rust"), 1_000_000_000).unwrap();
+        let ex = || crate::orderdef::ConditionDef { id: "cv".into(), kind: crate::orderdef::ConditionKind::Example { run: "true".into() } };
+        let plan_impl = Job {
+            command_id: "p-impl".into(),
+            order: "900".into(),
+            command: Command::Plan(PlanCmd {
+                stage: "impl".into(),
+                line: "feature".into(),
+                run: "true".into(),
+                outcome: "deliver".into(),
+                conditions: vec![ex()],
+                deliverables: vec![crate::orderdef::Deliverable { path: "src/lib.rs".into(), conditions: vec!["cv".into()] }],
+                change_defs: vec![crate::orderdef::ChangeDef { title: "落碼".into(), conditions: vec!["cv".into()] }],
+                stage_kind: Some("impl".into()),
+                matrix: vec![crate::orderdef::MatrixCell { id: "m1".into(), env: "local".into(), scenario: "s".into(), expect: "e".into(), condition: Some("cv".into()) }],
+                touches: vec!["src/lib.rs".into()],
+                ..Default::default()
+            }),
+        };
+        assert!(engine.send(plan_impl).unwrap().is_none(), "impl plan admitted");
+        for (cid, cmd) in [
+            ("o-impl".to_string(), Command::Offer(OfferCmd { stage: "impl".into(), session: "sess-1".into(), pubkey: String::new(), sig: String::new(), intent: None })),
+            ("t-impl".to_string(), Command::Take(TakeCmd { stage: "impl".into(), session: "sess-1".into(), attempt: 1, pubkey: String::new(), sig: String::new() })),
+        ] {
+            assert!(engine.send(Job { command_id: cid.clone(), order: "900".into(), command: cmd }).unwrap().is_none(), "{cid}");
+        }
+        assert!(engine.prove_and_done("900", "impl").unwrap().is_none(), "impl proves");
+        assert!(engine.settle_as("900", "impl", "sess-2").unwrap().is_none(), "impl settles");
+
+        let plan_verdict = Job {
+            command_id: "p-verdict2".into(),
+            order: "900".into(),
+            command: Command::Plan(PlanCmd {
+                stage: "verdict".into(),
+                line: "feature".into(),
+                run: "true".into(),
+                outcome: "verify".into(),
+                needs: vec!["impl".into()],
+                conditions: vec![ex(), crate::orderdef::ConditionDef { id: "c-res".into(), kind: crate::orderdef::ConditionKind::Manual { why: "殘餘風險對照 m1 矩陣格".into() } }],
+                deliverables: vec![crate::orderdef::Deliverable { path: "src/lib.rs".into(), conditions: vec!["cv".into(), "c-res".into()] }],
+                change_defs: vec![crate::orderdef::ChangeDef { title: "對帳".into(), conditions: vec!["cv".into()] }],
+                stage_kind: Some("verdict".into()),
+                matrix: vec![crate::orderdef::MatrixCell { id: "m1".into(), env: "local".into(), scenario: "replay".into(), expect: "pass".into(), condition: Some("cv".into()) }],
+                verify_envs: vec![crate::orderdef::EnvDecl { cwd_rel: "elsewhere".into(), engine_dir_rel: "engine2".into(), binary: "just".into() }],
+                waivers: vec![crate::orderdef::Waiver { id: "w-env".into(), scope: "env".into(), reason: "test env waiver".into(), signed_by: "sess-2".into(), at: String::new() }],
+                touches: vec!["src/lib.rs".into()],
+                ..Default::default()
+            }),
+        };
+        assert!(engine.send(plan_verdict).unwrap().is_none(), "verdict plan admitted");
+        let offer_v = Job { command_id: "o-v2".into(), order: "900".into(), command: Command::Offer(OfferCmd { stage: "verdict".into(), session: "sess-2".into(), pubkey: String::new(), sig: String::new(), intent: None }) };
+        let offer_reply = engine.send(offer_v).unwrap();
+        assert!(offer_reply.is_none(), "verdict offer: {offer_reply:?}");
+        let take_same = Job { command_id: "t-v-same".into(), order: "900".into(), command: Command::Take(TakeCmd { stage: "verdict".into(), session: "sess-1".into(), attempt: 1, pubkey: String::new(), sig: String::new() }) };
+        let refused = engine.send(take_same).unwrap().expect("impl author must be refused at verdict take");
+        assert!(refused.contains("impl 作者"), "judge independence named: {refused}");
+        let judge_seed = engine.session_seed("sess-2").expect("derived seed for sess-2");
+        let mut take_other_cmd = Command::Take(TakeCmd { stage: "verdict".into(), session: "sess-2".into(), attempt: 1, pubkey: String::new(), sig: String::new() });
+        apply_command_signature(&judge_seed, "t-v-other", "900", &mut take_other_cmd);
+        let take_other = Job { command_id: "t-v-other".into(), order: "900".into(), command: take_other_cmd };
+        let take_other_reply = engine.send(take_other).unwrap();
+        assert!(take_other_reply.is_none(), "independent judge takes verdict: {take_other_reply:?}");
+        let verdict_reply = engine.prove_and_done("900", "verdict").unwrap();
+        assert!(verdict_reply.is_none(), "verdict proves: {verdict_reply:?}");
+
+        let refused = engine.settle_as("900", "verdict", "sess-1").unwrap().expect("archive without feedback declaration must be refused");
+        assert!(refused.contains("回饋宣告"), "archive feedback named: {refused}");
+        {
+            let state = engine.order_state("900");
+            let task = state.stages.get_mut("verdict").unwrap();
+            task.feedback_refs = vec!["none:no derived gaps".into()];
+            state.version += 1;
+        }
+        let archive2_reply = engine.settle_as("900", "verdict", "sess-1").unwrap();
+        assert!(archive2_reply.is_none(), "archive with feedback declaration passes: {archive2_reply:?}");
+        assert!(engine.board("900")["verdict"].state.is_settled());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn contract_prove_refuses_actual_kernel_touch_without_formal() {
+        let ws = tmpdir("contract-prove");
+        std::fs::create_dir_all(ws.join("src")).unwrap();
+        std::fs::write(ws.join("src/lib.rs"), "x\n").unwrap();
+        let edir = ws.join(".work-system-rust");
+        let mut engine = Engine::open_no_sync(&edir, 1_000_000_000).unwrap();
+        let plan = Job {
+            command_id: "p-impl".into(),
+            order: "900".into(),
+            command: Command::Plan(PlanCmd {
+                stage: "impl".into(),
+                line: "feature".into(),
+                run: "true".into(),
+                outcome: "deliver".into(),
+                conditions: vec![crate::orderdef::ConditionDef { id: "cv".into(), kind: crate::orderdef::ConditionKind::Example { run: "true".into() } }],
+                deliverables: vec![
+                    crate::orderdef::Deliverable { path: "src/lib.rs".into(), conditions: vec!["cv".into()] },
+                    crate::orderdef::Deliverable { path: "src/engine/store.rs".into(), conditions: vec!["cv".into()] },
+                    crate::orderdef::Deliverable { path: "formal/dispatch.qnt".into(), conditions: vec!["cv".into()] },
+                ],
+                change_defs: vec![crate::orderdef::ChangeDef { title: "落碼".into(), conditions: vec!["cv".into()] }],
+                stage_kind: Some("impl".into()),
+                matrix: vec![crate::orderdef::MatrixCell { id: "m1".into(), env: "local".into(), scenario: "s".into(), expect: "e".into(), condition: Some("cv".into()) }],
+                touches: vec!["src/lib.rs".into(), "src/engine/store.rs".into(), "formal/dispatch.qnt".into()],
+                ..Default::default()
+            }),
+        };
+        assert!(engine.send(plan).unwrap().is_none(), "plan admitted");
+        for (cid, cmd) in [
+            ("o-1".to_string(), Command::Offer(OfferCmd { stage: "impl".into(), session: "sess-1".into(), pubkey: String::new(), sig: String::new(), intent: None })),
+            ("t-1".to_string(), Command::Take(TakeCmd { stage: "impl".into(), session: "sess-1".into(), attempt: 1, pubkey: String::new(), sig: String::new() })),
+        ] {
+            assert!(engine.send(Job { command_id: cid.clone(), order: "900".into(), command: cmd }).unwrap().is_none(), "{cid}");
+        }
+        {
+            let state = engine.order_state("900");
+            let task = state.stages.get_mut("impl").unwrap();
+            task.deliverables.retain(|d| !d.path.starts_with("formal/"));
+            state.version += 1;
+        }
+        std::fs::create_dir_all(ws.join("src/engine")).unwrap();
+        std::fs::write(ws.join("src/engine/store.rs"), "changed\n").unwrap();
+        let refused = engine.prove_and_done("900", "impl").unwrap().expect("actual kernel touch without formal contract must refuse at prove");
+        assert!(refused.contains("contract-first"), "contract prove refusal named: {refused}");
+        let _ = std::fs::remove_dir_all(&ws);
     }
 
     fn ratchet_engine_memory(tag: &str) -> Engine {
