@@ -302,6 +302,8 @@ fn torn_truncate_step(before: &[u8], after: &[u8], torn_keep_pct: usize) -> Vec<
     after[..before.len() + keep].to_vec()
 }
 
+type OracleSnap = Vec<(String, String, Vec<String>, String, u32)>;
+
 fn run_seed(seed: u64) -> (Vec<String>, Vec<String>) {
     let mut violations: Vec<String> = Vec::new();
     let mut infos: Vec<String> = Vec::new();
@@ -318,7 +320,7 @@ fn run_seed(seed: u64) -> (Vec<String>, Vec<String>) {
 
     // snaps[0] = 初始（未跑任何步）；snaps[i+1] = 第 i 步之後。
     let mut journal_snaps: Vec<Vec<u8>> = vec![snapshot_journal(&crash_dir)];
-    let mut oracle_snaps: Vec<Vec<(String, String, Vec<String>, String, u32)>> =
+    let mut oracle_snaps: Vec<OracleSnap> =
         vec![board_keys(&oracle.board(ORDER))];
 
     for (i, step) in STEPS.iter().enumerate() {
@@ -419,16 +421,16 @@ fn run_seed(seed: u64) -> (Vec<String>, Vec<String>) {
     match kind {
         FaultKind::LostWrite => {
             // 已 ack 且其 after 索引 > synced 前沿的步全部遺失（關鍵步定義上不落此區間）。
-            for step_i in 0..=fault_idx {
+            for (step_i, step) in STEPS.iter().enumerate().take(fault_idx + 1) {
                 // dedup 重送無增量效果，不列 ack 遺失（其原命令效果已在原步計）。
-                if matches!(STEPS[step_i], Step::DedupTake | Step::DedupCommit) {
+                if matches!(step, Step::DedupTake | Step::DedupCommit) {
                     continue;
                 }
                 let after = step_i + 1;
                 if after > synced_idx {
                     violations.push(format!(
                         "seed={seed} kind=lost step={} acked-unsynced-lost",
-                        STEPS[step_i].name()
+                        step.name()
                     ));
                 }
             }
