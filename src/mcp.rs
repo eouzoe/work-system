@@ -228,6 +228,22 @@ struct MemberRoleParams {
 }
 
 #[derive(Deserialize, JsonSchema)]
+struct ExpandParams {
+    #[serde(default)]
+    project: Option<String>,
+    spec: crate::orderdef::OrderSpec,
+    processes: std::collections::BTreeMap<String, Vec<String>>,
+    #[serde(default)]
+    mode: String,
+    #[serde(default)]
+    item: Option<String>,
+    #[serde(default, rename = "allowedTouches")]
+    allowed_touches: Vec<String>,
+    #[serde(default)]
+    session: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
 struct DispositionParams {
     node: String,
     disposition: String,
@@ -829,6 +845,164 @@ impl WorkServer {
             Ok(Some(reason)) => reason,
             Err(e) => e.to_string(),
         }
+    }
+
+    #[tool(name = "work_expand", description = "工單展開（225）：OrderDeclared 持久 → unshaped 准入 → coverage → plan/spawn 純函式 → weaker 防弱化 → 拓撲序逐段 Plan fold")]
+    fn work_expand(&self, Parameters(p): Parameters<ExpandParams>) -> String {
+        use crate::orderdef::{ExpansionInput, SystemLine};
+        let oid = p.spec.id.clone();
+        if oid.is_empty() {
+            return "OrderSpec.id 為空，拒絕展開".to_string();
+        }
+        let session = p.session.clone().filter(|s| !s.trim().is_empty()).unwrap_or_else(|| "mcp-plan".to_string());
+        let (_key, engine) = match self.resolve_engine(p.project.as_deref()) {
+            Ok(pair) => pair,
+            Err(m) => return m,
+        };
+        let intent_state = match engine.intent_state() {
+            Ok(s) => s,
+            Err(e) => return format!("引擎讀取意圖帳失敗：{e}"),
+        };
+        if let Some(bad) = crate::intent::unshaped_nodes(&intent_state, &oid, &p.spec.nodes) {
+            return crate::model::Refusal::UnshapedNode { node: bad, order: oid.clone() }.render();
+        }
+        let existing_spec = match engine.order_spec(&oid) {
+            Ok(s) => s,
+            Err(e) => return format!("引擎讀取工單規格失敗：{e}"),
+        };
+        match &existing_spec {
+            Some(stamped) if *stamped != p.spec => {
+                return crate::model::Refusal::FingerprintMismatch { incoming: crate::orderdef::spec_fingerprint(&p.spec), stamped: crate::orderdef::spec_fingerprint(stamped) }.render();
+            }
+            None => {
+                let declared = self.signed_send(p.project.as_deref(), &oid, Command::OrderDeclared(crate::engine::OrderDeclaredCmd { spec: p.spec.clone(), session: session.clone(), pubkey: String::new(), sig: String::new() }), &session);
+                if declared != "ok" {
+                    return declared;
+                }
+            }
+            _ => {}
+        }
+        let mut processes: std::collections::BTreeMap<SystemLine, Vec<String>> = std::collections::BTreeMap::new();
+        for (name, steps) in &p.processes {
+            match SystemLine::from_name(name) {
+                Some(line) => {
+                    processes.insert(line, steps.clone());
+                }
+                None => return format!("流程線不認識：{name}"),
+            }
+        }
+        let input = ExpansionInput { order: p.spec.clone(), processes, allowed_touches: p.allowed_touches.clone() };
+        let mode = if p.mode.trim().is_empty() { "plan".to_string() } else { p.mode.trim().to_lowercase() };
+        let board_now = match engine.board(&oid) {
+            Ok(b) => b,
+            Err(e) => return format!("引擎讀取板面失敗：{e}"),
+        };
+        let tree = match mode.as_str() {
+            "plan" => {
+                let existing_names: std::collections::BTreeSet<String> = board_now.keys().cloned().collect();
+                match crate::orderdef::plan_order(&input) {
+                    Ok(t) => {
+                        for s in &t.stages {
+                            if existing_names.contains(&s.name) {
+                                return crate::model::Refusal::ExpansionConflict { stage: s.name.clone(), reason: "段名已存在，拒絕展開（撞號）".to_string() }.render();
+                            }
+                        }
+                        t
+                    }
+                    Err(r) => return r.render(),
+                }
+            }
+            "spawn" => {
+                let Some(item_id) = p.item.clone().filter(|s| !s.is_empty()) else {
+                    return "spawn 模式須指定 item".to_string();
+                };
+                let spec = &p.spec;
+                let existing: Vec<(crate::orderdef::PlannedStage, crate::transitions::TaskState)> = board_now
+                    .values()
+                    .map(|t| {
+                        (
+                            crate::orderdef::PlannedStage {
+                                name: t.id.clone(),
+                                item: None,
+                                system: SystemLine::Plan,
+                                needs: t.needs.clone(),
+                                steps: Vec::new(),
+                                inherited: crate::orderdef::Inherited { appetite: spec.appetite.clone(), constraints: spec.constraints.clone(), guarantees: spec.guarantees.clone(), level: spec.level, nodes: spec.nodes.clone(), out_of_scope: spec.out_of_scope.clone(), said: spec.said.clone() },
+                                importance: t.importance,
+                                urgency: t.urgency,
+                                priority: Some(t.priority),
+                                touches: t.touches.clone(),
+                                kinds: Vec::new(),
+                            },
+                            t.state,
+                        )
+                    })
+                    .collect();
+                match crate::orderdef::spawn_expand(&input, &existing, &item_id) {
+                    Ok(t) => t,
+                    Err(r) => return r.render(),
+                }
+            }
+            other => return format!("mode 不認識：{other}（只接受 plan/spawn）"),
+        };
+        for st in &tree.stages {
+            let reasons = crate::orderdef::weaker(&p.spec, st, &p.spec.param_floor, &p.allowed_touches);
+            if !reasons.is_empty() {
+                return format!("防弱化拒絕 {}：{}", st.name, reasons.join("；"));
+            }
+        }
+        let ordered = match crate::orderdef::topo_order(&tree.stages) {
+            Ok(o) => o,
+            Err(r) => return r.render(),
+        };
+        let mut sent: Vec<String> = Vec::new();
+        for st in &ordered {
+            let cond_ids: Vec<String> = st.steps.iter().enumerate().map(|(i, _)| format!("c{}", i + 1)).collect();
+            let conditions: Vec<crate::orderdef::ConditionDef> = st.steps.iter().enumerate().map(|(i, run)| crate::orderdef::ConditionDef { id: cond_ids[i].clone(), kind: crate::orderdef::ConditionKind::Example { run: run.clone() } }).collect();
+            let first_cond = cond_ids.first().cloned().unwrap_or_else(|| "c1".to_string());
+            let deliverable_path = p.allowed_touches.first().cloned().unwrap_or_else(|| "src/lib.rs".to_string());
+            let cmd = Command::Plan(crate::engine::PlanCmd {
+                stage: st.name.clone(),
+                session: session.clone(),
+                pubkey: String::new(),
+                sig: String::new(),
+                line: if p.spec.line.is_empty() { "feature".to_string() } else { p.spec.line.clone() },
+                run: "true".to_string(),
+                outcome: if p.spec.topic.is_empty() { st.name.clone() } else { p.spec.topic.clone() },
+                needs: st.needs.clone(),
+                order_title: Some(p.spec.topic.clone()),
+                order_line: None,
+                conditions,
+                deliverables: vec![crate::orderdef::Deliverable { path: deliverable_path, conditions: cond_ids.clone() }],
+                change_defs: vec![crate::orderdef::ChangeDef { title: st.name.clone(), conditions: vec![first_cond.clone()] }],
+                said: p.spec.said.clone(),
+                touches: st.touches.clone(),
+                matrix: vec![crate::orderdef::MatrixCell { id: "m1".into(), env: "local".into(), scenario: st.name.clone(), expect: "pass".into(), condition: Some(first_cond) }],
+                waivers: Vec::new(),
+                stage_kind: None,
+                min_execution: None,
+                verify_envs: Vec::new(),
+                feedback_refs: Vec::new(),
+                touches_undeclared: false,
+                priority: st.priority,
+                quality_epoch: None,
+                importance: st.importance,
+                urgency: st.urgency,
+                cost: String::new(),
+                flaky: false,
+                expedite: false,
+                freeze: false,
+                propositions: Vec::new(),
+                orchestra_roles: Vec::new(),
+                resource_needs: Vec::new(),
+            });
+            let r = self.signed_send(p.project.as_deref(), &oid, cmd, &session);
+            if r != "ok" {
+                return r;
+            }
+            sent.push(st.name.clone());
+        }
+        format!("expanded {oid}: stages={}", sent.join(","))
     }
 
     #[tool(name = "work_next", description = "列出現在能接的段")]

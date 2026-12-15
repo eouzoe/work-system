@@ -611,6 +611,76 @@ fn classify_carries_session_into_coverage() {
 }
 
 #[test]
+fn work_expand_full_tree_unshaped_states_and_collision() {
+    let base = tempdir("expand");
+    let engine_dir = base.join("engine");
+    let work_cwd = base.join("cwd");
+    std::fs::create_dir_all(&work_cwd).unwrap();
+    let mut mcp = Mcp::spawn(&engine_dir, &work_cwd);
+    let spec = |node: &str, said: &str| serde_json::json!({
+        "id": "901", "topic": "expand demo", "appetite": "2027-01-01", "level": 1,
+        "acceptance": [{"id": "AC-01", "item": "core"}],
+        "items": [
+            {"id": "core", "after": [], "systems": ["engine", "course"]},
+            {"id": "docs", "after": ["core"], "systems": ["plan"]}
+        ],
+        "nodes": [node], "said": [said],
+        "constraints": [], "guarantees": [],
+        "line": "feature",
+        "paramFloor": {"importance": 0, "urgency": 0}
+    });
+    let processes = serde_json::json!({"plan": ["true"], "engine": ["true"], "course": ["true"], "fullstack": ["true"], "art": ["true"]});
+    let expand = |mcp: &mut Mcp, s: &serde_json::Value| {
+        mcp.call_text("work_expand", serde_json::json!({"spec": s, "processes": processes, "mode": "plan", "allowedTouches": ["src/"]}))
+    };
+    // unshaped 三態：節點不存在。
+    let missing = expand(&mut mcp, &spec("exp-req", "eeee0006"));
+    assert!(missing.contains("未形成"), "missing node unshaped: {missing}");
+    // 開節點但無 ordered 歷史。
+    for (said, node) in [("eeee0006", "exp-req"), ("eeee0007", "exp-req2")] {
+        assert_eq!(
+            mcp.call_text("work_intent_classify", serde_json::json!({
+                "said": said, "reading": "展開測試",
+                "verdict": {"_tag": "links", "items": [{"_tag": "opens", "kind": "requirement", "node": node}]}
+            })),
+            "ok"
+        );
+    }
+    let unordered = expand(&mut mcp, &spec("exp-req", "eeee0006"));
+    assert!(unordered.contains("未形成"), "unordered node unshaped: {unordered}");
+    // ordered 指向他單仍屬 unshaped（對本單而言）。
+    let imp1 = mcp.call_text("work_intent_import", serde_json::json!({"events": [
+        {"_tag": "advanced", "at": "2026-12-16T00:00:00.000Z", "by": "plan", "node": "exp-req", "step": {"_tag": "specified", "conditions": [{"id": "c1", "run": "true"}], "prior": []}},
+        {"_tag": "advanced", "at": "2026-12-16T00:01:00.000Z", "by": "plan", "node": "exp-req", "step": {"_tag": "ordered", "order": "902:impl"}}
+    ]}));
+    assert!(imp1.starts_with("ok"), "import ordered-to-other: {imp1}");
+    let wrong_order = expand(&mut mcp, &spec("exp-req", "eeee0006"));
+    assert!(wrong_order.contains("未形成"), "ordered to other order unshaped: {wrong_order}");
+    // 本單節點 ordered 指向本單後展開成功。
+    let imp2 = mcp.call_text("work_intent_import", serde_json::json!({"events": [
+        {"_tag": "advanced", "at": "2026-12-16T00:00:00.000Z", "by": "plan", "node": "exp-req2", "step": {"_tag": "specified", "conditions": [{"id": "c1", "run": "true"}], "prior": []}},
+        {"_tag": "advanced", "at": "2026-12-16T00:02:00.000Z", "by": "plan", "node": "exp-req2", "step": {"_tag": "ordered", "order": "901:impl"}}
+    ]}));
+    assert!(imp2.starts_with("ok"), "import ordered-to-901: {imp2}");
+    let good_spec = spec("exp-req2", "eeee0007");
+    let expanded = expand(&mut mcp, &good_spec);
+    assert!(expanded.starts_with("expanded 901:"), "expand succeeds: {expanded}");
+    assert!(expanded.contains("core-engine") && expanded.contains("final-review") && expanded.contains("settle"), "tree stages listed: {expanded}");
+    // 指紋不符：規格已存，參數不同即拒。
+    let mut tweaked = good_spec.clone();
+    tweaked["topic"] = serde_json::json!("changed topic");
+    let mismatch = mcp.call_text("work_expand", serde_json::json!({"spec": tweaked, "processes": processes, "mode": "plan", "allowedTouches": ["src/"]}));
+    assert!(mismatch.contains("指紋不符"), "spec fingerprint mismatch named: {mismatch}");
+    let status = mcp.call_text("work_status", serde_json::json!({"order": "901"}));
+    assert!(status.contains("core-engine") && status.contains("docs-plan") && status.contains("settle"), "board holds full tree: {status}");
+    // 撞號：plan 模式重跑同規格因段名已存在被拒。
+    let collision = expand(&mut mcp, &good_spec);
+    assert!(collision.contains("撞號"), "name collision refused: {collision}");
+    mcp.shutdown();
+}
+
+
+#[test]
 fn work_init_ensures_jj_colocate_and_idempotent() {
     if std::process::Command::new("jj").arg("--version").output().is_err() {
         return; // jj 不在 PATH 時跳過（CI 已釘版安裝，此為本機缺失保護）
