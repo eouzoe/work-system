@@ -1563,7 +1563,9 @@ def fix_clippy_sweep(work: Path, n: int = 0):
         assert license_path.read_text(encoding="utf-8") == LICENSE_TEXT, "LICENSE content mismatch (fix_clippy_sweep)"
     if n >= 96:
         assert (work / "VERSION").exists(), "VERSION missing in final tree (fix_clippy_sweep)"
-        assert len(list((work / "formal").glob("*.qnt"))) == 11, "formal qnt count mismatch (fix_clippy_sweep)"
+        formal_qnts = {p.name for p in (work / "formal").glob("*.qnt")}
+        formal_core = {"capability.qnt", "condstrength.qnt", "dispatch.qnt", "eventchain.qnt", "increq.qnt", "intent.qnt", "intentgate.qnt", "mmaplog2.qnt", "shipdiff.qnt", "stepflow.qnt"}
+        assert formal_core <= formal_qnts <= formal_core | {"mmaplog.qnt"}, f"formal qnt inventory mismatch (fix_clippy_sweep): {sorted(formal_qnts)}"
         assert (work / "tests/common/mod.rs").exists(), "tests/common missing in final tree (fix_clippy_sweep)"
     tests_dir = work / "tests"
     if tests_dir.exists():

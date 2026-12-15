@@ -1423,3 +1423,68 @@ slug = "gen23-plan-entries"
 title = "chore: add gen19 plan entries pr-163/pr-166"
 mode = "cherry"
 source = "kmtvlxxuzrvtwquymwxpqovuvrvylzlo"
+
+[[pr]]
+n = 184
+slug = "generated-status-tables-prune"
+title = "chore(hygiene): generated status tables, prune mirrors/config/devenv (174 impl)"
+mode = "cherry"
+source = "tovvwqpltmvqkxtumxwykykvzunswnxt"
+exception = "Exception: generated-status-tables-prune lands as one unit (over the 200-line guide)."
+
+[[pr]]
+n = 185
+slug = "priority-aging-clamp-fix"
+title = "fix(priority): aging never demotes declared class (196 §2 clamp fix)"
+mode = "cherry"
+source = "oxwwxsxrwpupswprvypxqlvqyxsllpvx"
+
+[[pr]]
+n = 186
+slug = "timer-board-snapshot"
+title = "build(timer): daily read-only board snapshot via systemd user timer (176 impl-timer)"
+mode = "cherry"
+source = "sokxwmxmzmxxtnxnvrmmnxownxytutvo"
+
+[[pr]]
+n = 187
+slug = "auth-expired-release-recovery"
+title = "fix(auth): expired credential may still release its stage (recovery path); reopen+expiry tests"
+mode = "cherry"
+source = "nzpvporpkpwztvrwnsswmvnkwnxklxrm"
+
+[[pr]]
+n = 188
+slug = "ancestor-check-snapshot-triggers"
+title = "feat(scripts): ancestor-chain check, snapshot debt counts, loop triggers + rotation (169 impl Phase A)"
+mode = "cherry"
+source = "unwmyzmzvmllzlxpktnwzlyourplrwsk"
+exception = "Exception: ancestor-check-snapshot-triggers lands as one unit (over the 200-line guide)."
+
+[[pr]]
+n = 189
+slug = "snapshot-per-project-isolation"
+title = "fix(scripts): per-project isolation for snapshot/triggers/rotation (169 impl-fix)"
+mode = "cherry"
+source = "pwuxyzwozmotrsnuqtumnnlknolxxntu"
+
+[[pr]]
+n = 190
+slug = "register-ancestor-anchors"
+title = "fix(scripts): register UNWM+PWUX ancestor anchors (169 impl-fix)"
+mode = "cherry"
+source = "umymkrsmuuqssywmpnkvuoxqnuworwko"
+
+[[pr]]
+n = 191
+slug = "gen24-plan-entries"
+title = "chore: add gen19 plan entries pr-163/pr-166"
+mode = "cherry"
+source = "uvsolwoqzyrsltzpzwvxouyusvrkzzrk"
+
+[[pr]]
+n = 192
+slug = "rotation-era-bucket-whitelist"
+title = "fix(scripts): g1 era-bucket whitelist for rotation + trigger counts (169 impl-fix2)"
+mode = "cherry"
+source = "llzzkuoqouzztlkumosurvxvpywwurlo"
