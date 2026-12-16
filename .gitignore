@@ -18,3 +18,8 @@
 /DESIGN.md
 /TESTING.md
 __pycache__/
+/.cargo
+/opencode.jsonc
+/devenv.nix
+/devenv.yaml
+/devenv.lock
