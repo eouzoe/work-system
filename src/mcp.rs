@@ -1082,7 +1082,7 @@ impl WorkServer {
 
     #[tool(name = "work_take", description = "接下一段並簽發段憑證")]
     fn work_take(&self, Parameters(p): Parameters<OrderStageSession>) -> String {
-        let attempt = {
+        let (attempt, touches) = {
             let engine = match self.resolve_engine(p.project.as_deref()) {
                 Ok((_key, e)) => e,
                 Err(m) => return m,
@@ -1092,7 +1092,7 @@ impl WorkServer {
                 Err(e) => return format!("引擎讀取失敗：{e}"),
             };
             match board.get(&p.stage) {
-                Some(t) => t.attempt,
+                Some(t) => (t.attempt, t.touches.clone()),
                 None => return Refusal::StageMissing { stage: p.stage.clone() }.render(),
             }
         };
@@ -1110,7 +1110,14 @@ impl WorkServer {
             &p.session,
         );
         if r == "ok" {
-            format!("taken attempt={attempt}")
+            let meta = serde_json::json!({
+                "order": p.order,
+                "stage": p.stage,
+                "attempt": attempt,
+                "owner": p.session,
+                "touches": touches,
+            });
+            format!("taken attempt={attempt} meta={meta}")
         } else {
             r
         }

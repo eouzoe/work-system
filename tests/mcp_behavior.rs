@@ -812,3 +812,77 @@ fn work_settle_accepts_handed_in_stage_after_prove() {
     assert!(status.contains("archived"), "handed-in stage archived through work_settle: {status}");
     mcp.shutdown();
 }
+
+#[test]
+fn work_take_meta_includes_touches_for_edit_binding() {
+    let base = tempdir("take-meta");
+    let engine_dir = base.join("engine");
+    let work_cwd = base.join("elsewhere");
+    std::fs::create_dir_all(&work_cwd).unwrap();
+    let mut mcp = Mcp::spawn(&engine_dir, &work_cwd);
+
+    assert_eq!(
+        mcp.call_text("work_intent_classify", serde_json::json!({
+            "said": "ffff0003",
+            "reading": "work_take meta for edit gate",
+            "verdict": {"_tag": "links", "items": [{"_tag": "opens", "kind": "requirement", "node": "take-meta-req"}]}
+        })),
+        "ok"
+    );
+    assert_eq!(
+        mcp.call_text("work_plan", serde_json::json!({
+            "order": "912",
+            "stage": "impl",
+            "line": "feature",
+            "run": "true",
+            "outcome": "deliver",
+            "needs": [],
+            "said": ["ffff0003"],
+            "conditions": [{"id": "c-test", "kind": "example", "run": "true"}],
+            "deliverables": [{"path": "src/lib.rs", "conditions": ["c-test"]}],
+            "touches": ["src/lib.rs"],
+            "changeDefs": [{"title": "落碼", "conditions": ["c-test"]}]
+        })),
+        "ok"
+    );
+    assert_eq!(
+        mcp.call_text("work_offer", serde_json::json!({"order": "912", "stage": "impl", "session": "worker-3"})),
+        "ok"
+    );
+    let taken = mcp.call_text(
+        "work_take",
+        serde_json::json!({"order": "912", "stage": "impl", "session": "worker-3", "role": "engineer"}),
+    );
+    assert!(taken.starts_with("taken attempt=1 meta="), "take includes meta: {taken}");
+    let meta_json = taken.split("meta=").nth(1).expect("meta marker");
+    let meta: serde_json::Value = serde_json::from_str(meta_json).expect("meta is valid json");
+    assert_eq!(meta["order"], "912");
+    assert_eq!(meta["stage"], "impl");
+    assert_eq!(meta["attempt"], 1);
+    assert_eq!(meta["owner"], "worker-3");
+    assert_eq!(meta["touches"], serde_json::json!(["src/lib.rs"]));
+
+    let refused_plan = mcp.call_text(
+        "work_plan",
+        serde_json::json!({
+            "order": "912",
+            "stage": "impl",
+            "line": "feature",
+            "run": "true",
+            "outcome": "deliver",
+            "needs": [],
+            "said": ["ffff0003"],
+            "conditions": [{"id": "c-test", "kind": "example", "run": "true"}],
+            "deliverables": [{"path": "src/lib.rs", "conditions": ["c-test"]}],
+            "changeDefs": [{"title": "落碼", "conditions": ["c-test"]}]
+        }),
+    );
+    assert_ne!(refused_plan, "ok", "duplicate stage is refused");
+    let refused_take = mcp.call_text(
+        "work_take",
+        serde_json::json!({"order": "912", "stage": "impl", "session": "worker-4"}),
+    );
+    assert!(!refused_take.starts_with("taken"), "refused take has no meta: {refused_take}");
+    assert!(!refused_take.contains("meta="), "refused take does not leak meta: {refused_take}");
+    mcp.shutdown();
+}
