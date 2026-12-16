@@ -1,0 +1,33 @@
+{
+  "$schema": "https://pi.dev/schemas/settings.schema.json",
+  "defaultThinkingLevel": "high",
+  "defaultTools": [
+    "read",
+    "edit",
+    "write",
+    "codemode"
+  ],
+  "compaction": {
+    "enabled": true,
+    "reserveTokens": 32768,
+    "keepRecentTokens": 40000,
+    "modelOverrides": {
+      "free-pi/deepseek-v4.1-flash": {
+        "reserveTokens": 32768,
+        "keepRecentTokens": 40000
+      },
+      "free-pi/particle": {
+        "reserveTokens": 32768,
+        "keepRecentTokens": 40000
+      },
+      "free-pi/glm-5.3-flash": {
+        "reserveTokens": 32768,
+        "keepRecentTokens": 40000
+      },
+      "freepi-api/deepseek-v4.1-flash": {
+        "reserveTokens": 131072,
+        "keepRecentTokens": 64000
+      }
+    }
+  }
+}
