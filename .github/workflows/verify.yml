@@ -117,8 +117,7 @@ jobs:
             echo "::error::dispatch artifacts drifted from formal/dispatch.qnt; edit the qnt and regenerate all three artifacts, do not hand-edit outputs" >&2
             exit 1
           fi
-      - name: Discipline checks
-        run: python3 scripts/check-discipline.py
+      # Discipline checks run locally (scripts/ is local-only since 2026-12-16).
   formal-eventchain:
     runs-on: ubuntu-latest
     if: github.ref_name == 'nightly' || github.ref_name == 'main' || (github.event_name == 'pull_request' && (github.base_ref == 'nightly' || github.base_ref == 'main'))

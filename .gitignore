@@ -11,4 +11,10 @@
 
 # live path bridge: tools -> dev-archive/tools symlink (never shipped)
 /tools
+# 本地工具面（2026-12-16 移出推送面，檔案在 dev-archive/local，root 為 symlink）
+/scripts
+/release
+/skills
+/DESIGN.md
+/TESTING.md
 __pycache__/
