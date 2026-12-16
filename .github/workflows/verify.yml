@@ -398,6 +398,14 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Install cargo-mutants 27.1.0 (pinned)
         run: cargo install --locked cargo-mutants --version 27.1.0
+      - name: Install jj (pinned, work_init VCS tests in mutant baselines)
+        run: |
+          mkdir -p "$RUNNER_TEMP/bin"
+          curl -fsSL -o "$RUNNER_TEMP/jj.tar.gz" "https://github.com/jj-vcs/jj/releases/download/v0.48.0/jj-v0.48.0-x86_64-unknown-linux-musl.tar.gz"
+          echo "8b9f6a597d9c06a6e12cc4462438ce0b19c8bf493344423f8d66a099601ffd2e  $RUNNER_TEMP/jj.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/jj.tar.gz" -C "$RUNNER_TEMP/bin" ./jj
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/bin/jj" --version
       - name: Mutants (PR incremental)
         if: github.event_name == 'pull_request' && matrix.shard == 0
         run: |
@@ -414,6 +422,11 @@ jobs:
           if [ ! -f mutants.out/missed.txt ]; then
             echo "no mutants.out/missed.txt (this leg did not run mutants); skip ratchet"
             exit 0
+          fi
+          tested_total=$(cat mutants.out/missed.txt mutants.out/caught.txt mutants.out/timeout.txt mutants.out/unviable.txt 2>/dev/null | wc -l)
+          if [ "$tested_total" -eq 0 ]; then
+            echo "::error::no mutants tested in this leg (baseline failure?) — refusing vacuous ratchet pass"
+            exit 1
           fi
           sort mutants.out/missed.txt > missed.sorted
           sort baselines/mutants-baseline.txt > baseline.sorted
