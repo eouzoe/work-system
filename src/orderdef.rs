@@ -977,7 +977,7 @@ pub const KERNEL_PATHS: &[&str] = &[
     "src/errors.rs",
 ];
 
-pub const ADAPTER_PATHS: &[&str] = &["src/main.rs", "src/mcp.rs", "src/ship.rs", "src/projects.rs", "src/lib.rs", "src/adapter/"];
+pub const ADAPTER_PATHS: &[&str] = &["src/main.rs", "src/mcp.rs", "src/ship.rs", "src/projects.rs", "src/lib.rs"];
 
 pub fn kernel_touches(touches: &[String]) -> bool {
     touches.iter().any(|t| KERNEL_PATHS.iter().any(|k| path_intersects(t, k)))
