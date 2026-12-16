@@ -23,3 +23,5 @@ __pycache__/
 /devenv.nix
 /devenv.yaml
 /devenv.lock
+/baselines/cargo-tree-baseline.txt
+/baselines/mutants-timeout-advisory.txt

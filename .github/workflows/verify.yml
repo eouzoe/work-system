@@ -110,9 +110,9 @@ jobs:
       - name: Regenerate dispatch artifacts and diff
         run: |
           set -eu
-          node scripts/gen_transitions_from_quint.mjs
-          node scripts/gen_transitions.mjs
-          python3 scripts/gen_fold_proof.py
+          node .github/scripts/gen_transitions_from_quint.mjs
+          node .github/scripts/gen_transitions.mjs
+          python3 .github/scripts/gen_fold_proof.py
           if ! git diff --exit-code -- formal/transitions.json src/transitions.rs verus/fold_proof.rs; then
             echo "::error::dispatch artifacts drifted from formal/dispatch.qnt; edit the qnt and regenerate all three artifacts, do not hand-edit outputs" >&2
             exit 1
@@ -379,7 +379,7 @@ jobs:
           rustup toolchain install nightly-2026-12-15 --component miri,rust-src --profile minimal
           rustup run nightly-2026-12-15 cargo miri --version
       - run: rustup run nightly-2026-12-15 cargo miri setup
-      - run: sh scripts/check-miri.sh
+      - run: sh .github/scripts/check-miri.sh
 
   mutants:
     runs-on: ubuntu-latest
