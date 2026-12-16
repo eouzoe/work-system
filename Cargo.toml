@@ -3,7 +3,7 @@ name = "work-system-rust"
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
-description = "Work system kernel test version: single binary, kernel-first"
+description = "Work system kernel: single binary, kernel-first"
 
 [dependencies]
 clap = { version = "4", features = ["derive"] }

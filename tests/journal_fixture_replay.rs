@@ -184,9 +184,11 @@ fn journal_fixture_broken_board_startup_degrades_but_init_works() {
     let broken_dir = fixture_dir("broken-board", &tampered);
     let fresh_root = fixture_dir("fresh-root", "");
     let cwd = fixture_dir("cwd", "");
+    let projects_file = fixture_dir("broken-board-projects", "").join("projects.json");
     let mut child = ProcessCommand::new(binary_path())
         .current_dir(&cwd)
         .env("WS_ENGINE_DIR", &broken_dir)
+        .env("WS_PROJECTS_FILE", &projects_file)
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null())
@@ -216,6 +218,9 @@ fn journal_fixture_broken_board_startup_degrades_but_init_works() {
     let _ = std::fs::remove_dir_all(&broken_dir);
     let _ = std::fs::remove_dir_all(&fresh_root);
     let _ = std::fs::remove_dir_all(&cwd);
+    if let Some(parent) = projects_file.parent() {
+        let _ = std::fs::remove_dir_all(parent);
+    }
 }
 
 #[test]

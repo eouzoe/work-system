@@ -1372,6 +1372,7 @@ mod tests {
                 min_execution: Some(1.0),
                 touches: vec!["src/".into()],
                 matrix: vec![crate::orderdef::MatrixCell { id: "m1".into(), env: "local".into(), scenario: "happy".into(), expect: "pass".into(), condition: Some("c1".into()) }],
+                research_refs: vec!["test://fixture".into()],
                 ..Default::default()
             }),
         };
@@ -1518,6 +1519,7 @@ mod tests {
                     Vec::new()
                 },
                 touches_undeclared: true,
+                research_refs: vec!["test://fixture".into()],
                 ..Default::default()
             };
             if stage_id == "verdict" {
@@ -1973,6 +1975,7 @@ mod tests {
                     matrix: vec![crate::orderdef::MatrixCell { id: "m1".into(), env: "local".into(), scenario: "take gate".into(), expect: "pass".into(), condition: Some("cv".into()) }],
                     waivers,
                     touches: deliverables.iter().map(|p| p.to_string()).collect(),
+                    research_refs: vec!["test://fixture".into()],
                     ..Default::default()
                 }),
             };
@@ -2035,6 +2038,7 @@ mod tests {
                 stage_kind: Some("impl".into()),
                 matrix: vec![crate::orderdef::MatrixCell { id: "m1".into(), env: "local".into(), scenario: "s".into(), expect: "e".into(), condition: Some("cv".into()) }],
                 touches: vec!["src/lib.rs".into()],
+                research_refs: vec!["test://fixture".into()],
                 ..Default::default()
             }),
         };
@@ -2124,6 +2128,7 @@ mod tests {
                 stage_kind: Some("impl".into()),
                 matrix: vec![crate::orderdef::MatrixCell { id: "m1".into(), env: "local".into(), scenario: "s".into(), expect: "e".into(), condition: Some("cv".into()) }],
                 touches: vec!["src/lib.rs".into(), "src/engine/store.rs".into(), "formal/dispatch.qnt".into()],
+                research_refs: vec!["test://fixture".into()],
                 ..Default::default()
             }),
         };
@@ -2777,6 +2782,7 @@ mod tests {
                 stage_kind: Some("impl".into()),
                 matrix: vec![crate::orderdef::MatrixCell { id: "m1".into(), env: "local".into(), scenario: "s".into(), expect: "e".into(), condition: Some("c1".into()) }],
                 touches: vec!["src/lib.rs".into()],
+                research_refs: vec!["test://fixture".into()],
                 ..Default::default()
             }),
         }
