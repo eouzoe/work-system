@@ -799,6 +799,7 @@ impl Engine {
                 propositions: t.propositions.clone(),
                 orchestra_roles: t.orchestra_roles.clone(),
                 resource_needs: t.resource_needs.clone(),
+                research_refs: Vec::new(),
             }, all_saids)
         };
         if let Some(refusal) = crate::orderdef::decide_verdict_residual(stage, &format) {

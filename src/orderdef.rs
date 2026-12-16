@@ -175,6 +175,8 @@ pub struct StageFormat {
     pub orchestra_roles: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty", rename = "resourceNeeds")]
     pub resource_needs: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub research_refs: Vec<String>,
 }
 
 /// 命題密封宣告（seal v2）：by condition 宣告覆蓋域、證偽方式與殘餘風險（verdict 段必填）。
@@ -217,6 +219,7 @@ pub enum Violation {
     TouchesUndeclared { stage: String },
     TouchesUncovered { prefix: String },
     ContractMissing { stage: String },
+    ResearchRefsMissing { stage: String },
 }
 
 impl Violation {
@@ -260,6 +263,9 @@ impl Violation {
             }
             Violation::ContractMissing { stage } => {
                 format!("{stage} contract-first：內核路徑段缺少 formal deliverable 且無 contract 聯署豁免，拒絕建段")
+            }
+            Violation::ResearchRefsMissing { stage } => {
+                format!("{stage} 缺 research_refs（研究出處），請宣告出處 URL/路徑或 research 聯署豁免")
             }
         }
     }
@@ -356,6 +362,14 @@ pub fn decide_stage(stage: &str, format: &StageFormat) -> Vec<Violation> {
         && !format.conditions.iter().any(|c| is_execution(&c.kind) || matches!(c.kind, ConditionKind::Absence { .. }))
     {
         out.push(Violation::NoExecutionCondition { owner: stage.to_string() });
+    }
+    // 215：tech/impl 段研究出處宣告（epoch0 存量豁免；research waiver 放行）。
+    if format.quality_epoch >= 1
+        && matches!(effective_stage_kind(stage, format).as_deref(), Some("tech") | Some("impl"))
+        && format.research_refs.iter().all(|r| r.trim().is_empty())
+        && !waiver_covers(&format.waivers, "research")
+    {
+        out.push(Violation::ResearchRefsMissing { stage: stage.to_string() });
     }
     out
 }
@@ -1726,6 +1740,28 @@ mod tests {
         let violations = decide_stage("s1", &format);
         assert!(violations.contains(&Violation::RunsOutOfRange { condition: "c-prop".into(), runs: 1000 }), "{violations:?}");
         assert_eq!(violations[0].render(), "條件 c-prop 的 runs=1000 超過上限 100，證明迴圈不許無界");
+    }
+
+    #[test]
+    fn research_refs_lint_epoch_and_waiver() {
+        let base = |epoch: u64, kind: &str| StageFormat {
+            conditions: vec![ConditionDef { id: "c1".into(), kind: ConditionKind::Example { run: "true".into() } }],
+            deliverables: vec![Deliverable { path: "src/lib.rs".into(), conditions: vec!["c1".into()] }],
+            stage_kind: Some(kind.into()),
+            quality_epoch: epoch,
+            ..Default::default()
+        };
+        let has = |f: &StageFormat, stage: &str| decide_stage(stage, f).iter().any(|v| matches!(v, Violation::ResearchRefsMissing { .. }));
+        assert!(has(&base(1, "tech"), "tech"), "tech epoch1 without refs violates");
+        assert!(has(&base(1, "impl"), "impl"), "impl epoch1 without refs violates");
+        assert!(!has(&base(0, "tech"), "tech"), "epoch0 grandfathered");
+        assert!(!has(&base(1, "verdict"), "verdict"), "verdict kind not linted");
+        let mut filled = base(1, "impl");
+        filled.research_refs = vec!["https://example.com/spec".into()];
+        assert!(!has(&filled, "impl"), "one ref passes");
+        let mut waived = base(1, "impl");
+        waived.waivers = vec![Waiver { id: "w1".into(), scope: "research".into(), reason: "internal only".into(), signed_by: "alice".into(), at: String::new() }];
+        assert!(!has(&waived, "impl"), "research waiver passes");
     }
 
     #[test]

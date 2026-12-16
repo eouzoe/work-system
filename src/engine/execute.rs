@@ -940,9 +940,11 @@ impl Engine {
         let Command::Plan(p) = &job.command else {
             return Ok(None);
         };
-        let format = Self::stage_format_from_plan(p);
+        let mut format = Self::stage_format_from_plan(p);
+        format.quality_epoch = crate::orderdef::QUALITY_EPOCH;
         let stage = job.command.stage().to_string();
         let mut violations = crate::orderdef::decide_quality(&stage, &format, &p.touches, p.touches_undeclared);
+        violations.extend(crate::orderdef::decide_stage(&stage, &format));
         if crate::orderdef::effective_stage_kind(&stage, &format).as_deref() == Some("impl")
             && crate::orderdef::kernel_touches(&p.touches)
             && !crate::orderdef::has_formal_deliverable(&p.deliverables)

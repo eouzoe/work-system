@@ -24,6 +24,8 @@ struct OrderStageSession {
     order: String,
     stage: String,
     session: String,
+    #[serde(default)]
+    role: String,
 }
 #[derive(Deserialize, JsonSchema)]
 struct OfferParams {
@@ -298,6 +300,8 @@ struct PlanParams {
     orchestra_roles: Vec<String>,
     #[serde(default, rename = "resourceNeeds")]
     resource_needs: Vec<String>,
+    #[serde(default)]
+    research_refs: Vec<String>,
 }
 
 pub struct WorkServer {
@@ -787,6 +791,7 @@ impl WorkServer {
                 propositions: p.propositions,
                 orchestra_roles: p.orchestra_roles,
                 resource_needs: p.resource_needs,
+                research_refs: p.research_refs,
                 ..Default::default()
             }),
             "mcp-plan",
@@ -993,6 +998,7 @@ impl WorkServer {
                 propositions: Vec::new(),
                 orchestra_roles: Vec::new(),
                 resource_needs: Vec::new(),
+                research_refs: Vec::new(),
             });
             let r = self.signed_send(p.project.as_deref(), &oid, cmd, &session);
             if r != "ok" {
@@ -1371,6 +1377,7 @@ impl WorkServer {
             stage: p.slug.clone(),
             session,
             project: None,
+            role: String::new(),
         }));
         if taken.starts_with("taken") {
             format!("micro {} taken ({})", p.slug, p.said)

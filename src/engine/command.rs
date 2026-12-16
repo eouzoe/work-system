@@ -90,6 +90,8 @@ pub struct WireInput {
     pub orchestra_roles: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty", rename = "resourceNeeds")]
     pub resource_needs: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty", rename = "researchRefs")]
+    pub research_refs: Vec<String>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub member: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -137,6 +139,7 @@ pub struct PlanCmd {
     pub propositions: Vec<crate::orderdef::PropositionDecl>,
     pub orchestra_roles: Vec<String>,
     pub resource_needs: Vec<String>,
+    pub research_refs: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -471,6 +474,7 @@ impl Command {
                 wire.propositions = c.propositions.clone();
                 wire.orchestra_roles = c.orchestra_roles.clone();
                 wire.resource_needs = c.resource_needs.clone();
+                wire.research_refs = c.research_refs.clone();
             }
             Command::Intent(c) => wire.intent_event = Some((*c.event).clone()),
             Command::Accept(c) => {
@@ -598,6 +602,7 @@ impl Command {
                 propositions: wire.propositions,
                 orchestra_roles: wire.orchestra_roles,
                 resource_needs: wire.resource_needs,
+                research_refs: wire.research_refs,
             }),
             "IntentEvent" => Command::Intent(IntentCmd { event: Box::new(wire.intent_event?) }),
             "OfferStage" => Command::Offer(OfferCmd { stage: wire.stage, session: wire.session, pubkey: wire.pubkey, sig: String::new(), intent: None }),

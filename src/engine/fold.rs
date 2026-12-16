@@ -84,6 +84,7 @@ impl Engine {
             propositions: p.propositions.clone(),
             orchestra_roles: p.orchestra_roles.clone(),
             resource_needs: p.resource_needs.clone(),
+            research_refs: p.research_refs.clone(),
         }
     }
 
