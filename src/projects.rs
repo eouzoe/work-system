@@ -63,7 +63,11 @@ pub struct ProjectRegistry {
 impl ProjectRegistry {
     pub fn load(path: &Path) -> Result<Self, String> {
         match std::fs::read_to_string(path) {
-            Ok(text) => serde_json::from_str(&text).map_err(|e| format!("projects registry corrupt: {e}")),
+            Ok(text) => {
+                let mut registry: Self = serde_json::from_str(&text).map_err(|e| format!("projects registry corrupt: {e}"))?;
+                registry.projects.retain(|e| !e.dir.trim().is_empty());
+                Ok(registry)
+            }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
             Err(e) => Err(format!("read projects registry {}: {e}", path.display())),
         }
@@ -79,9 +83,12 @@ impl ProjectRegistry {
         std::fs::rename(&tmp, path).map_err(|e| format!("rename registry {}: {e}", path.display()))
     }
 
-    pub fn register(&mut self, name: &str, root: &Path, board_dir: &Path) -> ProjectEntry {
-        let key = project_key(root);
+    pub fn register(&mut self, name: &str, root: &Path, board_dir: &Path) -> Result<ProjectEntry, String> {
         let dir = root.to_string_lossy().to_string();
+        if dir.trim().is_empty() {
+            return Err("專案目錄不得為空".to_string());
+        }
+        let key = project_key(root);
         let board = board_dir.to_string_lossy().to_string();
         if let Some(entry) = self.projects.iter_mut().find(|e| e.key == key) {
             if !name.trim().is_empty() {
@@ -90,7 +97,7 @@ impl ProjectRegistry {
             entry.dir = dir;
             entry.board_dir = board;
             entry.last_seen = now_secs();
-            return entry.clone();
+            return Ok(entry.clone());
         }
         let entry = ProjectEntry {
             key,
@@ -100,13 +107,14 @@ impl ProjectRegistry {
             last_seen: now_secs(),
         };
         self.projects.push(entry.clone());
-        entry
+        Ok(entry)
     }
 
     pub fn lookup_cwd(&self, cwd: &Path) -> Option<ProjectEntry> {
         let cwd_text = cwd.to_string_lossy().to_string();
         self.projects
             .iter()
+            .filter(|e| !e.dir.trim().is_empty())
             .filter(|e| cwd_text == e.dir || cwd_text.starts_with(&format!("{}/", e.dir.trim_end_matches('/'))))
             .max_by_key(|e| e.dir.len())
             .cloned()
@@ -121,7 +129,7 @@ impl ProjectRegistry {
 pub fn register_project(name: &str, root: &Path, board_dir: &Path) -> Result<ProjectEntry, String> {
     let path = projects_registry_path();
     let mut registry = ProjectRegistry::load(&path).unwrap_or_default();
-    let entry = registry.register(name, root, board_dir);
+    let entry = registry.register(name, root, board_dir)?;
     registry.save(&path)?;
     Ok(entry)
 }
@@ -133,15 +141,15 @@ mod tests {
     #[test]
     fn registry_lookup_and_tokens() {
         let mut registry = ProjectRegistry::default();
-        let a = registry.register("alpha", Path::new("/work/alpha"), Path::new("/work/alpha/.work-system-rust"));
-        let _b = registry.register("beta", Path::new("/work/alpha/sub"), Path::new("/work/alpha/sub/.work-system-rust"));
+        let a = registry.register("alpha", Path::new("/work/alpha"), Path::new("/work/alpha/.work-system-rust")).unwrap();
+        let _b = registry.register("beta", Path::new("/work/alpha/sub"), Path::new("/work/alpha/sub/.work-system-rust")).unwrap();
         assert_eq!(registry.lookup_cwd(Path::new("/work/alpha/src/deep")).map(|e| e.name).as_deref(), Some("alpha"));
         assert_eq!(registry.lookup_cwd(Path::new("/work/alpha/sub/pkg")).map(|e| e.name).as_deref(), Some("beta"), "longest prefix wins");
         assert!(registry.lookup_cwd(Path::new("/elsewhere")).is_none());
         assert_eq!(registry.by_token("alpha").map(|e| e.key.clone()), Some(a.key.clone()));
         assert_eq!(registry.by_token(&a.key).map(|e| e.name).as_deref(), Some("alpha"));
         assert!(registry.by_token("gamma").is_none());
-        let again = registry.register("", Path::new("/work/alpha"), Path::new("/work/alpha/.work-system-rust"));
+        let again = registry.register("", Path::new("/work/alpha"), Path::new("/work/alpha/.work-system-rust")).unwrap();
         assert_eq!(again.key, a.key);
         assert_eq!(registry.projects.len(), 2, "upsert by key, no duplicate");
     }
@@ -154,7 +162,7 @@ mod tests {
         let path = dir.join("projects.json");
         assert_eq!(ProjectRegistry::load(&path).unwrap().projects.len(), 0, "missing file loads empty");
         let mut registry = ProjectRegistry::default();
-        registry.register("alpha", Path::new("/work/alpha"), Path::new("/work/alpha/.work-system-rust"));
+        registry.register("alpha", Path::new("/work/alpha"), Path::new("/work/alpha/.work-system-rust")).unwrap();
         registry.save(&path).unwrap();
         let loaded = ProjectRegistry::load(&path).unwrap();
         assert_eq!(loaded.projects.len(), 1);
@@ -202,6 +210,42 @@ mod tests {
         assert_eq!(entry.key, project_key(Path::new("/work/alpha-mutkill")));
         assert_eq!(entry.key.len(), 8);
         assert!(entry.last_seen > 0, "last_seen 必須寫入登記時刻");
+    }
+
+    #[test]
+    fn registry_rejects_empty_or_whitespace_dir() {
+        let mut registry = ProjectRegistry::default();
+        let err = registry.register("empty", Path::new(""), Path::new("/work/empty/.work-system-rust")).unwrap_err();
+        assert!(err.contains("不得為空"), "empty dir refused with reason: {err}");
+        let err = registry.register("blank", Path::new("   "), Path::new("/work/blank/.work-system-rust")).unwrap_err();
+        assert!(err.contains("不得為空"), "whitespace dir refused with reason: {err}");
+        assert!(registry.projects.is_empty(), "rejected registrations are not stored");
+    }
+
+    #[test]
+    fn registry_load_filters_empty_dir_and_lookup_ignores_it() {
+        let dir = std::env::temp_dir().join(format!("ws-projects-empty-dir-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("projects.json");
+        let body = serde_json::json!({
+            "projects": [
+                {"key": "empty001", "name": "empty", "dir": "", "board_dir": "/bad/board", "last_seen": 1},
+                {"key": "blank002", "name": "blank", "dir": "   ", "board_dir": "/bad/board2", "last_seen": 1},
+                {"key": "valid003", "name": "valid", "dir": "/work/valid", "board_dir": "/work/valid/.work-system-rust", "last_seen": 1}
+            ]
+        });
+        std::fs::write(&path, serde_json::to_string(&body).unwrap()).unwrap();
+        let loaded = ProjectRegistry::load(&path).unwrap();
+        assert_eq!(loaded.projects.len(), 1, "empty and whitespace dir entries ignored on load");
+        assert_eq!(loaded.projects[0].name, "valid");
+        assert!(loaded.lookup_cwd(Path::new("/any/where")).is_none(), "empty dir entry cannot prefix-match cwd");
+        assert_eq!(loaded.lookup_cwd(Path::new("/work/valid/src")).map(|e| e.name).as_deref(), Some("valid"));
+        let mut direct = ProjectRegistry::default();
+        direct.projects.push(ProjectEntry { key: "empty001".into(), name: "empty".into(), dir: String::new(), board_dir: "/bad/board".into(), last_seen: 1 });
+        direct.projects.push(ProjectEntry { key: "blank002".into(), name: "blank".into(), dir: "   ".into(), board_dir: "/bad/board2".into(), last_seen: 1 });
+        assert!(direct.lookup_cwd(Path::new("/any/where")).is_none(), "in-memory empty dir entries never match lookup_cwd");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

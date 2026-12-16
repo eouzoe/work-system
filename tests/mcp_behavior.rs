@@ -38,7 +38,10 @@ struct Mcp {
 impl Mcp {
     fn spawn_env(cwd: &Path, envs: &[(&str, &Path)]) -> Self {
         let mut command = ProcessCommand::new(binary_path());
-        command.current_dir(cwd).env_remove("WS_ENGINE_DIR");
+        command
+            .current_dir(cwd)
+            .env_remove("WS_ENGINE_DIR")
+            .env("WS_PROJECTS_FILE", cwd.join("projects.json"));
         for (k, v) in envs {
             command.env(k, v);
         }
@@ -66,9 +69,11 @@ impl Mcp {
     }
 
     fn spawn(engine_dir: &Path, cwd: &Path) -> Self {
+        let projects_file = engine_dir.parent().map(|p| p.join("projects.json")).unwrap_or_else(|| cwd.join("projects.json"));
         let mut child = ProcessCommand::new(binary_path())
             .current_dir(cwd)
             .env("WS_ENGINE_DIR", engine_dir)
+            .env("WS_PROJECTS_FILE", projects_file)
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::null())
@@ -709,5 +714,101 @@ fn work_init_ensures_jj_colocate_and_idempotent() {
     assert!(repo.join(".jj").is_dir(), ".jj colocated");
     let log = std::process::Command::new("jj").arg("-R").arg(&repo).args(["log", "--no-graph", "-r", "::@", "-T", "1"]).output().expect("jj log");
     assert!(log.status.success(), "jj log sees colocated history");
+    mcp.shutdown();
+}
+
+#[test]
+fn work_settle_accepts_taken_stage() {
+    let base = tempdir("settle-taken");
+    let engine_dir = base.join("engine");
+    let work_cwd = base.join("elsewhere");
+    std::fs::create_dir_all(&work_cwd).unwrap();
+    let mut mcp = Mcp::spawn(&engine_dir, &work_cwd);
+
+    assert_eq!(
+        mcp.call_text("work_intent_classify", serde_json::json!({
+            "said": "ffff0001",
+            "reading": "work_settle Taken 路徑",
+            "verdict": {"_tag": "links", "items": [{"_tag": "opens", "kind": "requirement", "node": "settle-taken-req"}]}
+        })),
+        "ok"
+    );
+    assert_eq!(
+        mcp.call_text("work_plan", serde_json::json!({
+            "order": "910",
+            "stage": "impl",
+            "line": "feature",
+            "run": "true",
+            "outcome": "deliver",
+            "needs": [],
+            "said": ["ffff0001"],
+            "conditions": [{"id": "c-test", "kind": "example", "run": "true"}],
+            "deliverables": [{"path": "src/lib.rs", "conditions": ["c-test"]}],
+            "changeDefs": [{"title": "落碼", "conditions": ["c-test"]}]
+        })),
+        "ok"
+    );
+    let too_early = mcp.call_text("work_settle", serde_json::json!({"order": "910", "stage": "impl", "session": "verifier-1"}));
+    assert!(too_early.contains("只接受 taken 或 handed_in"), "ready stage refused explicitly: {too_early}");
+    assert_eq!(mcp.call_text("work_offer", serde_json::json!({"order": "910", "stage": "impl", "session": "worker-1"})), "ok");
+    let taken = mcp.call_text("work_take", serde_json::json!({"order": "910", "stage": "impl", "session": "worker-1"}));
+    assert!(taken.starts_with("taken"), "take succeeds: {taken}");
+    let settled = mcp.call_text("work_settle", serde_json::json!({"order": "910", "stage": "impl", "session": "verifier-1"}));
+    assert_eq!(settled, "ok", "settle handles taken stage via done_stage then accept/archive: {settled}");
+    let status = mcp.call_text("work_status", serde_json::json!({"order": "910"}));
+    assert!(status.contains("archived"), "taken stage archived through work_settle: {status}");
+    mcp.shutdown();
+}
+
+#[test]
+fn work_settle_accepts_handed_in_stage_after_prove() {
+    let base = tempdir("settle-handed-in");
+    let engine_dir = base.join("engine");
+    let work_cwd = base.join("elsewhere");
+    std::fs::create_dir_all(&work_cwd).unwrap();
+    let mut mcp = Mcp::spawn(&engine_dir, &work_cwd);
+
+    assert_eq!(
+        mcp.call_text("work_intent_classify", serde_json::json!({
+            "said": "ffff0002",
+            "reading": "work_settle HandedIn 路徑",
+            "verdict": {"_tag": "links", "items": [{"_tag": "opens", "kind": "requirement", "node": "settle-handed-req"}]}
+        })),
+        "ok"
+    );
+    assert_eq!(
+        mcp.call_text("work_plan", serde_json::json!({
+            "order": "911",
+            "stage": "impl",
+            "line": "feature",
+            "run": "true",
+            "outcome": "deliver",
+            "needs": [],
+            "said": ["ffff0002"],
+            "conditions": [{"id": "c-test", "kind": "example", "run": "true"}],
+            "deliverables": [{"path": "src/lib.rs", "conditions": ["c-test"]}],
+            "changeDefs": [{"title": "落碼", "conditions": ["c-test"]}]
+        })),
+        "ok"
+    );
+    assert_eq!(mcp.call_text("work_offer", serde_json::json!({"order": "911", "stage": "impl", "session": "worker-2"})), "ok");
+    let taken = mcp.call_text("work_take", serde_json::json!({"order": "911", "stage": "impl", "session": "worker-2"}));
+    assert!(taken.starts_with("taken"), "take succeeds: {taken}");
+    let proving = mcp.call_text("work_prove", serde_json::json!({"order": "911", "stage": "impl"}));
+    assert!(proving.contains("背景"), "prove runs in background: {proving}");
+    let mut status = String::new();
+    for _ in 0..100 {
+        status = mcp.call_text("work_status", serde_json::json!({"order": "911"}));
+        if status.contains("handed_in") {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    assert!(status.contains("handed_in"), "prove handed in stage before settle: {status}");
+    let settled = mcp.call_text("work_settle", serde_json::json!({"order": "911", "stage": "impl", "session": "verifier-2"}));
+    assert_eq!(settled, "ok", "handed-in stage settles without reusing hand-in capability: {settled}");
+    assert!(!settled.contains("憑證已用過"), "must not refuse handed-in stage with spent hand-in credential: {settled}");
+    let status = mcp.call_text("work_status", serde_json::json!({"order": "911"}));
+    assert!(status.contains("archived"), "handed-in stage archived through work_settle: {status}");
     mcp.shutdown();
 }

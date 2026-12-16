@@ -1234,17 +1234,20 @@ impl WorkServer {
         }
     }
 
-    #[tool(name = "work_settle", description = "一次走完交件→驗收→歸檔（驗收者不能是實作者）")]
+    #[tool(name = "work_settle", description = "一次走完交件→驗收→歸檔（適用 Taken 或 HandedIn 段；驗收者不能是實作者）")]
     fn work_settle(&self, Parameters(p): Parameters<OrderStageSession>) -> String {
         let (engine_key, engine) = match self.resolve_engine(p.project.as_deref()) {
             Ok(pair) => pair,
             Err(m) => return m,
         };
-        let owner = match engine.board(&p.order) {
-            Ok(board) => board.get(&p.stage).map(|t| t.owner.clone()),
+        let (owner, state, has_changes) = match engine.board(&p.order) {
+            Ok(board) => match board.get(&p.stage) {
+                Some(t) => (t.owner.clone(), t.state, !t.changes.is_empty()),
+                None => return Refusal::StageMissing { stage: p.stage.clone() }.render(),
+            },
             Err(e) => return format!("引擎讀取失敗：{e}"),
         };
-        if let Some(owner) = owner.filter(|o| !o.is_empty()) {
+        if !owner.is_empty() {
             let seed = match self.session_seed_for(&engine_key, &engine, &owner) {
                 Ok(seed) => seed,
                 Err(e) => return e,
@@ -1260,12 +1263,26 @@ impl WorkServer {
         if let Err(e) = Self::register_signer_on(&engine, &p.session, seed) {
             return e;
         }
-        match engine.done_stage(&p.order, &p.stage) {
-            Ok(None) => match engine.settle_as(&p.order, &p.stage, &p.session) {
-                Ok(None) => "ok".to_string(),
-                Ok(Some(reason)) => reason,
-                Err(e) => e.to_string(),
-            },
+        match state {
+            crate::transitions::TaskState::Taken => {
+                let done = if has_changes {
+                    engine.done_stage(&p.order, &p.stage)
+                } else {
+                    engine.prove_and_done(&p.order, &p.stage)
+                };
+                match done {
+                    Ok(None) => {}
+                    Ok(Some(reason)) => return reason,
+                    Err(e) => return e.to_string(),
+                }
+            }
+            crate::transitions::TaskState::HandedIn => {}
+            other => {
+                return format!("段 {} 目前是 {}，work_settle 只接受 taken 或 handed_in", p.stage, other.as_str());
+            }
+        }
+        match engine.settle_as(&p.order, &p.stage, &p.session) {
+            Ok(None) => "ok".to_string(),
             Ok(Some(reason)) => reason,
             Err(e) => e.to_string(),
         }
