@@ -1,0 +1,10 @@
+{
+  "name": "work-system-pi-adapter",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "pi host adapter for work-system: registers the work-system MCP server and exposes pi said ids",
+  "scripts": {
+    "test": "bun test"
+  }
+}

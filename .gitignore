@@ -25,6 +25,7 @@ __pycache__/
 /devenv.lock
 /baselines/cargo-tree-baseline.txt
 /baselines/mutants-timeout-advisory.txt
+/tmp
 
 # Devenv
 .devenv*
