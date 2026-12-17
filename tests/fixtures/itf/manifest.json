@@ -1,6 +1,6 @@
 {
-  "generator": "scripts/gen_itf_traces.mjs",
-  "command": "QUINT_BIN=quint node scripts/gen_itf_traces.mjs",
+  "generator": ".github/scripts/gen_itf_traces.mjs",
+  "command": "QUINT_BIN=quint node .github/scripts/gen_itf_traces.mjs",
   "quint_version": "0.35.0",
   "traces": [
     {
