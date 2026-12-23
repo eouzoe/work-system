@@ -37,3 +37,12 @@ devenv.local.yaml
 
 # pre-commit
 .pre-commit-config.yaml
+!/dev-archive/research/251-utree-split-and-kernel-scope.md
+!/dev-archive/research/252-root-design.md
+!/dev-archive/research/253-borrow-and-cafe-restructure.md
+!/dev-archive/research/254-cf-redesign.md
+!/dev-archive/research/255-alchemy-native-design.md
+!/dev-archive/research/256-whole-design.md
+!/dev-archive/design/kernel-v0/
+!/dev-archive/design/kernel-v0/**
+!/dev-archive/local/handoffs/demo-cafe-engspec.md
