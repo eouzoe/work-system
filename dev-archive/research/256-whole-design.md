@@ -446,6 +446,18 @@ private/
 - 變異抽查常設：每批改動抽檢「刪守衛必紅」（minimal-core 已有 mutations 腳本同精神）。
 - 行為門（252 第十一節八條）是合併門，不是建議。
 
+### 15.5 強制驗證與證據紀律（2026-12-23 審計後定版，照 Google 等級）
+
+審計結果（實查）：utree 的 `.env.local` 已正確被 ignore；`.devenv/` 與 `.work-system-rust/`（本地 board 資料）原先未被 ignore，已補入 utree `.gitignore`；本倉 jj 曾堆積約 50 個空提交（gitignore 導致內容未入庫的假提交），已全數 abandon 並將設計文件 force-track 入庫，歷史只剩真實變更。
+
+強制規則（每條都有機器檢查點，不是口頭紀律）：
+
+1. **小 CL 原則**（Google eng-practices）：一 CL 一件事、百行級、測試同 CL、堆疊式連續小提交（jj 堆疊天然對應）；review 者可僅因「太大」退回，無需其他理由。
+2. **Presubmit 強制**：送審前自動跑受影響集合（fast subset），紅燈不准送審；自動檢查（lint/型別/場景）由機器代勞，不靠人記性。
+3. **證據只存原件**：測試結果、API 回應、log 一律存原始檔＋SHA256SUMS，md 只留路徑與雜湊指標；轉寫的文字描述不作證據（轉寫即失真源）。驗證方式：`sha256sum -c` 可直接核。
+4. **本地物不上 GitHub**：`.env*`、`.devenv/`、`.work-system-rust/`、secrets、org 資料一律 ignore 並由 CI 的 ignore 檢查把關（新增檔案未被 ignore 且含 secret 模式 → 紅燈）。
+5. **jj 衛生即紀律本身**：空提交、試驗殘留、未拆分的大提交是規範違反，合併前用 `jj diff --stat` 與空提交掃描把關；歷史只留可回放的真實變更。
+
 ### 15.4 demo-cafe-004 工單（舊工作系統，已開）
 
 - 依賴鏈：tech（ready）→ engspec → smoke → contract → {oikoscheck、kerneldo、fe-pilot 並行} → rustsvc → final-review → settle
