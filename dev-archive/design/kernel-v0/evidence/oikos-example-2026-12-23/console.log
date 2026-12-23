@@ -1,0 +1,319 @@
+chattr: Operation not supported while setting flags on output.img
+mke2fs 1.47.4 (6-Mar-2025)
+Discarding device blocks:     0/65536           done                            
+Creating filesystem with 65536 1k blocks and 16384 inodes
+Filesystem UUID: da231e7f-9ca3-48fc-877e-bd0e8183a046
+Superblock backups stored on blocks: 
+	8193, 24577, 40961, 57345
+
+Allocating group tables: 0/8   done                            
+Writing inode tables: 0/8   done                            
+Creating journal (4096 blocks): done
+Writing superblocks and filesystem accounting information: 0/8   done
+
+2026-12-23T21:41:55.314184931 [anonymous-instance:main] Running Firecracker v1.18.0
+2026-12-23T21:41:55.322344196 [anonymous-instance:main] Listening on API socket ("task.sock").
+2026-12-23T21:41:55.322742833 [anonymous-instance:main] [DevPreview] Async file IO is in development preview.
+2026-12-23T21:41:55.322967789 [anonymous-instance:fc_api] API server started.
+2026-12-23T21:41:55.323185594 [anonymous-instance:main] [DevPreview] Async file IO is in development preview.
+2026-12-23T21:41:55.323246166 [anonymous-instance:main] [DevPreview] Async file IO is in development preview.
+2026-12-23T21:41:55.333123829 [anonymous-instance:main] pci: adding PCI segment: id=0x0, PCI MMIO config address: 0xeec00000, mem32 area: [0xc0001000-0xeebfffff], mem64 area: [0x4000000000-0x7fffffffff] IO area: [0xcf8-0xcff]
+2026-12-23T21:41:55.536972358 [anonymous-instance:main] Artificially kick devices
+2026-12-23T21:41:55.537017215 [anonymous-instance:fc_vcpu 0] Received a VcpuEvent::Resume message with immediate_exit enabled. immediate_exit was disabled before proceeding
+2026-12-23T21:41:55.537133337 [anonymous-instance:fc_vcpu 1] Received a VcpuEvent::Resume message with immediate_exit enabled. immediate_exit was disabled before proceeding
+2026-12-23T21:41:55.537204029 [anonymous-instance:main] Successfully started microvm that was configured from one single json
+2026-12-23T21:41:55.842560737 [anonymous-instance:fc_vcpu 0] vcpu: IO write @ 0x70:0x1 failed: Failed to find address range.
+2026-12-23T21:41:55.842625494 [anonymous-instance:fc_vcpu 0] vcpu: IO write @ 0x71:0x1 failed: Failed to find address range.
+2026-12-23T21:41:55.844767635 [anonymous-instance:fc_vcpu 0] vcpu: IO write @ 0x70:0x1 failed: Failed to find address range.
+2026-12-23T21:41:55.844840935 [anonymous-instance:fc_vcpu 0] vcpu: IO write @ 0x71:0x1 failed: Failed to find address range.
+2026-12-23T21:41:55.859051021 [anonymous-instance:fc_vcpu 1] vcpu: IO write @ 0x70:0x1 failed: Failed to find address range.
+2026-12-23T21:41:55.859116951 [anonymous-instance:fc_vcpu 1] vcpu: IO read @ 0x71:0x1 failed: Failed to find address range.
+2026-12-23T21:41:55.859134733 [anonymous-instance:fc_vcpu 1] vcpu: IO write @ 0x70:0x1 failed: Failed to find address range.
+2026-12-23T21:41:55.859150542 [anonymous-instance:fc_vcpu 1] vcpu: IO read @ 0x71:0x1 failed: Failed to find address range.
+2026-12-23T21:41:55.859166389 [anonymous-instance:fc_vcpu 1] vcpu: IO write @ 0x70:0x1 failed: Failed to find address range.
+2026-12-23T21:41:55.859181703 [anonymous-instance:fc_vcpu 1] vcpu: IO read @ 0x71:0x1 failed: Failed to find address range.
+2026-12-23T21:41:55.859197081 [anonymous-instance:fc_vcpu 1] vcpu: IO write @ 0x70:0x1 failed: Failed to find address range.
+2026-12-23T21:41:55.859212362 [anonymous-instance:fc_vcpu 1] vcpu: IO read @ 0x71:0x1 failed: Failed to find address range.
+2026-12-23T21:41:55.859228043 [anonymous-instance:fc_vcpu 1] vcpu: IO write @ 0x70:0x1 failed: Failed to find address range.
+2026-12-23T21:41:55.859248913 [anonymous-instance:fc_vcpu 1] vcpu: IO read @ 0x71:0x1 failed: Failed to find address range.
+2026-12-23T21:41:55.859271601 [anonymous-instance:fc_vcpu 1] vcpu: IO write @ 0x70:0x1 failed: Failed to find address range.
+2026-12-23T21:41:55.859294771 [anonymous-instance:fc_vcpu 1] vcpu: IO read @ 0x71:0x1 failed: Failed to find address range.
+2026-12-23T21:41:55.859334029 [anonymous-instance:fc_vcpu 1] vcpu: IO read @ 0x71:0x1 failed: Failed to find address range.
+2026-12-23T21:41:55.859373757 [anonymous-instance:fc_vcpu 1] vcpu: IO read @ 0x71:0x1 failed: Failed to find address range.
+2026-12-23T21:41:55.859401456 [anonymous-instance:fc_vcpu 1] vcpu: IO read @ 0x71:0x1 failed: Failed to find address range.
+2026-12-23T21:41:55.859428527 [anonymous-instance:fc_vcpu 1] vcpu: IO read @ 0x71:0x1 failed: Failed to find address range.
+P+q6E616D65\[18t7[32766;32766H[6n8[!p]104\[0m[?7h[1G[0J[0;1;39mBooting initrd of [0m[0;38;2;126;186;228mNixOS 26.11 (Zokor) (Initrd)[0m[0;1;39m.[0m
+]3008;start=eddd3731e24842f9baf5292a22a42925;user=root;hostname=task;machineid=452b383b4a1147b7b8ecad559865190d;bootid=f5954bc3602846b78595efb79dbf15c5;pid=1;pidfdid=2;comm=systemd;type=boot\[[0;32m  OK  [0m] Created slice [0;1;39mSlice /system/modprobe[0m.
+[[0;32m  OK  [0m] Started [0;1;39mDispatch Password Requests to Console Directory Watch[0m.
+         Expecting device [0;1;39m/dev/disk/by-label/nix-store[0m...
+[[0;32m  OK  [0m] Reached target [0;1;39mInitrd Root Device[0m.
+[[0;32m  OK  [0m] Reached target [0;1;39mPath Units[0m.
+[[0;32m  OK  [0m] Reached target [0;1;39mSlice Units[0m.
+[[0;32m  OK  [0m] Reached target [0;1;39mSwaps[0m.
+[[0;32m  OK  [0m] Reached target [0;1;39mTimer Units[0m.
+[[0;32m  OK  [0m] Listening on [0;1;39mD-Bus System Message Bus Socket[0m.
+[[0;32m  OK  [0m] Listening on [0;1;39mJournal Socket (/dev/log)[0m.
+[[0;32m  OK  [0m] Listening on [0;1;39mJournal Sockets[0m.
+[[0;32m  OK  [0m] Listening on [0;1;39mudev Kernel Socket[0m.
+[[0;32m  OK  [0m] Listening on [0;1;39mudev Varlink Socket[0m.
+[[0;32m  OK  [0m] Reached target [0;1;39mSocket Units[0m.
+         Starting [0;1;39mCreate List of Static Device Nodes[0m...
+         Starting [0;1;39mLoad Kernel Module configfs[0m...
+         Starting [0;1;39mJournal Service[0m...
+         Starting [0;1;39mLoad Kernel Modules[0m...
+         Starting [0;1;39mColdplug All udev Devices[0m...
+[[0;32m  OK  [0m] Finished [0;1;39mCreate List of Static Device Nodes[0m.
+[[0;32m  OK  [0m] Finished [0;1;39mLoad Kernel Module configfs[0m.
+         Starting [0;1;39mCreate Static Device Nodes in /dev gracefully[0m...
+[[0;32m  OK  [0m] Finished [0;1;39mCreate Static Device Nodes in /dev gracefully[0m.
+         Starting [0;1;39mCreate Static Device Nodes in /dev[0m...
+[[0;32m  OK  [0m] Finished [0;1;39mCreate Static Device Nodes in /dev[0m.
+[[0;32m  OK  [0m] Started [0;1;39mJournal Service[0m.
+[[0;32m  OK  [0m] Reached target [0;1;39mPreparation for Local File Systems[0m.
+[[0;32m  OK  [0m] Reached target [0;1;39mLocal File Systems[0m.
+         Starting [0;1;39mCreate System Files and Directories[0m...
+         Starting [0;1;39mRule-based Manager for Device Events and Files[0m...
+[[0;32m  OK  [0m] Finished [0;1;39mCreate System Files and Directories[0m.
+[[0;32m  OK  [0m] Finished [0;1;39mColdplug All udev Devices[0m.
+[[0;32m  OK  [0m] Started [0;1;39mRule-based Manager for Device Events and Files[0m.[    2.459073] i8042 i8042: probe with driver i8042 failed with error -22
+
+2026-12-23T21:41:58.120068488 [anonymous-instance:fc_vcpu 1] Cannot acknowledge unknown features page: 2
+2026-12-23T21:41:58.120139552 [anonymous-instance:fc_vcpu 1] Cannot acknowledge unknown features page: 3
+2026-12-23T21:41:58.123278520 [anonymous-instance:fc_vcpu 1] [Block:store] notifying queues
+2026-12-23T21:41:58.129769858 [anonymous-instance:fc_vcpu 1] Cannot acknowledge unknown features page: 2
+2026-12-23T21:41:58.129837050 [anonymous-instance:fc_vcpu 1] Cannot acknowledge unknown features page: 3
+2026-12-23T21:41:58.133865652 [anonymous-instance:fc_vcpu 1] [Block:input.img] notifying queues
+2026-12-23T21:41:58.138583026 [anonymous-instance:fc_vcpu 1] Cannot acknowledge unknown features page: 2
+2026-12-23T21:41:58.138650827 [anonymous-instance:fc_vcpu 1] Cannot acknowledge unknown features page: 3
+2026-12-23T21:41:58.141168687 [anonymous-instance:fc_vcpu 1] [Block:output.img] notifying queues
+[[0;32m  OK  [0m] Finished [0;1;39mLoad Kernel Modules[0m.
+         Starting [0;1;39mApply Kernel Variables[0m...
+[[0;32m  OK  [0m] Finished [0;1;39mApply Kernel Variables[0m.
+[[0;32m  OK  [0m] Reached target [0;1;39mSystem Initialization[0m.
+[[0;32m  OK  [0m] Reached target [0;1;39mBasic System[0m.
+         Starting [0;1;39mVirtual Console Setup[0m...
+[[0;32m  OK  [0m] Found device [0;1;39m/dev/disk/by-label/nix-store[0m.
+[[0;32m  OK  [0m] Finished [0;1;39mVirtual Console Setup[0m.
+         Mounting [0;1;39m/sysroot[0m...
+[[0;32m  OK  [0m] Mounted [0;1;39m/sysroot[0m.
+[[0;32m  OK  [0m] Reached target [0;1;39mInitrd Root File System[0m.
+         Mounting [0;1;39m/sysroot/nix/store[0m...
+         Mounting [0;1;39m/sysroot/run[0m...
+         Starting [0;1;39mMountpoints Configured in the Real Root[0m...
+[[0;32m  OK  [0m] Mounted [0;1;39m/sysroot/run[0m.
+[[0;32m  OK  [0m] Mounted [0;1;39m/sysroot/nix/store[0m.
+[[0;32m  OK  [0m] Finished [0;1;39mMountpoints Configured in the Real Root[0m.
+[[0;32m  OK  [0m] Reached target [0;1;39mInitrd File Systems[0m.
+         Starting [0;1;39mFind NixOS closure[0m...
+         Starting [0;1;39mCreate Volatile Files and Directories in the Real Root[0m...
+[[0;32m  OK  [0m] Finished [0;1;39mCreate Volatile Files and Directories in the Real Root[0m.
+[[0;32m  OK  [0m] Finished [0;1;39mFind NixOS closure[0m.
+[[0;32m  OK  [0m] Reached target [0;1;39mInitrd Default Target[0m.
+         Starting [0;1;39mCleaning Up and Shutting Down Daemons[0m...
+[[0;32m  OK  [0m] Stopped target [0;1;39mInitrd Default Target[0m.
+[[0;32m  OK  [0m] Stopped target [0;1;39mBasic System[0m.
+[[0;32m  OK  [0m] Stopped target [0;1;39mInitrd Root Device[0m.
+[[0;32m  OK  [0m] Stopped target [0;1;39mPath Units[0m.
+[[0;32m  OK  [0m] Stopped [0;1;39mDispatch Password Requests to Console Directory Watch[0m.
+[[0;32m  OK  [0m] Stopped target [0;1;39mSlice Units[0m.
+[[0;32m  OK  [0m] Stopped target [0;1;39mSocket Units[0m.
+[[0;32m  OK  [0m] Stopped target [0;1;39mSystem Initialization[0m.
+[[0;32m  OK  [0m] Stopped target [0;1;39mSwaps[0m.
+[[0;32m  OK  [0m] Stopped target [0;1;39mTimer Units[0m.
+[[0;32m  OK  [0m] Closed [0;1;39mD-Bus System Message Bus Socket[0m.
+[[0;32m  OK  [0m] Stopped [0;1;39mFind NixOS closure[0m.
+[[0;32m  OK  [0m] Stopped [0;1;39mApply Kernel Variables[0m.
+[[0;32m  OK  [0m] Stopped [0;1;39mLoad Kernel Modules[0m.
+[[0;32m  OK  [0m] Stopped [0;1;39mCreate Volatile Files and Directories in the Real Root[0m.
+[[0;32m  OK  [0m] Stopped [0;1;39mCreate System Files and Directories[0m.
+[[0;32m  OK  [0m] Stopped target [0;1;39mLocal File Systems[0m.
+[[0;32m  OK  [0m] Stopped target [0;1;39mPreparation for Local File Systems[0m.
+[[0;32m  OK  [0m] Stopped [0;1;39mColdplug All udev Devices[0m.
+         Stopping [0;1;39mRule-based Manager for Device Events and Files[0m...
+[[0;32m  OK  [0m] Stopped [0;1;39mVirtual Console Setup[0m.
+[[0;32m  OK  [0m] Finished [0;1;39mCleaning Up and Shutting Down Daemons[0m.
+[[0;32m  OK  [0m] Stopped [0;1;39mRule-based Manager for Device Events and Files[0m.
+[[0;32m  OK  [0m] Closed [0;1;39mudev Varlink Socket[0m.
+         Starting [0;1;39mCleanup udev Database[0m...
+[[0;32m  OK  [0m] Stopped [0;1;39mCreate Static Device Nodes in /dev[0m.
+[[0;32m  OK  [0m] Stopped [0;1;39mCreate Static Device Nodes in /dev gracefully[0m.
+[[0;32m  OK  [0m] Stopped [0;1;39mCreate List of Static Device Nodes[0m.
+[[0;32m  OK  [0m] Finished [0;1;39mCleanup udev Database[0m.
+[[0;32m  OK  [0m] Reached target [0;1;39mSwitch Root[0m.
+         Starting [0;1;39mNixOS Activation[0m...
+[[0;32m  OK  [0m] Finished [0;1;39mNixOS Activation[0m.
+         Starting [0;1;39mSwitch Root[0m...
+P+q6E616D65\[18t7[32766;32766H[6n8[!p]104\[0m[?7h[1G[0J
+[0;1;39mWelcome to [0m[0;38;2;126;186;228mNixOS 26.11 (Zokor)[0m[0;1;39m![0m
+
+]3008;start=612c64684cf54ffea631f0c3ef8a07df;user=root;hostname=task;machineid=00649c4daa2d3206eaf6d2acb0979b25;bootid=f5954bc3602846b78595efb79dbf15c5;pid=1;pidfdid=2;comm=systemd;type=boot\[[0;32m  OK  [0m] Stopped [0;1;39minitrd-switch-root.service[0m.
+[[0;32m  OK  [0m] Created slice [0;1;39mSlice /system/getty[0m.
+[[0;32m  OK  [0m] Created slice [0;1;39mSlice /system/serial-getty[0m.
+[[0;32m  OK  [0m] Created slice [0;1;39mSlice /system/systemd-fsck[0m.
+[[0;32m  OK  [0m] Created slice [0;1;39mUser and Session Slice[0m.
+[[0;32m  OK  [0m] Started [0;1;39mDispatch Password Requests to Console Directory Watch[0m.
+[[0;32m  OK  [0m] Started [0;1;39mForward Password Requests to Wall Directory Watch[0m.
+         Expecting device [0;1;39m/dev/ttyS0[0m...
+         Expecting device [0;1;39m/dev/vdb[0m...
+         Expecting device [0;1;39m/dev/vdc[0m...
+[[0;32m  OK  [0m] Reached target [0;1;39mLocal Encrypted Volumes[0m.
+[[0;32m  OK  [0m] Stopped target [0;1;39minitrd-fs.target[0m.
+[[0;32m  OK  [0m] Stopped target [0;1;39minitrd-root-fs.target[0m.
+[[0;32m  OK  [0m] Stopped target [0;1;39minitrd-switch-root.target[0m.
+[[0;32m  OK  [0m] Reached target [0;1;39mVirtual Machines and Containers[0m.
+[[0;32m  OK  [0m] Reached target [0;1;39mPath Units[0m.
+[[0;32m  OK  [0m] Reached target [0;1;39mRemote File Systems[0m.
+[[0;32m  OK  [0m] Reached target [0;1;39mSlice Units[0m.
+[[0;32m  OK  [0m] Reached target [0;1;39mSwaps[0m.
+[[0;32m  OK  [0m] Listening on [0;1;39mQuery the User Interactively for a Password[0m.
+[[0;32m  OK  [0m] Listening on [0;1;39mProcess Core Dump Socket[0m.
+[[0;32m  OK  [0m] Listening on [0;1;39mCredential Encryption/Decryption[0m.
+[[0;32m  OK  [0m] Listening on [0;1;39mFactory Reset Management[0m.
+[[0;32m  OK  [0m] Listening on [0;1;39mHostname Service Socket[0m.
+         Starting [0;1;39mJournal Log Access Socket[0m...
+[[0;32m  OK  [0m] Listening on [0;1;39mJournal Audit Socket[0m.
+[[0;32m  OK  [0m] Listening on [0;1;39mConsole Output Muting Service Socket[0m.
+[[0;32m  OK  [0m] Listening on [0;1;39mNetwork Management Metrics Varlink Socket[0m.
+[[0;32m  OK  [0m] Listening on [0;1;39mNetwork Management Varlink Socket[0m.
+[[0;32m  OK  [0m] Listening on [0;1;39mNetwork Management Netlink Socket[0m.
+[[0;32m  OK  [0m] Listening on [0;1;39mUserspace Out-Of-Memory (OOM) Killer Socket[0m.
+[[0;32m  OK  [0m] Listening on [0;1;39mDisk Repartitioning Service Socket[0m.
+[[0;32m  OK  [0m] Listening on [0;1;39mResolve Monitor Varlink Socket[0m.
+[[0;32m  OK  [0m] Listening on [0;1;39mResolve Service Varlink Socket[0m.
+[[0;32m  OK  [0m] Listening on [0;1;39mudev Varlink Socket[0m.
+         Mounting [0;1;39mHuge Pages File System[0m...
+         Mounting [0;1;39mPOSIX Message Queue File System[0m...
+         Mounting [0;1;39mKernel Debug File System[0m...
+         Mounting [0;1;39mKernel Trace File System[0m...
+         Starting [0;1;39mCreate List of Static Device Nodes[0m...
+         Starting [0;1;39mLoad Kernel Module configfs[0m...
+         Mounting [0;1;39mFUSE Control File System[0m...
+         Starting [0;1;39mJournal Service[0m...
+         Starting [0;1;39mLoad Kernel Modules[0m...
+         Starting [0;1;39mUserspace Out-Of-Memory (OOM) Killer[0m...
+         Starting [0;1;39mRemount Root and Kernel File Systems[0m...
+         Starting [0;1;39mColdplug All udev Devices[0m...
+[[0;32m  OK  [0m] Listening on [0;1;39mJournal Log Access Socket[0m.
+[[0;32m  OK  [0m] Mounted [0;1;39mHuge Pages File System[0m.
+[[0;32m  OK  [0m] Mounted [0;1;39mPOSIX Message Queue File System[0m.
+[[0;32m  OK  [0m] Mounted [0;1;39mKernel Debug File System[0m.
+[[0;32m  OK  [0m] Mounted [0;1;39mKernel Trace File System[0m.
+[[0;32m  OK  [0m] Finished [0;1;39mCreate List of Static Device Nodes[0m.
+[[0;32m  OK  [0m] Finished [0;1;39mLoad Kernel Module configfs[0m.
+[[0;32m  OK  [0m] Mounted [0;1;39mFUSE Control File System[0m.
+         Mounting [0;1;39mKernel Configuration File System[0m...
+         Starting [0;1;39mCreate Static Device Nodes in /dev gracefully[0m...
+[[0;32m  OK  [0m] Started [0;1;39mJournal Service[0m.
+[[0;32m  OK  [0m] Started [0;1;39mUserspace Out-Of-Memory (OOM) Killer[0m.
+[[0;32m  OK  [0m] Finished [0;1;39mLoad Kernel Modules[0m.
+[[0;32m  OK  [0m] Finished [0;1;39mRemount Root and Kernel File Systems[0m.
+[[0;32m  OK  [0m] Mounted [0;1;39mKernel Configuration File System[0m.
+[[0;32m  OK  [0m] Listening on [0;1;39mDisk Image Download Service Socket[0m.
+         Starting [0;1;39mFirewall[0m...
+         Starting [0;1;39mFlush Journal to Persistent Storage[0m...
+         Starting [0;1;39mLoad/Save OS Random Seed[0m...
+         Starting [0;1;39mApply Kernel Variables[0m...
+[[0;32m  OK  [0m] Finished [0;1;39mCreate Static Device Nodes in /dev gracefully[0m.
+         Starting [0;1;39mCreate Static Device Nodes in /dev[0m...
+[[0;32m  OK  [0m] Finished [0;1;39mLoad/Save OS Random Seed[0m.
+[[0;32m  OK  [0m] Finished [0;1;39mColdplug All udev Devices[0m.
+[[0;32m  OK  [0m] Finished [0;1;39mApply Kernel Variables[0m.
+[[0;32m  OK  [0m] Finished [0;1;39mFlush Journal to Persistent Storage[0m.
+[[0;32m  OK  [0m] Finished [0;1;39mCreate Static Device Nodes in /dev[0m.
+[[0;32m  OK  [0m] Reached target [0;1;39mPreparation for Local File Systems[0m.
+         Starting [0;1;39mNetwork Name Resolution[0m...
+         Starting [0;1;39mRule-based Manager for Device Events and Files[0m...
+[[0;32m  OK  [0m] Started [0;1;39mRule-based Manager for Device Events and Files[0m.
+[[0;32m  OK  [0m] Started [0;1;39mNetwork Name Resolution[0m.
+         Starting [0;1;39mNetwork Time Synchronization[0m...
+[[0;32m  OK  [0m] Started [0;1;39mNetwork Time Synchronization[0m.
+[[0;32m  OK  [0m] Reached target [0;1;39mSystem Time Set[0m.
+2026-12-23T21:42:03.329039360 [anonymous-instance:fc_vcpu 1] 5 messages were suppressed due to rate limiting
+2026-12-23T21:42:03.329087382 [anonymous-instance:fc_vcpu 1] vcpu: IO write @ 0x70:0x1 failed: Failed to find address range.
+2026-12-23T21:42:03.329116954 [anonymous-instance:fc_vcpu 1] 2 messages were suppressed due to rate limiting
+2026-12-23T21:42:03.329119808 [anonymous-instance:fc_vcpu 1] vcpu: IO read @ 0x71:0x1 failed: Failed to find address range.
+2026-12-23T21:42:03.329135796 [anonymous-instance:fc_vcpu 1] vcpu: IO write @ 0x70:0x1 failed: Failed to find address range.
+2026-12-23T21:42:03.329151384 [anonymous-instance:fc_vcpu 1] vcpu: IO read @ 0x71:0x1 failed: Failed to find address range.
+2026-12-23T21:42:03.329166796 [anonymous-instance:fc_vcpu 1] vcpu: IO write @ 0x70:0x1 failed: Failed to find address range.
+2026-12-23T21:42:03.329182509 [anonymous-instance:fc_vcpu 1] vcpu: IO read @ 0x71:0x1 failed: Failed to find address range.
+2026-12-23T21:42:03.329197791 [anonymous-instance:fc_vcpu 1] vcpu: IO write @ 0x70:0x1 failed: Failed to find address range.
+2026-12-23T21:42:03.329213086 [anonymous-instance:fc_vcpu 1] vcpu: IO read @ 0x71:0x1 failed: Failed to find address range.
+2026-12-23T21:42:03.329228247 [anonymous-instance:fc_vcpu 1] vcpu: IO write @ 0x70:0x1 failed: Failed to find address range.
+2026-12-23T21:42:03.329243396 [anonymous-instance:fc_vcpu 1] vcpu: IO read @ 0x71:0x1 failed: Failed to find address range.
+2026-12-23T21:42:03.329259049 [anonymous-instance:fc_vcpu 1] vcpu: IO write @ 0x70:0x1 failed: Failed to find address range.
+2026-12-23T21:42:03.329273925 [anonymous-instance:fc_vcpu 1] vcpu: IO write @ 0x71:0x1 failed: Failed to find address range.
+2026-12-23T21:42:03.329289003 [anonymous-instance:fc_vcpu 1] vcpu: IO write @ 0x70:0x1 failed: Failed to find address range.
+2026-12-23T21:42:03.329303989 [anonymous-instance:fc_vcpu 1] vcpu: IO read @ 0x71:0x1 failed: Failed to find address range.
+2026-12-23T21:42:03.329318968 [anonymous-instance:fc_vcpu 1] vcpu: IO write @ 0x70:0x1 failed: Failed to find address range.
+2026-12-23T21:42:03.329352233 [anonymous-instance:fc_vcpu 1] vcpu: IO write @ 0x71:0x1 failed: Failed to find address range.
+2026-12-23T21:42:03.329381226 [anonymous-instance:fc_vcpu 1] vcpu: IO read @ 0x71:0x1 failed: Failed to find address range.
+2026-12-23T21:42:03.329418202 [anonymous-instance:fc_vcpu 1] vcpu: IO read @ 0x71:0x1 failed: Failed to find address range.
+         Starting [0;1;39mFile System Check on /dev/vdb[0m...
+         Starting [0;1;39mFile System Check on /dev/vdc[0m...
+         Mounting [0;1;39m/run/wrappers[0m...
+         Starting [0;1;39mVirtual Console Setup[0m...
+[[0;32m  OK  [0m] Finished [0;1;39mFile System Check on /dev/vdb[0m.
+[[0;32m  OK  [0m] Finished [0;1;39mFile System Check on /dev/vdc[0m.
+[[0;32m  OK  [0m] Mounted [0;1;39m/run/wrappers[0m.
+         Mounting [0;1;39m/oikos-out[0m...
+         Mounting [0;1;39m/workspace[0m...
+         Starting [0;1;39mCreate SUID/SGID Wrappers[0m...
+[[0;32m  OK  [0m] Finished [0;1;39mVirtual Console Setup[0m.
+[[0;32m  OK  [0m] Finished [0;1;39mFirewall[0m.
+[[0;32m  OK  [0m] Reached target [0;1;39mPreparation for Network[0m.
+[[0;32m  OK  [0m] Listening on [0;1;39mNetwork Management Resolve Hook Socket[0m.
+         Starting [0;1;39mNetwork Management[0m...
+[[0;32m  OK  [0m] Listening on [0;1;39mLoad/Save RF Kill Switch Status /dev/rfkill Watch[0m.
+[[0;32m  OK  [0m] Mounted [0;1;39m/workspace[0m.
+[[0;32m  OK  [0m] Mounted [0;1;39m/oikos-out[0m.
+[[0;32m  OK  [0m] Finished [0;1;39mCreate SUID/SGID Wrappers[0m.
+[[0;32m  OK  [0m] Reached target [0;1;39mLocal File Systems[0m.
+[[0;32m  OK  [0m] Listening on [0;1;39mBoot Loader Control Service Socket[0m.
+         Starting [0;1;39mCreate System Files and Directories[0m...
+[[0;32m  OK  [0m] Finished [0;1;39mCreate System Files and Directories[0m.
+         Starting [0;1;39mRebuild Journal Catalog[0m...
+         Starting [0;1;39mRecord System Boot/Shutdown in UTMP[0m...
+[[0;32m  OK  [0m] Finished [0;1;39mRecord System Boot/Shutdown in UTMP[0m.
+[[0;32m  OK  [0m] Started [0;1;39mNetwork Management[0m.
+[[0;32m  OK  [0m] Reached target [0;1;39mNetwork[0m.
+         Starting [0;1;39mEnable Persistent Storage in systemd-networkd[0m...
+[[0;32m  OK  [0m] Finished [0;1;39mRebuild Journal Catalog[0m.
+         Starting [0;1;39mUpdate is Completed[0m...
+[[0;32m  OK  [0m] Finished [0;1;39mEnable Persistent Storage in systemd-networkd[0m.
+[[0;32m  OK  [0m] Finished [0;1;39mUpdate is Completed[0m.
+[[0;32m  OK  [0m] Reached target [0;1;39mSystem Initialization[0m.
+[[0;32m  OK  [0m] Started [0;1;39mDiscard unused filesystem blocks once a week[0m.
+[[0;32m  OK  [0m] Started [0;1;39mlogrotate.timer[0m.
+[[0;32m  OK  [0m] Started [0;1;39mDaily Cleanup of Temporary Directories[0m.
+[[0;32m  OK  [0m] Reached target [0;1;39mTimer Units[0m.
+[[0;32m  OK  [0m] Listening on [0;1;39mD-Bus System Message Bus Socket[0m.
+[[0;32m  OK  [0m] Listening on [0;1;39mVirtual Machine and C…tainer Registration Service Socket[0m.
+[[0;32m  OK  [0m] Reached target [0;1;39mSocket Units[0m.
+[[0;32m  OK  [0m] Reached target [0;1;39mBasic System[0m.
+         Starting [0;1;39mImport lastlog data into lastlog2 database[0m...
+         Starting [0;1;39mLogrotate configuration check[0m...
+         Starting [0;1;39mName Service Cache Daemon (nsncd)[0m...
+         Starting [0;1;39moikos-task.service[0m...
+         Starting [0;1;39mPost-Boot Actions[0m...
+[[0;32m  OK  [0m] Started [0;1;39mReset console on configuration changes[0m.
+[[0;32m  OK  [0m] Finished [0;1;39mLogrotate configuration check[0m.
+[[0;32m  OK  [0m] Finished [0;1;39mPost-Boot Actions[0m.
+         Starting [0;1;39mD-Bus System Message Bus[0m...
+[[0;32m  OK  [0m] Started [0;1;39mName Service Cache Daemon (nsncd)[0m.
+[[0;32m  OK  [0m] Finished [0;1;39mImport lastlog data into lastlog2 database[0m.
+[[0;32m  OK  [0m] Reached target [0;1;39mHost and Network Name Lookups[0m.
+[[0;32m  OK  [0m] Reached target [0;1;39mUser and Group Name Lookups[0m.
+         Starting [0;1;39mUser Login Management[0m...
+         Starting [0;1;39mPermit User Sessions[0m...
+[[0;32m  OK  [0m] Finished [0;1;39mPermit User Sessions[0m.
+[[0;32m  OK  [0m] Started [0;1;39mD-Bus System Message Bus[0m.
+[[0;32m  OK  [0m] Started [0;1;39mGetty on tty1[0m.
+[[0;32m  OK  [0m] Started [0;1;39mSerial Getty on ttyS0[0m.
+[[0;32m  OK  [0m] Reached target [0;1;39mLogin Prompts[0m.
+[[0;32m  OK  [0m] Started [0;1;39mUser Login Management[0m.
+         Starting [0;1;39mlinger-users.service[0m...
+[[0;32m  OK  [0m] Finished [0;1;39mlinger-users.service[0m.
+OIKOS_TASK_DONE rc=0
+[[0;32m  OK  [0m] Finished [0;1;39moikos-task.service[0m.
+[[0;32m  OK  [0m] Reached target [0;1;39mMulti-User System[0m.
+[!p]104\[0m[?7h[1G[0J7[32766;32766H[6n8

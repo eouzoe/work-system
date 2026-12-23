@@ -1,0 +1,25 @@
+total 18
+drwxr-xr-x  5 root root  1024 Dec 23 13:42 .
+drwxr-xr-x 18 root root   360 Dec 23 13:42 ..
+drwx------  2 task 1000  1024 Jan  1  1980 creds
+-r--r--r--  1 task 1000    37 Jan  1  1980 hello.txt
+drwx------  2 root root 12288 Jan  1  1980 lost+found
+-rw-r--r--  1 root root   210 Dec 23 13:42 .oikos-state.json
+-rw-------  1 task 1000   430 Jan  1  1980 runtime-spec.json
+drwxr-xr-x  2 task root  1024 Dec 23 13:42 work
+total 0
+drwxr-xr-x 2 task users 120 Dec 23 13:42 .
+drwx------ 3 task users  60 Dec 23 13:42 ..
+lrwxrwxrwx 1 root root   27 Dec 23 13:42 CLAUDE.md -> /etc/oikos/claude/CLAUDE.md
+lrwxrwxrwx 1 root root   40 Dec 23 13:42 .credentials.json -> /workspace/creds/claude-credentials.json
+lrwxrwxrwx 1 root root   31 Dec 23 13:42 settings.json -> /etc/oikos/claude/settings.json
+lrwxrwxrwx 1 root root   24 Dec 23 13:42 skills -> /etc/oikos/claude/skills
+total 0
+drwxr-xr-x 2 root root 60 Dec 23 13:41 .
+drwxr-xr-x 3 root root 60 Dec 23 13:41 ..
+lrwxrwxrwx 1 root root 48 Dec 23 13:41 SKILL.md -> /etc/static/oikos/claude/skills/example/SKILL.md
+oikos task workspace injection works
+CREDS_ABSENT
+---
+name: example
+description: A demonstration skill carried by the environment bundle. Use when verifying that skills reach every task guest unchanged.
