@@ -1,0 +1,20 @@
+▶ pack parity (legacy valibot vs Effect Schema)
+  ✔ valid pack decodes identically (10.445355ms)
+  ✔ minimal pack gets same defaults (0.603875ms)
+  ✔ rejects: bad format (1.57465ms)
+  ✔ rejects: empty producer id (0.730421ms)
+  ✔ rejects: bad uri (0.534486ms)
+  ✔ rejects: bad visibility (0.950534ms)
+  ✔ rejects: missing title fields (0.616236ms)
+  ✔ rejects: null instead of pack (0.35194ms)
+  ✔ rejects: array instead of pack (0.748095ms)
+  ✔ legacy valibot schemas still parse (sanity) (0.777083ms)
+✔ pack parity (legacy valibot vs Effect Schema) (20.142844ms)
+ℹ tests 10
+ℹ suites 1
+ℹ pass 10
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1581.014486
