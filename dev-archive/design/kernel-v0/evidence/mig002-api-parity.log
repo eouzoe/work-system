@@ -1,0 +1,39 @@
+✔ api src imports only effect and relative paths (4.079354ms)
+▶ intent parity (valibot vs Effect)
+  ✔ entity.set minimal (defaults) (10.229854ms)
+  ✔ entity.set with links (1.770029ms)
+  ✔ entity.release (0.855744ms)
+  ✔ link.add (defaults) (0.62044ms)
+  ✔ rejects: unknown op (2.077587ms)
+  ✔ rejects: empty fields list on release (1.331498ms)
+  ✔ rejects: bad layer (0.952005ms)
+  ✔ rejects: missing key (0.983775ms)
+  ✔ rejects: link missing from (0.764224ms)
+  ✔ rejects: null (0.839951ms)
+  ✔ isPresent/doneBy identical (0.336768ms)
+✔ intent parity (valibot vs Effect) (24.835888ms)
+▶ domains parity (identical module)
+  ✔ changeRouteOf identical (0.429606ms)
+  ✔ noticeIdsFor identical (0.445239ms)
+  ✔ domainsForEntityIds + canReadPartially identical (0.510064ms)
+✔ domains parity (identical module) (1.723018ms)
+▶ pack parity (legacy valibot vs Effect Schema)
+  ✔ valid pack decodes identically (11.616002ms)
+  ✔ minimal pack gets same defaults (0.870066ms)
+  ✔ rejects: bad format (2.617326ms)
+  ✔ rejects: empty producer id (1.496744ms)
+  ✔ rejects: bad uri (0.875865ms)
+  ✔ rejects: bad visibility (1.730881ms)
+  ✔ rejects: missing title fields (0.565125ms)
+  ✔ rejects: null instead of pack (0.388705ms)
+  ✔ rejects: array instead of pack (0.537215ms)
+  ✔ legacy valibot schemas still parse (sanity) (0.610645ms)
+✔ pack parity (legacy valibot vs Effect Schema) (24.764893ms)
+ℹ tests 25
+ℹ suites 3
+ℹ pass 25
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1927.59991
