@@ -67,7 +67,13 @@ pub(crate) fn load_or_create_secret(path: &Path) -> Result<Vec<u8>, KernelError>
     use std::os::unix::fs::OpenOptionsExt;
     use std::os::unix::io::AsRawFd;
     let lock_path = path.with_extension("lock");
-    let lock_file = OpenOptions::new().read(true).write(true).create(true).truncate(false).mode(0o600).open(&lock_path)?;
+    let lock_file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .open(&lock_path)?;
     let fd = lock_file.as_raw_fd();
     loop {
         if unsafe { libc::flock(fd, libc::LOCK_EX) } == 0 {
@@ -83,9 +89,19 @@ pub(crate) fn load_or_create_secret(path: &Path) -> Result<Vec<u8>, KernelError>
             return read_secret_file(path);
         }
         let mut bytes = [0u8; 32];
-        getrandom::fill(&mut bytes).map_err(|e| KernelError::Io(IoFailure::new(std::io::ErrorKind::Other, format!("getrandom failed: {e}"))))?;
+        getrandom::fill(&mut bytes).map_err(|e| {
+            KernelError::Io(IoFailure::new(
+                std::io::ErrorKind::Other,
+                format!("getrandom failed: {e}"),
+            ))
+        })?;
         let encoded = hex_encode(&bytes);
-        match OpenOptions::new().write(true).create_new(true).mode(0o600).open(path) {
+        match OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(path)
+        {
             Ok(mut f) => {
                 f.write_all(format!("{encoded}\n").as_bytes())?;
                 f.sync_all()?;
@@ -98,7 +114,9 @@ pub(crate) fn load_or_create_secret(path: &Path) -> Result<Vec<u8>, KernelError>
                 for _ in 0..50 {
                     match read_secret_file(path) {
                         Ok(existing) => return Ok(existing),
-                        Err(KernelError::SecretCorrupt) => std::thread::sleep(std::time::Duration::from_millis(10)),
+                        Err(KernelError::SecretCorrupt) => {
+                            std::thread::sleep(std::time::Duration::from_millis(10))
+                        }
                         Err(e) => return Err(e),
                     }
                 }
@@ -114,12 +132,20 @@ pub(crate) fn load_or_create_secret(path: &Path) -> Result<Vec<u8>, KernelError>
 }
 
 pub fn ed25519_pubkey_hex_from_seed(seed: &[u8; 32]) -> String {
-    hex_encode(&ed25519_dalek::SigningKey::from_bytes(seed).verifying_key().to_bytes())
+    hex_encode(
+        &ed25519_dalek::SigningKey::from_bytes(seed)
+            .verifying_key()
+            .to_bytes(),
+    )
 }
 
 pub fn ed25519_sign_hex(seed: &[u8; 32], message: &[u8]) -> String {
     use ed25519_dalek::Signer;
-    hex_encode(&ed25519_dalek::SigningKey::from_bytes(seed).sign(message).to_bytes())
+    hex_encode(
+        &ed25519_dalek::SigningKey::from_bytes(seed)
+            .sign(message)
+            .to_bytes(),
+    )
 }
 
 pub fn ed25519_verify_hex(pubkey_hex: &str, message: &[u8], sig_hex: &str) -> bool {
@@ -138,7 +164,9 @@ pub fn ed25519_verify_hex(pubkey_hex: &str, message: &[u8], sig_hex: &str) -> bo
     let Ok(sig_array) = <[u8; 64]>::try_from(sig_bytes.as_slice()) else {
         return false;
     };
-    verifying.verify_strict(message, &ed25519_dalek::Signature::from_bytes(&sig_array)).is_ok()
+    verifying
+        .verify_strict(message, &ed25519_dalek::Signature::from_bytes(&sig_array))
+        .is_ok()
 }
 
 pub(crate) fn engine_signing_key(secret: &[u8]) -> Option<ed25519_dalek::SigningKey> {
@@ -152,12 +180,20 @@ pub fn command_signing_bytes(command_id: &str, order: &str, command: &Command) -
     if let Command::Accept(c) = command
         && !c.sealed.is_empty()
     {
-        signing.push_str(&format!("|sealed={}", serde_json::to_string(&c.sealed).unwrap_or_default()));
+        signing.push_str(&format!(
+            "|sealed={}",
+            serde_json::to_string(&c.sealed).unwrap_or_default()
+        ));
     }
     signing.into_bytes()
 }
 
-pub fn apply_command_signature(seed: &[u8; 32], command_id: &str, order: &str, command: &mut Command) {
+pub fn apply_command_signature(
+    seed: &[u8; 32],
+    command_id: &str,
+    order: &str,
+    command: &mut Command,
+) {
     let pubkey = ed25519_pubkey_hex_from_seed(seed);
     match command {
         Command::Plan(c) => c.pubkey = pubkey,
@@ -204,7 +240,13 @@ pub fn derive_session_seed(secret: &[u8], session: &str) -> Option<[u8; 32]> {
     <[u8; 32]>::try_from(bytes.as_slice()).ok()
 }
 
-pub fn sealed_commitment(salt: &str, run: &str, bound: i64, metric: &str, direction: &crate::orderdef::Direction) -> String {
+pub fn sealed_commitment(
+    salt: &str,
+    run: &str,
+    bound: i64,
+    metric: &str,
+    direction: &crate::orderdef::Direction,
+) -> String {
     let dir = match direction {
         crate::orderdef::Direction::LowerBetter => "lower_better",
         crate::orderdef::Direction::HigherBetter => "higher_better",
@@ -213,20 +255,27 @@ pub fn sealed_commitment(salt: &str, run: &str, bound: i64, metric: &str, direct
 }
 
 pub fn parse_iso_ms(s: &str) -> u64 {
-    use time::format_description::well_known::Rfc3339;
     use time::OffsetDateTime;
+    use time::format_description::well_known::Rfc3339;
     OffsetDateTime::parse(s, &Rfc3339)
         .map(|d| (d.unix_timestamp_nanos() / 1_000_000).max(0) as u64)
         .unwrap_or(0)
 }
 
 pub(crate) fn now_iso() -> String {
-    use time::format_description::well_known::Rfc3339;
     use time::OffsetDateTime;
-    OffsetDateTime::now_utc().format(&Rfc3339).unwrap_or_default()
+    use time::format_description::well_known::Rfc3339;
+    OffsetDateTime::now_utc()
+        .format(&Rfc3339)
+        .unwrap_or_default()
 }
 
-pub(crate) fn quality_signing_bytes(order: &str, stage: &str, seq: u64, quality: &crate::orderdef::Quality) -> Vec<u8> {
+pub(crate) fn quality_signing_bytes(
+    order: &str,
+    stage: &str,
+    seq: u64,
+    quality: &crate::orderdef::Quality,
+) -> Vec<u8> {
     let mut probe = quality.clone();
     probe.sig = String::new();
     let body = serde_json::to_string(&probe).unwrap_or_default();

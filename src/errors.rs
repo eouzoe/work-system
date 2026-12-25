@@ -81,16 +81,25 @@ impl fmt::Display for KernelError {
         match self {
             KernelError::Refusal(r) => write!(f, "{}", r.render()),
             KernelError::Io(e) => write!(f, "io: {e}"),
-            KernelError::JournalCorrupt { line, detail } => write!(f, "journal corrupt at line {line}: {detail}"),
+            KernelError::JournalCorrupt { line, detail } => {
+                write!(f, "journal corrupt at line {line}: {detail}")
+            }
             KernelError::HashChainBroken { seq, version } => {
                 if *version < 3 {
-                    write!(f, "journal hash chain broken at seq {seq}（v{version} 行：可能是舊形狀 journal，請先跑 journal-migrate 遷移至 v3 後再啟動）")
+                    write!(
+                        f,
+                        "journal hash chain broken at seq {seq}（v{version} 行：可能是舊形狀 journal，請先跑 journal-migrate 遷移至 v3 後再啟動）"
+                    )
                 } else {
                     write!(f, "journal hash chain broken at seq {seq}")
                 }
             }
-            KernelError::UnverifiableEpoch { epoch } => write!(f, "journal epoch {epoch} outside the accepted key ring"),
-            KernelError::UnsupportedVersion { version } => write!(f, "journal version {version} unsupported"),
+            KernelError::UnverifiableEpoch { epoch } => {
+                write!(f, "journal epoch {epoch} outside the accepted key ring")
+            }
+            KernelError::UnsupportedVersion { version } => {
+                write!(f, "journal version {version} unsupported")
+            }
             KernelError::SecretCorrupt => write!(f, "secret corrupt: expected 32 bytes"),
             KernelError::Checkpoint(e) => write!(f, "checkpoint failed: {e}"),
             KernelError::FlushFailed(e) => write!(f, "flush failed: {e}"),

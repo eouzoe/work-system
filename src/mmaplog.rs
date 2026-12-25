@@ -46,7 +46,9 @@ fn list_segments(dir: &Path) -> Vec<u64> {
     if let Ok(rd) = std::fs::read_dir(dir) {
         for e in rd.flatten() {
             let name = e.file_name().to_string_lossy().to_string();
-            if let Some(rest) = name.strip_prefix("seg-").and_then(|s| s.strip_suffix(".bin"))
+            if let Some(rest) = name
+                .strip_prefix("seg-")
+                .and_then(|s| s.strip_suffix(".bin"))
                 && let Ok(idx) = rest.parse::<u64>()
             {
                 out.push(idx);
@@ -101,9 +103,18 @@ impl MmapLog {
     fn open_segment(dir: &Path, idx: u64) -> Result<(*mut u8, i32), LogError> {
         let path = segment_path(dir, idx);
         let created = !path.exists();
-        let cpath = CString::new(path.to_str().ok_or_else(|| LogError::Io("path not utf8".into()))?)
-            .map_err(|e| LogError::Io(e.to_string()))?;
-        let fd = unsafe { libc::open(cpath.as_ptr(), libc::O_RDWR | libc::O_CREAT | libc::O_CLOEXEC, 0o644) };
+        let cpath = CString::new(
+            path.to_str()
+                .ok_or_else(|| LogError::Io("path not utf8".into()))?,
+        )
+        .map_err(|e| LogError::Io(e.to_string()))?;
+        let fd = unsafe {
+            libc::open(
+                cpath.as_ptr(),
+                libc::O_RDWR | libc::O_CREAT | libc::O_CLOEXEC,
+                0o644,
+            )
+        };
         if fd < 0 {
             return Err(LogError::Io("open failed".into()));
         }
@@ -138,9 +149,13 @@ impl MmapLog {
             if unsafe { libc::fsync(fd) } != 0 {
                 return Err(LogError::Io("fsync segment failed".into()));
             }
-            let dir_cpath = CString::new(dir.to_str().ok_or_else(|| LogError::Io("dir not utf8".into()))?)
-                .map_err(|e| LogError::Io(e.to_string()))?;
-            let dir_fd = unsafe { libc::open(dir_cpath.as_ptr(), libc::O_RDONLY | libc::O_DIRECTORY) };
+            let dir_cpath = CString::new(
+                dir.to_str()
+                    .ok_or_else(|| LogError::Io("dir not utf8".into()))?,
+            )
+            .map_err(|e| LogError::Io(e.to_string()))?;
+            let dir_fd =
+                unsafe { libc::open(dir_cpath.as_ptr(), libc::O_RDONLY | libc::O_DIRECTORY) };
             if dir_fd < 0 {
                 return Err(LogError::Io("open dir for fsync failed".into()));
             }
@@ -167,11 +182,16 @@ impl MmapLog {
     }
 
     pub fn open(dir: &Path) -> Result<MmapLog, LogError> {
-        std::fs::create_dir_all(dir).map_err(|e| LogError::Io(format!("create_dir_all {}: {e}", dir.display())))?;
+        std::fs::create_dir_all(dir)
+            .map_err(|e| LogError::Io(format!("create_dir_all {}: {e}", dir.display())))?;
         let segs = list_segments(dir);
         let idx = segs.last().copied().unwrap_or(0);
         let (base, fd) = Self::open_segment(dir, idx)?;
-        let sealed = if segs.len() > 1 { segs[..segs.len() - 1].to_vec() } else { Vec::new() };
+        let sealed = if segs.len() > 1 {
+            segs[..segs.len() - 1].to_vec()
+        } else {
+            Vec::new()
+        };
         let mut log = MmapLog {
             dir: dir.to_path_buf(),
             seg_idx: idx,
@@ -219,7 +239,9 @@ impl MmapLog {
         let end = DATA_START + limit.min(SEG_LEN - DATA_START);
         while off + REC_OVERHEAD <= end {
             let rec = unsafe { std::slice::from_raw_parts(self.base.add(off), REC_OVERHEAD) };
-            let Some(len) = u32_le(rec, 0).map(|v| v as usize) else { break };
+            let Some(len) = u32_le(rec, 0).map(|v| v as usize) else {
+                break;
+            };
             if len == 0 || off + REC_OVERHEAD + len > end {
                 break;
             }
@@ -227,7 +249,8 @@ impl MmapLog {
                 break;
             }
             let seq = u64::from_le_bytes(rec[4..12].try_into().unwrap());
-            let payload = unsafe { std::slice::from_raw_parts(self.base.add(off + REC_OVERHEAD), len) };
+            let payload =
+                unsafe { std::slice::from_raw_parts(self.base.add(off + REC_OVERHEAD), len) };
             let mut buf = Vec::with_capacity(8 + len);
             buf.extend_from_slice(&seq.to_le_bytes());
             buf.extend_from_slice(payload);
@@ -245,10 +268,23 @@ impl MmapLog {
             .into_iter()
             .flatten()
             .max_by_key(|h| h.generation)
-            .unwrap_or(Header { generation: 0, committed_len: 0, base_seq: 0 });
+            .unwrap_or(Header {
+                generation: 0,
+                committed_len: 0,
+                base_seq: 0,
+            });
         let (records, valid_len) = self.scan_records(SEG_LEN - DATA_START);
-        let next = records.last().map(|(seq, _)| *seq + 1).unwrap_or(best.base_seq);
-        (best.generation, best.committed_len, best.base_seq, valid_len, next)
+        let next = records
+            .last()
+            .map(|(seq, _)| *seq + 1)
+            .unwrap_or(best.base_seq);
+        (
+            best.generation,
+            best.committed_len,
+            best.base_seq,
+            valid_len,
+            next,
+        )
     }
 
     pub fn append(&mut self, payload: &[u8]) -> Result<u64, LogError> {
@@ -284,7 +320,13 @@ impl MmapLog {
         if target > self.synced_len {
             let start = DATA_START + start_page;
             let len = DATA_START + target - start;
-            let rc = unsafe { libc::msync(self.base.add(start) as *mut libc::c_void, len, libc::MS_SYNC) };
+            let rc = unsafe {
+                libc::msync(
+                    self.base.add(start) as *mut libc::c_void,
+                    len,
+                    libc::MS_SYNC,
+                )
+            };
             if rc != 0 {
                 return Err(LogError::Io("msync data failed".into()));
             }
@@ -411,63 +453,74 @@ impl MmapLog {
     }
 
     /// 唯讀掃描單一 segment 檔：不取 flock、不 mmap 寫入，僅以位元組切片驗 digest 後回 records。
-pub fn scan_segment_readonly(path: &Path) -> Result<Vec<(u64, Vec<u8>)>, LogError> {
-    let data = std::fs::read(path).map_err(|e| LogError::Io(e.to_string()))?;
-    let mut out = Vec::new();
-    let end = data.len().min(SEG_LEN);
-    let mut off = DATA_START;
-    while off + REC_OVERHEAD <= end {
-        let rec = &data[off..off + REC_OVERHEAD];
-        let Some(len) = u32_le(rec, 0).map(|v| v as usize) else { break };
-        if len == 0 || off + REC_OVERHEAD + len > end {
-            break;
+    pub fn scan_segment_readonly(path: &Path) -> Result<Vec<(u64, Vec<u8>)>, LogError> {
+        let data = std::fs::read(path).map_err(|e| LogError::Io(e.to_string()))?;
+        let mut out = Vec::new();
+        let end = data.len().min(SEG_LEN);
+        let mut off = DATA_START;
+        while off + REC_OVERHEAD <= end {
+            let rec = &data[off..off + REC_OVERHEAD];
+            let Some(len) = u32_le(rec, 0).map(|v| v as usize) else {
+                break;
+            };
+            if len == 0 || off + REC_OVERHEAD + len > end {
+                break;
+            }
+            let seq = u64::from_le_bytes(rec[4..12].try_into().unwrap());
+            let payload = &data[off + REC_OVERHEAD..off + REC_OVERHEAD + len];
+            let mut buf = Vec::with_capacity(8 + len);
+            buf.extend_from_slice(&seq.to_le_bytes());
+            buf.extend_from_slice(payload);
+            if sha256(&buf) != rec[12..44] {
+                break;
+            }
+            out.push((seq, payload.to_vec()));
+            off += REC_OVERHEAD + len;
         }
-        let seq = u64::from_le_bytes(rec[4..12].try_into().unwrap());
-        let payload = &data[off + REC_OVERHEAD..off + REC_OVERHEAD + len];
-        let mut buf = Vec::with_capacity(8 + len);
-        buf.extend_from_slice(&seq.to_le_bytes());
-        buf.extend_from_slice(payload);
-        if sha256(&buf) != rec[12..44] {
-            break;
+        Ok(out)
+    }
+
+    /// 唯讀讀取目錄下全部 segments 的 records（依 seg 序），不取任何鎖。
+    pub fn read_only_records(dir: &Path) -> Result<Vec<(u64, Vec<u8>)>, LogError> {
+        let mut out = Vec::new();
+        for idx in list_segments(dir) {
+            out.extend(Self::scan_segment_readonly(&segment_path(dir, idx))?);
         }
-        out.push((seq, payload.to_vec()));
-        off += REC_OVERHEAD + len;
+        Ok(out)
     }
-    Ok(out)
-}
 
-/// 唯讀讀取目錄下全部 segments 的 records（依 seg 序），不取任何鎖。
-pub fn read_only_records(dir: &Path) -> Result<Vec<(u64, Vec<u8>)>, LogError> {
-    let mut out = Vec::new();
-    for idx in list_segments(dir) {
-        out.extend(Self::scan_segment_readonly(&segment_path(dir, idx))?);
+    /// 複本偵測（171 §3）：逐 record 比對兩目錄 segments 的 (seq, payload)，
+    /// 回共同祖先 seq 與首分叉點 (seq, hash_a, hash_b)。單邊為前綴不算分叉。
+    /// 僅偵測面：不合併、不寫入，promotion/領養不在此函式。
+    pub fn compare_replicas(a_dir: &Path, b_dir: &Path) -> Result<ReplicaComparison, LogError> {
+        let a = MmapLog::read_only_records(a_dir)?;
+        let b = MmapLog::read_only_records(b_dir)?;
+        let mut i = 0;
+        while i < a.len() && i < b.len() && a[i].0 == b[i].0 && a[i].1 == b[i].1 {
+            i += 1;
+        }
+        let ancestor_seq = if i == 0 { 0 } else { a[i - 1].0 };
+        if i >= a.len() || i >= b.len() {
+            return Ok(ReplicaComparison {
+                ancestor_seq,
+                diverged: false,
+                divergence: None,
+            });
+        }
+        let hex = |data: &[u8]| {
+            sha256(data)
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect::<String>()
+        };
+        Ok(ReplicaComparison {
+            ancestor_seq,
+            diverged: true,
+            divergence: Some((a[i].0, hex(&a[i].1), hex(&b[i].1))),
+        })
     }
-    Ok(out)
-}
 
-/// 複本偵測（171 §3）：逐 record 比對兩目錄 segments 的 (seq, payload)，
-/// 回共同祖先 seq 與首分叉點 (seq, hash_a, hash_b)。單邊為前綴不算分叉。
-/// 僅偵測面：不合併、不寫入，promotion/領養不在此函式。
-pub fn compare_replicas(a_dir: &Path, b_dir: &Path) -> Result<ReplicaComparison, LogError> {
-    let a = MmapLog::read_only_records(a_dir)?;
-    let b = MmapLog::read_only_records(b_dir)?;
-    let mut i = 0;
-    while i < a.len() && i < b.len() && a[i].0 == b[i].0 && a[i].1 == b[i].1 {
-        i += 1;
-    }
-    let ancestor_seq = if i == 0 { 0 } else { a[i - 1].0 };
-    if i >= a.len() || i >= b.len() {
-        return Ok(ReplicaComparison { ancestor_seq, diverged: false, divergence: None });
-    }
-    let hex = |data: &[u8]| sha256(data).iter().map(|byte| format!("{byte:02x}")).collect::<String>();
-    Ok(ReplicaComparison {
-        ancestor_seq,
-        diverged: true,
-        divergence: Some((a[i].0, hex(&a[i].1), hex(&b[i].1))),
-    })
-}
-
-pub fn generation(&self) -> u64 {
+    pub fn generation(&self) -> u64 {
         self.generation
     }
 
@@ -500,7 +553,11 @@ mod tests {
     use std::process::{Command, Stdio};
 
     fn tmpdir(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("wsrust-mmaplog2-{name}-{}-{:?}", std::process::id(), std::time::SystemTime::now()));
+        let dir = std::env::temp_dir().join(format!(
+            "wsrust-mmaplog2-{name}-{}-{:?}",
+            std::process::id(),
+            std::time::SystemTime::now()
+        ));
         let _ = std::fs::remove_dir_all(&dir);
         dir
     }
@@ -516,7 +573,10 @@ mod tests {
             log.append(b"uncommitted").unwrap();
         }
         let log = MmapLog::open(&dir).unwrap();
-        assert_eq!(log.recover_committed(), vec![(0, b"alpha".to_vec()), (1, b"beta".to_vec())]);
+        assert_eq!(
+            log.recover_committed(),
+            vec![(0, b"alpha".to_vec()), (1, b"beta".to_vec())]
+        );
         assert_eq!(log.recover_volatile().len(), 3);
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -573,10 +633,25 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let seg = segment_path(&dir, 0);
         let cpath = CString::new(seg.as_os_str().as_encoded_bytes()).unwrap();
-        let hold_fd = unsafe { libc::open(cpath.as_ptr(), libc::O_RDWR | libc::O_CREAT | libc::O_CLOEXEC, 0o644) };
-        assert!(hold_fd >= 0, "holder open failed: {}", std::io::Error::last_os_error());
+        let hold_fd = unsafe {
+            libc::open(
+                cpath.as_ptr(),
+                libc::O_RDWR | libc::O_CREAT | libc::O_CLOEXEC,
+                0o644,
+            )
+        };
+        assert!(
+            hold_fd >= 0,
+            "holder open failed: {}",
+            std::io::Error::last_os_error()
+        );
         let rc = unsafe { libc::flock(hold_fd, libc::LOCK_EX | libc::LOCK_NB) };
-        assert_eq!(rc, 0, "holder flock failed: {}", std::io::Error::last_os_error());
+        assert_eq!(
+            rc,
+            0,
+            "holder flock failed: {}",
+            std::io::Error::last_os_error()
+        );
         let releaser = std::thread::spawn(move || {
             std::thread::sleep(std::time::Duration::from_millis(300));
             unsafe {
@@ -586,7 +661,8 @@ mod tests {
         });
         let opened = MmapLog::open_segment(&dir, 0);
         let _ = releaser.join();
-        let (base, fd) = opened.expect("瞬態持鎖在有界重試期內釋放時，open_segment 應重試成功而非立即 Locked");
+        let (base, fd) =
+            opened.expect("瞬態持鎖在有界重試期內釋放時，open_segment 應重試成功而非立即 Locked");
         unsafe {
             libc::munmap(base as *mut libc::c_void, SEG_LEN);
             libc::close(fd);
@@ -626,8 +702,15 @@ mod tests {
             assert!(log.segment_index() >= 1, "rotation must have happened");
         }
         let log2 = MmapLog::open(&dir).unwrap();
-        let recovered: Vec<u64> = log2.recover_volatile().iter().map(|(seq, _)| *seq).collect();
-        assert_eq!(recovered, acked, "every acked seq survives rotate-without-checkpoint reopen");
+        let recovered: Vec<u64> = log2
+            .recover_volatile()
+            .iter()
+            .map(|(seq, _)| *seq)
+            .collect();
+        assert_eq!(
+            recovered, acked,
+            "every acked seq survives rotate-without-checkpoint reopen"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -640,12 +723,19 @@ mod tests {
         f.set_len((SEG_LEN / 2) as u64).unwrap();
         drop(f);
         let mut log = MmapLog::open(&dir).unwrap();
-        assert_eq!(std::fs::metadata(&seg).unwrap().len(), SEG_LEN as u64, "short segment extended to SEG_LEN");
+        assert_eq!(
+            std::fs::metadata(&seg).unwrap().len(),
+            SEG_LEN as u64,
+            "short segment extended to SEG_LEN"
+        );
         log.append(b"after-repair").unwrap();
         log.sync_key().unwrap();
         drop(log);
         let log2 = MmapLog::open(&dir).unwrap();
-        assert_eq!(log2.recover_committed(), vec![(0, b"after-repair".to_vec())]);
+        assert_eq!(
+            log2.recover_committed(),
+            vec![(0, b"after-repair".to_vec())]
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -660,11 +750,22 @@ mod tests {
         }
         assert!(log.segment_index() >= 1);
         let sealed_before = list_segments(&dir).len();
-        assert!(sealed_before >= 2, "sealed segments retained until gc: {sealed_before}");
+        assert!(
+            sealed_before >= 2,
+            "sealed segments retained until gc: {sealed_before}"
+        );
         log.gc_sealed_through(acked[50]).unwrap();
-        assert_eq!(list_segments(&dir).len(), sealed_before, "segment past watermark retained");
+        assert_eq!(
+            list_segments(&dir).len(),
+            sealed_before,
+            "segment past watermark retained"
+        );
         log.gc_sealed_through(acked[99]).unwrap();
-        assert_eq!(list_segments(&dir).len(), 1, "covered sealed segments reclaimed, active retained");
+        assert_eq!(
+            list_segments(&dir).len(),
+            1,
+            "covered sealed segments reclaimed, active retained"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -694,8 +795,15 @@ mod tests {
             log.append(b"never-synced").unwrap();
         }
         let log = MmapLog::open(&dir).unwrap();
-        assert!(log.recover_committed().is_empty(), "nothing was ever committed");
-        assert_eq!(log.recover_volatile().len(), 1, "volatile scan still sees the appended record");
+        assert!(
+            log.recover_committed().is_empty(),
+            "nothing was ever committed"
+        );
+        assert_eq!(
+            log.recover_volatile().len(),
+            1,
+            "volatile scan still sees the appended record"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -717,7 +825,10 @@ mod tests {
         bytes[victim] ^= 0xff;
         std::fs::write(&seg, &bytes).unwrap();
         let log = MmapLog::open(&dir).unwrap();
-        assert_eq!(log.recover_committed(), vec![(0, b"one".to_vec()), (1, b"two".to_vec())]);
+        assert_eq!(
+            log.recover_committed(),
+            vec![(0, b"one".to_vec()), (1, b"two".to_vec())]
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -752,7 +863,8 @@ mod tests {
                 }
             }
             if let Ok(user) = std::env::var("USER") {
-                candidates.push(std::path::Path::new(&format!("/home/{user}")).join(".cargo/bin/cargo"));
+                candidates
+                    .push(std::path::Path::new(&format!("/home/{user}")).join(".cargo/bin/cargo"));
             }
             candidates
                 .into_iter()
@@ -765,7 +877,13 @@ mod tests {
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .status()
-            .unwrap_or_else(|e| panic!("spawn {} in {} failed: {e}", cargo_bin.display(), manifest.display()));
+            .unwrap_or_else(|e| {
+                panic!(
+                    "spawn {} in {} failed: {e}",
+                    cargo_bin.display(),
+                    manifest.display()
+                )
+            });
         assert!(built.success(), "cargo build failed");
         let bin = manifest.join("target/debug/work-system-rust");
         assert!(bin.is_file(), "bin not built: {}", bin.display());

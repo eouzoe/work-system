@@ -1,7 +1,9 @@
 mod common;
 use common::{job, tempdir};
 
-use work_system_rust::engine::{apply_command_signature, Command, Engine, HandInCmd, OfferCmd, PlanCmd, ReleaseCmd, TakeCmd};
+use work_system_rust::engine::{
+    Command, Engine, HandInCmd, OfferCmd, PlanCmd, ReleaseCmd, TakeCmd, apply_command_signature,
+};
 use work_system_rust::orderdef::{ConditionDef, ConditionKind, Deliverable};
 
 fn signed(order: &str, cid: &str, cmd: &mut Command) {
@@ -17,17 +19,39 @@ fn release_after_reopen_succeeds() {
         line: "feature".into(),
         run: "true".into(),
         outcome: "deliver".into(),
-        conditions: vec![ConditionDef { id: "c-test".into(), kind: ConditionKind::Example { run: "true".into() } }],
-        deliverables: vec![Deliverable { path: "src/lib.rs".into(), conditions: vec!["c-test".into()] }],
+        conditions: vec![ConditionDef {
+            id: "c-test".into(),
+            kind: ConditionKind::Example { run: "true".into() },
+        }],
+        deliverables: vec![Deliverable {
+            path: "src/lib.rs".into(),
+            conditions: vec!["c-test".into()],
+        }],
         ..Default::default()
     };
-    let r = engine.send(job("900", "p1", Command::Plan(plan))).expect("send");
+    let r = engine
+        .send(job("900", "p1", Command::Plan(plan)))
+        .expect("send");
     assert!(r.is_none(), "plan refused: {r:?}");
-    let mut offer = Command::Offer(OfferCmd { stage: "s1".into(), session: "sess-1".into(), intent: None, pubkey: String::new(), sig: String::new() });
+    let mut offer = Command::Offer(OfferCmd {
+        stage: "s1".into(),
+        session: "sess-1".into(),
+        intent: None,
+        pubkey: String::new(),
+        sig: String::new(),
+    });
     signed("900", "o1", &mut offer);
     let r = engine.send(job("900", "o1", offer)).expect("send");
     assert!(r.is_none(), "offer refused: {r:?}");
-    let mut take = Command::Take(TakeCmd { role: String::new(), stage: "s1".into(), session: "sess-1".into(), attempt: 1, pubkey: String::new(), sig: String::new() });
+    let mut take = Command::Take(TakeCmd {
+        role: String::new(),
+        stage: "s1".into(),
+        session: "sess-1".into(),
+        attempt: 1,
+        pubkey: String::new(),
+        sig: String::new(),
+        workspace: None,
+    });
     signed("900", "t1", &mut take);
     let r = engine.send(job("900", "t1", take)).expect("send");
     assert!(r.is_none(), "take refused: {r:?}");

@@ -1,12 +1,13 @@
 mod common;
 use common::{job, tempdir};
 
-
 use std::collections::BTreeMap;
 
-use work_system_rust::engine::{AcceptCmd, ArchiveCmd, Command, CommitCmd, Engine, HandInCmd, MergeCmd, OfferCmd, PlanCmd, apply_command_signature, TakeCmd};
+use work_system_rust::engine::{
+    AcceptCmd, ArchiveCmd, Command, CommitCmd, Engine, HandInCmd, MergeCmd, OfferCmd, PlanCmd,
+    TakeCmd, apply_command_signature,
+};
 use work_system_rust::model::Task;
-
 
 struct Rng(u64);
 
@@ -25,12 +26,18 @@ impl Rng {
     }
 }
 
-
-
 fn board_keys(board: &BTreeMap<String, Task>) -> Vec<(String, String, Vec<String>, String, u32)> {
     board
         .values()
-        .map(|t| (t.id.clone(), t.state.as_str().to_string(), t.changes.clone(), t.owner.clone(), t.attempt))
+        .map(|t| {
+            (
+                t.id.clone(),
+                t.state.as_str().to_string(),
+                t.changes.clone(),
+                t.owner.clone(),
+                t.attempt,
+            )
+        })
         .collect()
 }
 
@@ -96,48 +103,96 @@ fn run_seed(seed: u64) {
                     outcome: "deliver".into(),
                     ..Default::default()
                 }),
-                1 => Command::Offer(OfferCmd { stage: stage.clone(), session: session.into(), intent: None , pubkey: String::new(), sig: String::new()}),
-                2 => Command::Take(TakeCmd { role: String::new(), stage: stage.clone(), session: session.into(), attempt: 1 , pubkey: String::new(), sig: String::new()}),
+                1 => Command::Offer(OfferCmd {
+                    stage: stage.clone(),
+                    session: session.into(),
+                    intent: None,
+                    pubkey: String::new(),
+                    sig: String::new(),
+                }),
+                2 => Command::Take(TakeCmd {
+                    role: String::new(),
+                    stage: stage.clone(),
+                    session: session.into(),
+                    attempt: 1,
+                    pubkey: String::new(),
+                    sig: String::new(),
+                    workspace: None,
+                }),
                 3 => Command::Commit(CommitCmd {
                     stage: stage.clone(),
                     session: session.into(),
                     attempt: 1,
                     change: change.clone(),
-                pubkey: String::new(), sig: String::new()}),
+                    pubkey: String::new(),
+                    sig: String::new(),
+                }),
                 4 => Command::HandIn(HandInCmd {
                     stage: stage.clone(),
                     session: session.into(),
                     attempt: 1,
                     changes: vec![engine.mint_proven(change.clone())],
-                pubkey: String::new(), sig: String::new()}),
-                5 => Command::Accept(AcceptCmd { stage: stage.clone(), session: "judge-1".into(), pubkey: String::new(), sig: String::new() , sealed: Vec::new()}),
-                6 => Command::Merge(MergeCmd { stage: stage.clone(), commit: format!("merge-{stage}") }),
-                _ => Command::Archive(ArchiveCmd { stage: stage.clone() }),
+                    pubkey: String::new(),
+                    sig: String::new(),
+                }),
+                5 => Command::Accept(AcceptCmd {
+                    stage: stage.clone(),
+                    session: "judge-1".into(),
+                    pubkey: String::new(),
+                    sig: String::new(),
+                    sealed: Vec::new(),
+                }),
+                6 => Command::Merge(MergeCmd {
+                    stage: stage.clone(),
+                    commit: format!("merge-{stage}"),
+                }),
+                _ => Command::Archive(ArchiveCmd {
+                    stage: stage.clone(),
+                }),
             };
             if phase == 5 {
                 apply_command_signature(&[5u8; 32], cid, "900", &mut command);
             }
-            engine.send(job("900", cid, command)).expect("send accepted")
+            engine
+                .send(job("900", cid, command))
+                .expect("send accepted")
         };
 
         let oracle_reply = issue(&mut oracle, phase[idx], &cid);
         let crash_reply = issue(&mut crash, phase[idx], &cid);
-        assert_eq!(crash_reply, oracle_reply, "reply divergence seed={seed} step={command_seq} stage={stage}");
-        assert!(oracle_reply.is_none(), "legal pipeline steps never refuse: {oracle_reply:?}");
+        assert_eq!(
+            crash_reply, oracle_reply,
+            "reply divergence seed={seed} step={command_seq} stage={stage}"
+        );
+        assert!(
+            oracle_reply.is_none(),
+            "legal pipeline steps never refuse: {oracle_reply:?}"
+        );
         phase[idx] += 1;
     }
 
-    assert!(phase.iter().all(|p| *p >= 8), "seed {seed} drove every stage to archived");
+    assert!(
+        phase.iter().all(|p| *p >= 8),
+        "seed {seed} drove every stage to archived"
+    );
     assert_boards_agree(&mut oracle, &mut crash, "final");
-    let verified = crash.verify_replay("900").expect("crash engine replay verifies");
-    assert!(verified.is_none(), "crash engine replays cleanly: {verified:?}");
+    let verified = crash
+        .verify_replay("900")
+        .expect("crash engine replay verifies");
+    assert!(
+        verified.is_none(),
+        "crash engine replays cleanly: {verified:?}"
+    );
     let _ = crash.close();
     let _ = oracle.close();
 }
 
 #[test]
 fn seeded_crash_enumeration_matches_oracle() {
-    let extra: usize = std::env::var("WS_DST_SEEDS").ok().and_then(|v| v.parse().ok()).unwrap_or(3);
+    let extra: usize = std::env::var("WS_DST_SEEDS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(3);
     let mut seeds = vec![1u64, 42, 0x5eed];
     for i in 3..extra {
         seeds.push(0xd57_0000 + i as u64 * 7919);

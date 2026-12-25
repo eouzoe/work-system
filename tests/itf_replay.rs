@@ -1,26 +1,32 @@
-
 use std::path::PathBuf;
 
 use serde_json::Value;
-use work_system_rust::transitions::{legal_from, TaskState};
+use work_system_rust::transitions::{TaskState, legal_from};
 
 fn fixture_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/itf")
 }
 
 fn load_json(path: &PathBuf) -> Value {
-    let text = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
+    let text =
+        std::fs::read_to_string(path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
     serde_json::from_str(&text).unwrap_or_else(|e| panic!("parse {}: {e}", path.display()))
 }
 
 fn manifest_traces(spec_suffix: &str) -> Vec<Value> {
     let manifest = load_json(&fixture_dir().join("manifest.json"));
-    let traces = manifest["traces"].as_array().expect("manifest traces list").clone();
+    let traces = manifest["traces"]
+        .as_array()
+        .expect("manifest traces list")
+        .clone();
     let filtered: Vec<Value> = traces
         .into_iter()
         .filter(|t| t["spec"].as_str().is_some_and(|s| s.ends_with(spec_suffix)))
         .collect();
-    assert!(!filtered.is_empty(), "manifest has no traces for {spec_suffix}");
+    assert!(
+        !filtered.is_empty(),
+        "manifest has no traces for {spec_suffix}"
+    );
     filtered
 }
 
@@ -32,7 +38,9 @@ fn as_i64(value: &Value) -> i64 {
 }
 
 fn as_str<'a>(value: &'a Value, ctx: &str) -> &'a str {
-    value.as_str().unwrap_or_else(|| panic!("expected string at {ctx}: {value}"))
+    value
+        .as_str()
+        .unwrap_or_else(|| panic!("expected string at {ctx}: {value}"))
 }
 
 #[test]
@@ -48,7 +56,9 @@ fn stepflow_traces_follow_transition_table() {
         );
         let mut running: Option<TaskState> = Some(TaskState::Ready);
         for (index, frame) in states.iter().enumerate().skip(1) {
-            let prev_history = states[index - 1]["history"].as_array().expect("prev history");
+            let prev_history = states[index - 1]["history"]
+                .as_array()
+                .expect("prev history");
             let history = frame["history"].as_array().expect("history");
             assert!(
                 history.len() >= prev_history.len()
@@ -60,30 +70,52 @@ fn stepflow_traces_follow_transition_table() {
                 let ctx = format!("{file} step {index} event {kind}");
                 match kind {
                     "Offered" => {
-                        assert!(legal_from("OfferStage").contains(&running.expect(&ctx)), "{ctx}: OfferStage not legal");
+                        assert!(
+                            legal_from("OfferStage").contains(&running.expect(&ctx)),
+                            "{ctx}: OfferStage not legal"
+                        );
                         running = Some(TaskState::Offered);
                     }
                     "Taken" => {
-                        assert!(legal_from("TakeStage").contains(&running.expect(&ctx)), "{ctx}: TakeStage not legal");
+                        assert!(
+                            legal_from("TakeStage").contains(&running.expect(&ctx)),
+                            "{ctx}: TakeStage not legal"
+                        );
                         running = Some(TaskState::Taken);
                     }
                     "ProofPassed" | "ProofFailed" | "ProofTimedOut" | "Committed" => {
-                        assert_eq!(running, Some(TaskState::Taken), "{ctx}: proof outcome outside taken");
+                        assert_eq!(
+                            running,
+                            Some(TaskState::Taken),
+                            "{ctx}: proof outcome outside taken"
+                        );
                     }
                     "HandedIn" => {
-                        assert!(legal_from("HandIn").contains(&running.expect(&ctx)), "{ctx}: HandIn not legal");
+                        assert!(
+                            legal_from("HandIn").contains(&running.expect(&ctx)),
+                            "{ctx}: HandIn not legal"
+                        );
                         running = Some(TaskState::HandedIn);
                     }
                     "Accepted" => {
-                        assert!(legal_from("AcceptStage").contains(&running.expect(&ctx)), "{ctx}: AcceptStage not legal");
+                        assert!(
+                            legal_from("AcceptStage").contains(&running.expect(&ctx)),
+                            "{ctx}: AcceptStage not legal"
+                        );
                         running = Some(TaskState::Merging);
                     }
                     "Archived" => {
-                        assert!(legal_from("ArchiveStage").contains(&running.expect(&ctx)), "{ctx}: ArchiveStage not legal");
+                        assert!(
+                            legal_from("ArchiveStage").contains(&running.expect(&ctx)),
+                            "{ctx}: ArchiveStage not legal"
+                        );
                         running = Some(TaskState::Archived);
                     }
                     "Rejected" => {
-                        assert!(legal_from("RejectStage").contains(&running.expect(&ctx)), "{ctx}: RejectStage not legal");
+                        assert!(
+                            legal_from("RejectStage").contains(&running.expect(&ctx)),
+                            "{ctx}: RejectStage not legal"
+                        );
                         assert!(
                             legal_from("RejectStage") == [TaskState::HandedIn],
                             "{ctx}: RejectStage successors are ready/escalated by give_back, from-set is handed_in"
@@ -158,7 +190,13 @@ fn canon_bytes(seq: i64, payload: &Value, prev: &[i64]) -> Vec<i64> {
     out
 }
 
-fn expected_bytes(index: usize, payloads: &[Value], versions: &[i64], epochs: &[i64], stored: &[Vec<i64>]) -> Vec<i64> {
+fn expected_bytes(
+    index: usize,
+    payloads: &[Value],
+    versions: &[i64],
+    epochs: &[i64],
+    stored: &[Vec<i64>],
+) -> Vec<i64> {
     let prev: &[i64] = if index == 0 { &[] } else { &stored[index - 1] };
     if versions[index] >= 3 {
         let mut out = vec![1000 + epochs[index]];
@@ -198,13 +236,29 @@ fn eventchain_traces_recompute_chain() {
         for (index, frame) in states.iter().enumerate() {
             let ctx = format!("{file} step {index}");
             let payloads = frame["payloads"].as_array().expect("payloads");
-            let versions: Vec<i64> = frame["versions"].as_array().expect("versions").iter().map(as_i64).collect();
-            let epochs: Vec<i64> = frame["epochs"].as_array().expect("epochs").iter().map(as_i64).collect();
+            let versions: Vec<i64> = frame["versions"]
+                .as_array()
+                .expect("versions")
+                .iter()
+                .map(as_i64)
+                .collect();
+            let epochs: Vec<i64> = frame["epochs"]
+                .as_array()
+                .expect("epochs")
+                .iter()
+                .map(as_i64)
+                .collect();
             let stored: Vec<Vec<i64>> = frame["stored"]
                 .as_array()
                 .expect("stored")
                 .iter()
-                .map(|row| row.as_array().expect("stored row").iter().map(as_i64).collect())
+                .map(|row| {
+                    row.as_array()
+                        .expect("stored row")
+                        .iter()
+                        .map(as_i64)
+                        .collect()
+                })
                 .collect();
             assert_eq!(versions.len(), payloads.len(), "{ctx}: versions length");
             assert_eq!(epochs.len(), payloads.len(), "{ctx}: epochs length");
@@ -213,7 +267,10 @@ fn eventchain_traces_recompute_chain() {
                 let order = as_str(&p["order"], "payload order");
                 let stage = as_str(&p["stage"], "payload stage");
                 let kind = as_str(&p["kind"], "payload kind");
-                assert!(matches!(order, "133" | "100"), "{ctx} payload {j}: order {order} outside spec domain");
+                assert!(
+                    matches!(order, "133" | "100"),
+                    "{ctx} payload {j}: order {order} outside spec domain"
+                );
                 assert!(
                     matches!(stage, "cmdlayer" | "design" | "tech"),
                     "{ctx} payload {j}: stage {stage} outside spec domain"
@@ -222,7 +279,11 @@ fn eventchain_traces_recompute_chain() {
                     matches!(kind, "Take" | "HandIn" | "Plan"),
                     "{ctx} payload {j}: kind {kind} outside spec domain"
                 );
-                assert!(matches!(versions[j], 2 | 3), "{ctx} payload {j}: version {}", versions[j]);
+                assert!(
+                    matches!(versions[j], 2 | 3),
+                    "{ctx} payload {j}: version {}",
+                    versions[j]
+                );
             }
             if payloads.len() == prev_payload_len + 1 {
                 let kind = as_str(&payloads[payloads.len() - 1]["kind"], "appended kind");
@@ -246,7 +307,10 @@ fn eventchain_traces_recompute_chain() {
             let tamper_kind = frame["tamperKind"].as_str().expect("tamperKind");
             let tamper_index = as_i64(&frame["tamperIndex"]);
             if !tampered {
-                assert!(mismatches.is_empty(), "{ctx}: clean chain mismatches at {mismatches:?}");
+                assert!(
+                    mismatches.is_empty(),
+                    "{ctx}: clean chain mismatches at {mismatches:?}"
+                );
             } else {
                 match tamper_kind {
                     "payload" | "hash" | "epoch" => {
@@ -257,22 +321,41 @@ fn eventchain_traces_recompute_chain() {
                         );
                     }
                     "checkpoint" => {
-                        assert!(mismatches.is_empty(), "{ctx}: checkpoint tamper must leave the chain clean");
+                        assert!(
+                            mismatches.is_empty(),
+                            "{ctx}: checkpoint tamper must leave the chain clean"
+                        );
                     }
                     other => panic!("{ctx}: unknown tamperKind {other}"),
                 }
             }
             if frame["verifyOk"].as_bool().expect("verifyOk flag") {
-                assert!(mismatches.is_empty(), "{ctx}: verifyOk with chain mismatches {mismatches:?}");
+                assert!(
+                    mismatches.is_empty(),
+                    "{ctx}: verifyOk with chain mismatches {mismatches:?}"
+                );
                 let anchor = as_i64(&frame["anchorEpoch"]);
                 assert!(
-                    versions.iter().zip(&epochs).all(|(&v, &e)| v < 3 || in_ring(anchor, e)),
+                    versions
+                        .iter()
+                        .zip(&epochs)
+                        .all(|(&v, &e)| v < 3 || in_ring(anchor, e)),
                     "{ctx}: verifyOk with out-of-ring epoch"
                 );
                 let cp_seq = as_i64(&frame["checkpointSeq"]);
                 if cp_seq > 0 {
-                    let cp_tip: Vec<i64> = frame["checkpointTip"].as_array().expect("tip").iter().map(as_i64).collect();
-                    let cp_fold: Vec<i64> = frame["checkpointFold"].as_array().expect("fold").iter().map(as_i64).collect();
+                    let cp_tip: Vec<i64> = frame["checkpointTip"]
+                        .as_array()
+                        .expect("tip")
+                        .iter()
+                        .map(as_i64)
+                        .collect();
+                    let cp_fold: Vec<i64> = frame["checkpointFold"]
+                        .as_array()
+                        .expect("fold")
+                        .iter()
+                        .map(as_i64)
+                        .collect();
                     let seq_usize = cp_seq as usize;
                     assert!(
                         seq_usize <= payloads.len()
@@ -287,6 +370,17 @@ fn eventchain_traces_recompute_chain() {
 }
 
 const TRANSITIONS_KNOWN: &[&str] = &[
-    "OfferStage", "TakeStage", "CommitChange", "HandIn", "AcceptStage", "MergeStage", "ArchiveStage", "RejectStage",
-    "FailMerge", "RepairStage", "ReleaseStage", "ExpireStage", "RetractStage",
+    "OfferStage",
+    "TakeStage",
+    "CommitChange",
+    "HandIn",
+    "AcceptStage",
+    "MergeStage",
+    "ArchiveStage",
+    "RejectStage",
+    "FailMerge",
+    "RepairStage",
+    "ReleaseStage",
+    "ExpireStage",
+    "RetractStage",
 ];

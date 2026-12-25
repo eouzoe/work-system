@@ -17,7 +17,10 @@ fn binary_path() -> PathBuf {
         return PathBuf::from(p);
     }
     let manifest_cand = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/debug/work-system-rust");
-    assert!(manifest_cand.is_file(), "product binary not found at {manifest_cand:?}");
+    assert!(
+        manifest_cand.is_file(),
+        "product binary not found at {manifest_cand:?}"
+    );
     manifest_cand
 }
 
@@ -68,7 +71,12 @@ impl Mcp {
             .expect("spawn product binary");
         let stdin = child.stdin.take().expect("stdin");
         let stdout = BufReader::new(child.stdout.take().expect("stdout"));
-        let mut mcp = Mcp { child, stdin, stdout, next_id: 0 };
+        let mut mcp = Mcp {
+            child,
+            stdin,
+            stdout,
+            next_id: 0,
+        };
         let init = mcp.rpc(
             "initialize",
             json!({
@@ -100,7 +108,8 @@ impl Mcp {
             line.clear();
             let read = self.stdout.read_line(&mut line).expect("read rpc response");
             assert!(read > 0, "server closed stdout waiting for id {id}");
-            let value: serde_json::Value = serde_json::from_str(line.trim()).expect("response is json");
+            let value: serde_json::Value =
+                serde_json::from_str(line.trim()).expect("response is json");
             if value.get("id").and_then(|v| v.as_i64()) == Some(id) {
                 return value;
             }
@@ -113,9 +122,18 @@ impl Mcp {
 
     fn call_text(&mut self, name: &str, arguments: serde_json::Value) -> String {
         let response = self.call(name, arguments);
-        let result = response.get("result").unwrap_or_else(|| panic!("{name} answered: {response}"));
-        assert_ne!(result.get("isError"), Some(&serde_json::Value::Bool(true)), "{name} isError: {response}");
-        result["content"][0]["text"].as_str().expect("text content").to_string()
+        let result = response
+            .get("result")
+            .unwrap_or_else(|| panic!("{name} answered: {response}"));
+        assert_ne!(
+            result.get("isError"),
+            Some(&serde_json::Value::Bool(true)),
+            "{name} isError: {response}"
+        );
+        result["content"][0]["text"]
+            .as_str()
+            .expect("text content")
+            .to_string()
     }
 
     fn status(&mut self, order: &str) -> String {
@@ -133,7 +151,13 @@ impl Mcp {
             .unwrap_or_else(|| panic!("observe has seq: {text}"))
     }
 
-    fn wait_for_stage_state(&mut self, order: &str, stage: &str, expected: &str, timeout: Duration) -> String {
+    fn wait_for_stage_state(
+        &mut self,
+        order: &str,
+        stage: &str,
+        expected: &str,
+        timeout: Duration,
+    ) -> String {
         let deadline = Instant::now() + timeout;
         loop {
             let status = self.status(order);
@@ -142,13 +166,20 @@ impl Mcp {
             }
             if Instant::now() >= deadline {
                 let observe = self.observe_text(order);
-                panic!("timed out waiting for {order}:{stage} {expected}; last status: {status}; observe: {observe}");
+                panic!(
+                    "timed out waiting for {order}:{stage} {expected}; last status: {status}; observe: {observe}"
+                );
             }
             std::thread::sleep(Duration::from_millis(10));
         }
     }
 
-    fn wait_for_observe_contains(&mut self, order: &str, needle: &str, timeout: Duration) -> String {
+    fn wait_for_observe_contains(
+        &mut self,
+        order: &str,
+        needle: &str,
+        timeout: Duration,
+    ) -> String {
         let deadline = Instant::now() + timeout;
         loop {
             let text = self.observe_text(order);
@@ -353,7 +384,9 @@ fn model_step(state: StageState, action: Action) -> (ExpectedOutcome, StageState
 
 fn assert_outcome(outcome: &ExpectedOutcome, response: &str, context: &str) {
     match outcome {
-        ExpectedOutcome::Ok => assert_eq!(response, "ok", "{context}: expected ok, got {response:?}"),
+        ExpectedOutcome::Ok => {
+            assert_eq!(response, "ok", "{context}: expected ok, got {response:?}")
+        }
         ExpectedOutcome::Taken => {
             assert!(
                 response.starts_with("taken attempt=") && response.contains(" meta="),
@@ -361,13 +394,22 @@ fn assert_outcome(outcome: &ExpectedOutcome, response: &str, context: &str) {
             );
         }
         ExpectedOutcome::Proved => {
-            assert!(response.contains("背景"), "{context}: expected background prove start, got {response:?}");
+            assert!(
+                response.contains("背景"),
+                "{context}: expected background prove start, got {response:?}"
+            );
         }
         ExpectedOutcome::Refused(keywords) => {
             assert!(!response.is_empty(), "{context}: empty refusal");
             assert_ne!(response, "ok", "{context}: expected refusal, got ok");
-            assert!(!response.starts_with("taken"), "{context}: expected refusal, got {response:?}");
-            assert!(!response.contains("背景"), "{context}: expected refusal, got {response:?}");
+            assert!(
+                !response.starts_with("taken"),
+                "{context}: expected refusal, got {response:?}"
+            );
+            assert!(
+                !response.contains("背景"),
+                "{context}: expected refusal, got {response:?}"
+            );
             assert!(
                 keywords.iter().any(|kw| response.contains(kw)),
                 "{context}: expected refusal containing one of {keywords:?}, got {response:?}"
@@ -379,42 +421,83 @@ fn assert_outcome(outcome: &ExpectedOutcome, response: &str, context: &str) {
 fn assert_status_state(mcp: &mut Mcp, order: &str, stage: &str, expected: &str) {
     let status = mcp.status(order);
     let actual = status_stage_state(&status, stage);
-    assert_eq!(actual.as_deref(), Some(expected), "expected {order}:{stage} {expected}; status: {status}");
+    assert_eq!(
+        actual.as_deref(),
+        Some(expected),
+        "expected {order}:{stage} {expected}; status: {status}"
+    );
 }
 
 fn run_action(mcp: &mut Mcp, order: &str, stage: &str, action: Action) -> String {
     match action {
         Action::Plan => mcp.call_text(
             "work_plan",
-            plan_args(order, stage, Vec::new(), Vec::new(), "true", "deliverable.txt"),
+            plan_args(
+                order,
+                stage,
+                Vec::new(),
+                Vec::new(),
+                "true",
+                "deliverable.txt",
+            ),
         ),
-        Action::Offer => mcp.call_text("work_offer", json!({"order": order, "stage": stage, "session": "worker"})),
-        Action::Take => mcp.call_text("work_take", json!({"order": order, "stage": stage, "session": "worker"})),
+        Action::Offer => mcp.call_text(
+            "work_offer",
+            json!({"order": order, "stage": stage, "session": "worker"}),
+        ),
+        Action::Take => mcp.call_text(
+            "work_take",
+            json!({"order": order, "stage": stage, "session": "worker"}),
+        ),
         Action::Release => mcp.call_text(
             "work_release",
             json!({"order": order, "stage": stage, "session": "worker", "reason": "退回重做"}),
         ),
         Action::MarkDone => mcp.call_text("work_done", json!({"order": order, "stage": stage})),
         Action::Prove => mcp.call_text("work_prove", json!({"order": order, "stage": stage})),
-        Action::Accept => mcp.call_text("work_accept", json!({"order": order, "stage": stage, "session": "verifier"})),
-        Action::Archive => mcp.call_text("work_archive", json!({"order": order, "stage": stage, "session": "verifier"})),
-        Action::Settle => mcp.call_text("work_settle", json!({"order": order, "stage": stage, "session": "verifier"})),
+        Action::Accept => mcp.call_text(
+            "work_accept",
+            json!({"order": order, "stage": stage, "session": "verifier"}),
+        ),
+        Action::Archive => mcp.call_text(
+            "work_archive",
+            json!({"order": order, "stage": stage, "session": "verifier"}),
+        ),
+        Action::Settle => mcp.call_text(
+            "work_settle",
+            json!({"order": order, "stage": stage, "session": "verifier"}),
+        ),
         Action::Retract => mcp.call_text("work_retract", json!({"order": order, "stage": stage})),
     }
 }
 
 fn offer_take_worker(mcp: &mut Mcp, order: &str, stage: &str) {
-    let offered = mcp.call_text("work_offer", json!({"order": order, "stage": stage, "session": "worker"}));
+    let offered = mcp.call_text(
+        "work_offer",
+        json!({"order": order, "stage": stage, "session": "worker"}),
+    );
     assert_eq!(offered, "ok", "offer {order}:{stage}");
-    let taken = mcp.call_text("work_take", json!({"order": order, "stage": stage, "session": "worker"}));
-    assert!(taken.starts_with("taken attempt="), "take {order}:{stage}: {taken}");
+    let taken = mcp.call_text(
+        "work_take",
+        json!({"order": order, "stage": stage, "session": "worker"}),
+    );
+    assert!(
+        taken.starts_with("taken attempt="),
+        "take {order}:{stage}: {taken}"
+    );
 }
 
 fn prove_and_wait_handed_in(mcp: &mut Mcp, order: &str, stage: &str) {
     let proving = mcp.call_text("work_prove", json!({"order": order, "stage": stage}));
-    assert!(proving.contains("背景"), "prove start {order}:{stage}: {proving}");
+    assert!(
+        proving.contains("背景"),
+        "prove start {order}:{stage}: {proving}"
+    );
     let status = mcp.wait_for_stage_state(order, stage, "handed_in", PROVE_TIMEOUT);
-    assert!(status.contains("handed_in"), "prove handed in {order}:{stage}: {status}");
+    assert!(
+        status.contains("handed_in"),
+        "prove handed in {order}:{stage}: {status}"
+    );
 }
 
 fn prepare_state(mcp: &mut Mcp, order: &str, stage: &str, state: StageState) {
@@ -423,12 +506,26 @@ fn prepare_state(mcp: &mut Mcp, order: &str, stage: &str, state: StageState) {
         StageState::Blocked => {
             let dep_plan = mcp.call_text(
                 "work_plan",
-                plan_args(order, "dep", Vec::new(), Vec::new(), "true", "deliverable.txt"),
+                plan_args(
+                    order,
+                    "dep",
+                    Vec::new(),
+                    Vec::new(),
+                    "true",
+                    "deliverable.txt",
+                ),
             );
             assert_eq!(dep_plan, "ok", "prepare blocked dep {order}");
             let blocked_plan = mcp.call_text(
                 "work_plan",
-                plan_args(order, stage, vec!["dep".to_string()], Vec::new(), "true", "deliverable.txt"),
+                plan_args(
+                    order,
+                    stage,
+                    vec!["dep".to_string()],
+                    Vec::new(),
+                    "true",
+                    "deliverable.txt",
+                ),
             );
             assert_eq!(blocked_plan, "ok", "prepare blocked stage {order}");
         }
@@ -437,9 +534,15 @@ fn prepare_state(mcp: &mut Mcp, order: &str, stage: &str, state: StageState) {
             assert_eq!(planned, "ok", "prepare done verdict plan {order}:{stage}");
             offer_take_worker(mcp, order, stage);
             prove_and_wait_handed_in(mcp, order, stage);
-            let accepted = mcp.call_text("work_accept", json!({"order": order, "stage": stage, "session": "verifier"}));
+            let accepted = mcp.call_text(
+                "work_accept",
+                json!({"order": order, "stage": stage, "session": "verifier"}),
+            );
             assert_eq!(accepted, "ok", "prepare done accept {order}:{stage}");
-            let archived_try = mcp.call_text("work_archive", json!({"order": order, "stage": stage, "session": "verifier"}));
+            let archived_try = mcp.call_text(
+                "work_archive",
+                json!({"order": order, "stage": stage, "session": "verifier"}),
+            );
             assert!(
                 archived_try.contains("缺回饋宣告"),
                 "prepare done archive refusal {order}:{stage}: {archived_try}"
@@ -449,19 +552,35 @@ fn prepare_state(mcp: &mut Mcp, order: &str, stage: &str, state: StageState) {
         _ => {
             let planned = mcp.call_text(
                 "work_plan",
-                plan_args(order, stage, Vec::new(), Vec::new(), "true", "deliverable.txt"),
+                plan_args(
+                    order,
+                    stage,
+                    Vec::new(),
+                    Vec::new(),
+                    "true",
+                    "deliverable.txt",
+                ),
             );
             assert_eq!(planned, "ok", "prepare plan {order}:{stage}");
             if state == StageState::Ready {
                 return;
             }
-            let offered = mcp.call_text("work_offer", json!({"order": order, "stage": stage, "session": "worker"}));
+            let offered = mcp.call_text(
+                "work_offer",
+                json!({"order": order, "stage": stage, "session": "worker"}),
+            );
             assert_eq!(offered, "ok", "prepare offer {order}:{stage}");
             if state == StageState::Offered {
                 return;
             }
-            let taken = mcp.call_text("work_take", json!({"order": order, "stage": stage, "session": "worker"}));
-            assert!(taken.starts_with("taken attempt="), "prepare take {order}:{stage}: {taken}");
+            let taken = mcp.call_text(
+                "work_take",
+                json!({"order": order, "stage": stage, "session": "worker"}),
+            );
+            assert!(
+                taken.starts_with("taken attempt="),
+                "prepare take {order}:{stage}: {taken}"
+            );
             if state == StageState::Taken {
                 return;
             }
@@ -469,12 +588,18 @@ fn prepare_state(mcp: &mut Mcp, order: &str, stage: &str, state: StageState) {
             if state == StageState::HandedIn {
                 return;
             }
-            let accepted = mcp.call_text("work_accept", json!({"order": order, "stage": stage, "session": "verifier"}));
+            let accepted = mcp.call_text(
+                "work_accept",
+                json!({"order": order, "stage": stage, "session": "verifier"}),
+            );
             assert_eq!(accepted, "ok", "prepare accept {order}:{stage}");
             if state == StageState::Merging {
                 return;
             }
-            let archived = mcp.call_text("work_archive", json!({"order": order, "stage": stage, "session": "verifier"}));
+            let archived = mcp.call_text(
+                "work_archive",
+                json!({"order": order, "stage": stage, "session": "verifier"}),
+            );
             assert_eq!(archived, "ok", "prepare archive {order}:{stage}");
             if state == StageState::Archived {
                 return;
@@ -488,17 +613,37 @@ fn warm_sessions(mcp: &mut Mcp) {
     let order = "warmup";
     let planned = mcp.call_text(
         "work_plan",
-        plan_args(order, "warm", Vec::new(), Vec::new(), "true", "deliverable.txt"),
+        plan_args(
+            order,
+            "warm",
+            Vec::new(),
+            Vec::new(),
+            "true",
+            "deliverable.txt",
+        ),
     );
     assert_eq!(planned, "ok", "warmup plan");
-    let offered = mcp.call_text("work_offer", json!({"order": order, "stage": "warm", "session": "worker"}));
+    let offered = mcp.call_text(
+        "work_offer",
+        json!({"order": order, "stage": "warm", "session": "worker"}),
+    );
     assert_eq!(offered, "ok", "warmup offer");
-    let taken = mcp.call_text("work_take", json!({"order": order, "stage": "warm", "session": "worker"}));
+    let taken = mcp.call_text(
+        "work_take",
+        json!({"order": order, "stage": "warm", "session": "worker"}),
+    );
     assert!(taken.starts_with("taken attempt="), "warmup take: {taken}");
-    let settled = mcp.call_text("work_settle", json!({"order": order, "stage": "warm", "session": "verifier"}));
+    let settled = mcp.call_text(
+        "work_settle",
+        json!({"order": order, "stage": "warm", "session": "verifier"}),
+    );
     assert_eq!(settled, "ok", "warmup settle");
     let status = mcp.status(order);
-    assert_eq!(status_stage_state(&status, "warm").as_deref(), Some("archived"), "warmup archived: {status}");
+    assert_eq!(
+        status_stage_state(&status, "warm").as_deref(),
+        Some("archived"),
+        "warmup archived: {status}"
+    );
 }
 
 fn run_matrix_states(states: &[StageState]) {
@@ -513,7 +658,10 @@ fn run_matrix_states(states: &[StageState]) {
     for &state in states {
         if state == StageState::Archived {
             let checkpointed = mcp.call_text("work_checkpoint", json!({}));
-            assert_eq!(checkpointed, "ok", "matrix checkpoint before archived state");
+            assert_eq!(
+                checkpointed, "ok",
+                "matrix checkpoint before archived state"
+            );
         }
         for action in ALL_ACTIONS {
             let order = format!("m-{}-{}", state.name(), action.name());
@@ -521,15 +669,26 @@ fn run_matrix_states(states: &[StageState]) {
             prepare_state(&mut mcp, &order, "st", state);
             let before_status = mcp.status(&order);
             let before_state = status_stage_state(&before_status, "st");
-            let expected_initial = if state == StageState::Absent { None } else { Some(state.name()) };
-            assert_eq!(before_state.as_deref(), expected_initial, "{context}: initial state; status: {before_status}");
+            let expected_initial = if state == StageState::Absent {
+                None
+            } else {
+                Some(state.name())
+            };
+            assert_eq!(
+                before_state.as_deref(),
+                expected_initial,
+                "{context}: initial state; status: {before_status}"
+            );
             let before_line = status_stage_line(&before_status, "st");
             let response = run_action(&mut mcp, &order, "st", action);
             let (outcome, next_state) = model_step(state, action);
             assert_outcome(&outcome, &response, &context);
             if matches!(outcome, ExpectedOutcome::Proved) {
                 let status = mcp.wait_for_stage_state(&order, "st", "handed_in", PROVE_TIMEOUT);
-                assert!(status.contains("handed_in"), "{context}: handed in: {status}");
+                assert!(
+                    status.contains("handed_in"),
+                    "{context}: handed in: {status}"
+                );
             }
             let after_status = mcp.status(&order);
             if matches!(outcome, ExpectedOutcome::Refused(_)) {
@@ -540,13 +699,27 @@ fn run_matrix_states(states: &[StageState]) {
                 );
             }
             let after_state = status_stage_state(&after_status, "st");
-            let expected_final = if next_state == StageState::Absent { None } else { Some(next_state.name()) };
-            assert_eq!(after_state.as_deref(), expected_final, "{context}: final state; status: {after_status}");
-            assert!(!response.contains("panicked"), "{context}: server panic text: {response}");
+            let expected_final = if next_state == StageState::Absent {
+                None
+            } else {
+                Some(next_state.name())
+            };
+            assert_eq!(
+                after_state.as_deref(),
+                expected_final,
+                "{context}: final state; status: {after_status}"
+            );
+            assert!(
+                !response.contains("panicked"),
+                "{context}: server panic text: {response}"
+            );
         }
     }
     let alive = mcp.rpc("tools/list", json!({}));
-    assert!(alive.get("result").is_some(), "server still answers tools/list after matrix: {alive}");
+    assert!(
+        alive.get("result").is_some(),
+        "server still answers tools/list after matrix: {alive}"
+    );
 }
 
 #[test]
@@ -580,33 +753,62 @@ fn run_sequence_case(mcp: &mut Mcp, index: &mut usize, actions: &[Action]) {
     *index += 1;
     let planned = mcp.call_text(
         "work_plan",
-        plan_args(&order, "st", Vec::new(), Vec::new(), "true", "deliverable.txt"),
+        plan_args(
+            &order,
+            "st",
+            Vec::new(),
+            Vec::new(),
+            "true",
+            "deliverable.txt",
+        ),
     );
     assert_eq!(planned, "ok", "sequence {order} plan");
     let status = mcp.status(&order);
-    assert_eq!(status_stage_state(&status, "st").as_deref(), Some("ready"), "sequence {order} initial ready: {status}");
+    assert_eq!(
+        status_stage_state(&status, "st").as_deref(),
+        Some("ready"),
+        "sequence {order} initial ready: {status}"
+    );
     let mut state = StageState::Ready;
     for (step_index, action) in actions.iter().copied().enumerate() {
         let (expected, next_state) = model_step(state, action);
-        let context = format!("{order} step {step_index} {} --{}-->", state.name(), action.name());
+        let context = format!(
+            "{order} step {step_index} {} --{}-->",
+            state.name(),
+            action.name()
+        );
         let response = run_action(mcp, &order, "st", action);
         assert_outcome(&expected, &response, &context);
         if matches!(expected, ExpectedOutcome::Proved) {
             let handed = mcp.wait_for_stage_state(&order, "st", "handed_in", PROVE_TIMEOUT);
-            assert!(handed.contains("handed_in"), "{context}: handed in: {handed}");
+            assert!(
+                handed.contains("handed_in"),
+                "{context}: handed in: {handed}"
+            );
         }
         state = next_state;
         let status = mcp.status(&order);
         let actual = status_stage_state(&status, "st");
         if state == StageState::Absent {
-            assert_eq!(actual, None, "{context}: expected stage absent; status: {status}");
+            assert_eq!(
+                actual, None,
+                "{context}: expected stage absent; status: {status}"
+            );
         } else {
-            assert_eq!(actual.as_deref(), Some(state.name()), "{context}: expected {}; status: {status}", state.name());
+            assert_eq!(
+                actual.as_deref(),
+                Some(state.name()),
+                "{context}: expected {}; status: {status}",
+                state.name()
+            );
         }
     }
     let last = *actions.last().expect("sequence has at least one action");
     let (replay_expected, replay_next) = model_step(state, last);
-    assert_eq!(replay_next, state, "{order}: resend of last action must not advance model state");
+    assert_eq!(
+        replay_next, state,
+        "{order}: resend of last action must not advance model state"
+    );
     let seq_before = mcp.observe_seq(&order);
     let replay_response = run_action(mcp, &order, "st", last);
     let replay_context = format!("{order} resend {} at {}", last.name(), state.name());
@@ -614,7 +816,10 @@ fn run_sequence_case(mcp: &mut Mcp, index: &mut usize, actions: &[Action]) {
     let status_after = mcp.status(&order);
     let actual_after = status_stage_state(&status_after, "st");
     if state == StageState::Absent {
-        assert_eq!(actual_after, None, "{replay_context}: resend must keep stage absent; status: {status_after}");
+        assert_eq!(
+            actual_after, None,
+            "{replay_context}: resend must keep stage absent; status: {status_after}"
+        );
     } else {
         assert_eq!(
             actual_after.as_deref(),
@@ -622,7 +827,11 @@ fn run_sequence_case(mcp: &mut Mcp, index: &mut usize, actions: &[Action]) {
             "{replay_context}: resend must not change state; status: {status_after}"
         );
     }
-    assert_eq!(mcp.observe_seq(&order), seq_before, "{replay_context}: resend must not append journal records");
+    assert_eq!(
+        mcp.observe_seq(&order),
+        seq_before,
+        "{replay_context}: resend must not append journal records"
+    );
 }
 
 #[test]
@@ -644,12 +853,21 @@ fn bounded_action_sequences_and_resend_noop() {
         }
     }
     let checkpointed = mcp.call_text("work_checkpoint", json!({}));
-    assert_eq!(checkpointed, "ok", "sequence checkpoint before reachable walks");
+    assert_eq!(
+        checkpointed, "ok",
+        "sequence checkpoint before reachable walks"
+    );
     let reachable_sequences: &[&[Action]] = &[
         &[Action::Offer, Action::Release],
         &[Action::Offer, Action::Take, Action::Release],
         &[Action::Offer, Action::Take, Action::Prove],
-        &[Action::Offer, Action::Take, Action::Prove, Action::Accept, Action::Archive],
+        &[
+            Action::Offer,
+            Action::Take,
+            Action::Prove,
+            Action::Accept,
+            Action::Archive,
+        ],
         &[Action::Offer, Action::Take, Action::Prove, Action::Archive],
         &[Action::Offer, Action::Take, Action::Prove, Action::Settle],
         &[Action::Offer, Action::Take, Action::Settle],
@@ -672,7 +890,10 @@ fn real_user_journey_plan_to_archived_with_file_condition() {
     let order = "user-task-1";
     let stage = "deliver";
     let deliverable = project.join("deliverable.txt");
-    assert!(!deliverable.exists(), "deliverable absent before work starts");
+    assert!(
+        !deliverable.exists(),
+        "deliverable absent before work starts"
+    );
 
     let classified = mcp.call_text(
         "work_intent_classify",
@@ -703,12 +924,21 @@ fn real_user_journey_plan_to_archived_with_file_condition() {
     assert_eq!(planned, "ok", "plan file condition through MCP");
     assert_status_state(&mut mcp, order, stage, "ready");
 
-    let offered = mcp.call_text("work_offer", json!({"order": order, "stage": stage, "session": "engineer-alice"}));
+    let offered = mcp.call_text(
+        "work_offer",
+        json!({"order": order, "stage": stage, "session": "engineer-alice"}),
+    );
     assert_eq!(offered, "ok", "offer to engineer");
     assert_status_state(&mut mcp, order, stage, "offered");
 
-    let taken = mcp.call_text("work_take", json!({"order": order, "stage": stage, "session": "engineer-alice"}));
-    assert!(taken.starts_with("taken attempt=1 meta="), "take by engineer: {taken}");
+    let taken = mcp.call_text(
+        "work_take",
+        json!({"order": order, "stage": stage, "session": "engineer-alice"}),
+    );
+    assert!(
+        taken.starts_with("taken attempt=1 meta="),
+        "take by engineer: {taken}"
+    );
     let meta_text = taken.split("meta=").nth(1).expect("take meta payload");
     let meta: serde_json::Value = serde_json::from_str(meta_text).expect("take meta is json");
     assert_eq!(meta["order"].as_str(), Some(order));
@@ -717,31 +947,60 @@ fn real_user_journey_plan_to_archived_with_file_condition() {
     assert_eq!(meta["attempt"].as_u64(), Some(1));
     assert_status_state(&mut mcp, order, stage, "taken");
 
-    std::fs::write(&deliverable, "hello from usage simulation\n").expect("engineer writes deliverable");
+    std::fs::write(&deliverable, "hello from usage simulation\n")
+        .expect("engineer writes deliverable");
     assert_eq!(
         std::fs::read_to_string(&deliverable).expect("read deliverable"),
         "hello from usage simulation\n"
     );
 
     let proving = mcp.call_text("work_prove", json!({"order": order, "stage": stage}));
-    assert!(proving.contains("背景"), "prove starts in background: {proving}");
+    assert!(
+        proving.contains("背景"),
+        "prove starts in background: {proving}"
+    );
     let handed = mcp.wait_for_stage_state(order, stage, "handed_in", PROVE_TIMEOUT);
-    assert!(handed.contains("deliver handed_in"), "condition passes real file check: {handed}");
-    assert!(deliverable.is_file(), "deliverable still exists after prove");
+    assert!(
+        handed.contains("deliver handed_in"),
+        "condition passes real file check: {handed}"
+    );
+    assert!(
+        deliverable.is_file(),
+        "deliverable still exists after prove"
+    );
 
-    let self_accept = mcp.call_text("work_accept", json!({"order": order, "stage": stage, "session": "engineer-alice"}));
-    assert!(self_accept.contains("不能自己驗收"), "engineer cannot self-accept: {self_accept}");
+    let self_accept = mcp.call_text(
+        "work_accept",
+        json!({"order": order, "stage": stage, "session": "engineer-alice"}),
+    );
+    assert!(
+        self_accept.contains("不能自己驗收"),
+        "engineer cannot self-accept: {self_accept}"
+    );
     assert_status_state(&mut mcp, order, stage, "handed_in");
 
-    let accepted = mcp.call_text("work_accept", json!({"order": order, "stage": stage, "session": "verifier-bob"}));
+    let accepted = mcp.call_text(
+        "work_accept",
+        json!({"order": order, "stage": stage, "session": "verifier-bob"}),
+    );
     assert_eq!(accepted, "ok", "different verifier accepts");
     assert_status_state(&mut mcp, order, stage, "merging");
 
-    let archived = mcp.call_text("work_archive", json!({"order": order, "stage": stage, "session": "verifier-bob"}));
+    let archived = mcp.call_text(
+        "work_archive",
+        json!({"order": order, "stage": stage, "session": "verifier-bob"}),
+    );
     assert_eq!(archived, "ok", "verifier archives");
     let final_status = mcp.status(order);
-    assert_eq!(status_stage_state(&final_status, stage).as_deref(), Some("archived"), "final board archived: {final_status}");
-    assert!(final_status.contains("deliver archived"), "archived stage visible: {final_status}");
+    assert_eq!(
+        status_stage_state(&final_status, stage).as_deref(),
+        Some("archived"),
+        "final board archived: {final_status}"
+    );
+    assert!(
+        final_status.contains("deliver archived"),
+        "archived stage visible: {final_status}"
+    );
     assert!(deliverable.is_file(), "deliverable remains on disk");
     assert_eq!(
         std::fs::read_to_string(&deliverable).expect("read final deliverable"),
@@ -751,14 +1010,23 @@ fn real_user_journey_plan_to_archived_with_file_condition() {
     let journal_path = engine_dir.join("journal.log");
     let journal = std::fs::read_to_string(&journal_path).expect("journal.log exists");
     assert!(!journal.is_empty(), "journal.log non-empty");
-    assert!(journal.contains(order), "journal holds order records: {journal}");
-    assert!(journal.contains("ArchiveStage"), "journal holds archive command: {journal}");
+    assert!(
+        journal.contains(order),
+        "journal holds order records: {journal}"
+    );
+    assert!(
+        journal.contains("ArchiveStage"),
+        "journal holds archive command: {journal}"
+    );
     let checkpointed = mcp.call_text("work_checkpoint", json!({}));
     assert_eq!(checkpointed, "ok", "checkpoint writes engine snapshot");
     let checkpoint_path = engine_dir.join("checkpoint.json");
     let checkpoint = std::fs::read_to_string(&checkpoint_path).expect("checkpoint.json exists");
     assert!(!checkpoint.is_empty(), "checkpoint.json non-empty");
-    assert!(checkpoint.contains(order), "checkpoint holds archived order: {checkpoint}");
+    assert!(
+        checkpoint.contains(order),
+        "checkpoint holds archived order: {checkpoint}"
+    );
     drop(mcp);
 
     let mut recovered = Mcp::spawn(&engine_dir, &project, &projects_file);
@@ -768,7 +1036,10 @@ fn real_user_journey_plan_to_archived_with_file_condition() {
         Some("archived"),
         "fresh process recovers archived stage: {recovered_status}"
     );
-    assert!(recovered_status.contains("deliver archived"), "recovered archive visible: {recovered_status}");
+    assert!(
+        recovered_status.contains("deliver archived"),
+        "recovered archive visible: {recovered_status}"
+    );
     drop(recovered);
 }
 
@@ -784,14 +1055,24 @@ fn prove_failure_then_fix_recovers_and_unoffered_take_is_refused() {
     let unoffered_order = "user-unoffered";
     let unoffered_plan = mcp.call_text(
         "work_plan",
-        plan_args(unoffered_order, "unoffered", Vec::new(), Vec::new(), "true", "deliverable.txt"),
+        plan_args(
+            unoffered_order,
+            "unoffered",
+            Vec::new(),
+            Vec::new(),
+            "true",
+            "deliverable.txt",
+        ),
     );
     assert_eq!(unoffered_plan, "ok", "plan unoffered order");
     let refused_take = mcp.call_text(
         "work_take",
         json!({"order": unoffered_order, "stage": "unoffered", "session": "rogue-worker"}),
     );
-    assert!(refused_take.contains("不能接"), "take without offer refused: {refused_take}");
+    assert!(
+        refused_take.contains("不能接"),
+        "take without offer refused: {refused_take}"
+    );
     assert_status_state(&mut mcp, unoffered_order, "unoffered", "ready");
 
     let order = "user-fail-recover";
@@ -812,38 +1093,80 @@ fn prove_failure_then_fix_recovers_and_unoffered_take_is_refused() {
     );
     assert_eq!(planned, "ok", "plan recovery order with file condition");
     assert_status_state(&mut mcp, order, stage, "ready");
-    let offered = mcp.call_text("work_offer", json!({"order": order, "stage": stage, "session": "engineer-cat"}));
+    let offered = mcp.call_text(
+        "work_offer",
+        json!({"order": order, "stage": stage, "session": "engineer-cat"}),
+    );
     assert_eq!(offered, "ok", "offer recovery job");
-    let taken = mcp.call_text("work_take", json!({"order": order, "stage": stage, "session": "engineer-cat"}));
-    assert!(taken.starts_with("taken attempt=1 meta="), "take recovery job: {taken}");
+    let taken = mcp.call_text(
+        "work_take",
+        json!({"order": order, "stage": stage, "session": "engineer-cat"}),
+    );
+    assert!(
+        taken.starts_with("taken attempt=1 meta="),
+        "take recovery job: {taken}"
+    );
 
     let first_prove = mcp.call_text("work_prove", json!({"order": order, "stage": stage}));
-    assert!(first_prove.contains("背景"), "first prove starts: {first_prove}");
+    assert!(
+        first_prove.contains("背景"),
+        "first prove starts: {first_prove}"
+    );
     let error_observe = mcp.wait_for_observe_contains(order, "kind=condition", PROVE_TIMEOUT);
-    assert!(error_observe.contains("prove failed"), "failed prove visible through observe: {error_observe}");
-    assert!(error_observe.contains("c-file"), "failed condition named: {error_observe}");
+    assert!(
+        error_observe.contains("prove failed"),
+        "failed prove visible through observe: {error_observe}"
+    );
+    assert!(
+        error_observe.contains("c-file"),
+        "failed condition named: {error_observe}"
+    );
     let after_failure = mcp.status(order);
     assert_eq!(
         status_stage_state(&after_failure, stage).as_deref(),
         Some("taken"),
         "failed prove leaves stage taken: {after_failure}"
     );
-    assert!(!after_failure.contains("handed_in"), "failed prove does not hand in: {after_failure}");
+    assert!(
+        !after_failure.contains("handed_in"),
+        "failed prove does not hand in: {after_failure}"
+    );
     assert!(!file_path.exists(), "failed condition leaves no artifact");
 
     std::fs::write(&file_path, "fixed by engineer\n").expect("engineer fixes deliverable");
-    assert_eq!(std::fs::read_to_string(&file_path).expect("read fixed file"), "fixed by engineer\n");
+    assert_eq!(
+        std::fs::read_to_string(&file_path).expect("read fixed file"),
+        "fixed by engineer\n"
+    );
     let second_prove = mcp.call_text("work_prove", json!({"order": order, "stage": stage}));
-    assert!(second_prove.contains("背景"), "second prove starts: {second_prove}");
+    assert!(
+        second_prove.contains("背景"),
+        "second prove starts: {second_prove}"
+    );
     let handed = mcp.wait_for_stage_state(order, stage, "handed_in", PROVE_TIMEOUT);
-    assert!(handed.contains("handed_in"), "fixed file proves successfully: {handed}");
+    assert!(
+        handed.contains("handed_in"),
+        "fixed file proves successfully: {handed}"
+    );
     let recovered_observe = mcp.observe_text(order);
-    assert!(!recovered_observe.contains("prove failed"), "successful prove clears failure: {recovered_observe}");
-    let accepted = mcp.call_text("work_accept", json!({"order": order, "stage": stage, "session": "verifier-cat"}));
+    assert!(
+        !recovered_observe.contains("prove failed"),
+        "successful prove clears failure: {recovered_observe}"
+    );
+    let accepted = mcp.call_text(
+        "work_accept",
+        json!({"order": order, "stage": stage, "session": "verifier-cat"}),
+    );
     assert_eq!(accepted, "ok", "accept recovered job");
     assert_status_state(&mut mcp, order, stage, "merging");
-    let archived = mcp.call_text("work_archive", json!({"order": order, "stage": stage, "session": "verifier-cat"}));
+    let archived = mcp.call_text(
+        "work_archive",
+        json!({"order": order, "stage": stage, "session": "verifier-cat"}),
+    );
     assert_eq!(archived, "ok", "archive recovered job");
     assert_status_state(&mut mcp, order, stage, "archived");
-    assert!(file_path.is_file(), "fixed deliverable remains after archive");
+    assert!(
+        file_path.is_file(),
+        "fixed deliverable remains after archive"
+    );
 }

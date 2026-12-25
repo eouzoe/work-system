@@ -51,7 +51,10 @@ impl OrderState {
         self.dependents = HashMap::new();
         for task in self.stages.values() {
             for need in &task.needs {
-                self.dependents.entry(need.clone()).or_default().insert(task.id.clone());
+                self.dependents
+                    .entry(need.clone())
+                    .or_default()
+                    .insert(task.id.clone());
             }
         }
     }
@@ -95,7 +98,13 @@ impl Engine {
         } else {
             state.settled_ids.remove(id);
         }
-        let deps: Vec<String> = state.dependents.get(id).cloned().unwrap_or_default().into_iter().collect();
+        let deps: Vec<String> = state
+            .dependents
+            .get(id)
+            .cloned()
+            .unwrap_or_default()
+            .into_iter()
+            .collect();
         for dep_id in deps {
             if dep_id == id {
                 continue;
@@ -107,15 +116,23 @@ impl Engine {
         }
     }
 
-    pub(crate) fn apply_fold(state: &mut OrderState, command: &Command, at: &str, seq: u64) -> Result<(), Refusal> {
+    pub(crate) fn apply_fold(
+        state: &mut OrderState,
+        command: &Command,
+        at: &str,
+        seq: u64,
+    ) -> Result<(), Refusal> {
         let stage = command.stage().to_string();
         macro_rules! move_task {
             ($f:expr) => {{
                 {
-                    let task = state
-                        .stages
-                        .get_mut(&stage)
-                        .ok_or_else(|| Refusal::StageMissing { stage: stage.clone() })?;
+                    let task =
+                        state
+                            .stages
+                            .get_mut(&stage)
+                            .ok_or_else(|| Refusal::StageMissing {
+                                stage: stage.clone(),
+                            })?;
                     $f(task)?;
                 }
                 Self::settle_inplace(state, &stage);
@@ -125,7 +142,9 @@ impl Engine {
         match command {
             Command::Plan(p) => {
                 if state.stages.contains_key(&stage) {
-                    return Err(Refusal::DuplicateStage { stage: stage.clone() });
+                    return Err(Refusal::DuplicateStage {
+                        stage: stage.clone(),
+                    });
                 }
                 if let (Some(in_title), Some(st)) = (&p.order_title, &state.stamp_title)
                     && in_title != st
@@ -150,14 +169,20 @@ impl Engine {
                     .cloned()
                     .collect();
                 if !missing.is_empty() {
-                    return Err(Refusal::NeedsMissing { missing: missing.join("、") });
+                    return Err(Refusal::NeedsMissing {
+                        missing: missing.join("、"),
+                    });
                 }
                 let format = Self::stage_format_from_plan(p);
                 let violations = crate::orderdef::decide_stage(&stage, &format);
                 if !violations.is_empty() {
                     return Err(Refusal::FormatInvalid {
                         stage: stage.clone(),
-                        reasons: violations.iter().map(|v| v.render()).collect::<Vec<_>>().join("；"),
+                        reasons: violations
+                            .iter()
+                            .map(|v| v.render())
+                            .collect::<Vec<_>>()
+                            .join("；"),
                     });
                 }
                 let mut task = Task::new(&stage);
@@ -186,6 +211,11 @@ impl Engine {
                 task.propositions = p.propositions.clone();
                 task.orchestra_roles = p.orchestra_roles.clone();
                 task.resource_needs = p.resource_needs.clone();
+                task.mvp_contract = p.mvp_contract.clone();
+                task.mvp_digest = match &p.mvp_contract {
+                    Some(c) => crate::contract::mvp::contract_digest(c),
+                    None => String::new(),
+                };
                 task.lane_id = crate::orderdef::assign_lane(&p.touches);
                 task.quality_epoch = p.quality_epoch.unwrap_or(0);
                 task.line = p.line.clone();
@@ -205,7 +235,11 @@ impl Engine {
                     state.stamp_line = p.order_line.clone();
                 }
                 for need in &p.needs {
-                    state.dependents.entry(need.clone()).or_default().insert(stage.clone());
+                    state
+                        .dependents
+                        .entry(need.clone())
+                        .or_default()
+                        .insert(stage.clone());
                 }
                 state.stages.insert(stage, task);
                 Ok(())
@@ -232,7 +266,9 @@ impl Engine {
             }
             Command::Refresh(_) => Ok(()),
             Command::SealCommit(_) => Ok(()),
-            Command::Commit(c) => move_task!(|t: &mut Task| commit(t, &c.session, c.attempt, at, &c.change)),
+            Command::Commit(c) => {
+                move_task!(|t: &mut Task| commit(t, &c.session, c.attempt, at, &c.change))
+            }
             Command::HandIn(c) => {
                 let proven: Vec<String> = c.changes.iter().map(|p| p.value().clone()).collect();
                 move_task!(|t: &mut Task| hand_in(t, &c.session, c.attempt, at, &proven))
@@ -242,7 +278,9 @@ impl Engine {
             Command::Archive(_) => move_task!(|t: &mut Task| archive(t, at)),
             Command::Reject(c) => move_task!(|t: &mut Task| reject(t, at, &c.reason)),
             Command::Repair(c) => move_task!(|t: &mut Task| repair(t, at, &c.cause)),
-            Command::Release(c) => move_task!(|t: &mut Task| release(t, &c.session, c.attempt, at, &c.reason)),
+            Command::Release(c) => {
+                move_task!(|t: &mut Task| release(t, &c.session, c.attempt, at, &c.reason))
+            }
             Command::Expire(c) => move_task!(|t: &mut Task| expire(t, at, &c.reason)),
             Command::FailMerge(c) => move_task!(|t: &mut Task| merge_fail(t, at, &c.reason)),
             Command::PriorityBoost(c) => move_task!(|t: &mut Task| {
@@ -254,7 +292,11 @@ impl Engine {
                     });
                 }
                 let expired = crate::orderdef::boost_expired(t.boost_expiry_seq, seq);
-                let current = if expired { t.boost_from.unwrap_or(t.priority) } else { t.priority };
+                let current = if expired {
+                    t.boost_from.unwrap_or(t.priority)
+                } else {
+                    t.priority
+                };
                 if c.to_class.index() >= current.index() {
                     return Err(Refusal::PriorityBoostRefused {
                         stage: t.id.clone(),
@@ -268,14 +310,22 @@ impl Engine {
                 t.boost_expiry_seq = c.expiry_seq;
                 Ok(())
             }),
-            Command::MemberRegistered(_) | Command::MemberRevoked(_) | Command::MemberRoleAssigned(_) | Command::OrderDeclared(_) => Ok(()),
-            Command::Intent(_) => Err(Refusal::UnknownCommand { kind: "IntentEvent".to_string() }),
+            Command::MemberRegistered(_)
+            | Command::MemberRevoked(_)
+            | Command::MemberRoleAssigned(_)
+            | Command::OrderDeclared(_) => Ok(()),
+            Command::Intent(_) => Err(Refusal::UnknownCommand {
+                kind: "IntentEvent".to_string(),
+            }),
             Command::Retract(_) => {
-                let task = state
-                    .stages
-                    .get(&stage)
-                    .cloned()
-                    .ok_or_else(|| Refusal::StageMissing { stage: stage.clone() })?;
+                let task =
+                    state
+                        .stages
+                        .get(&stage)
+                        .cloned()
+                        .ok_or_else(|| Refusal::StageMissing {
+                            stage: stage.clone(),
+                        })?;
                 let dependents: Vec<String> = state
                     .stages
                     .values()
@@ -291,7 +341,13 @@ impl Engine {
                         set.remove(&stage);
                     }
                 }
-                let affected: Vec<String> = state.dependents.get(&stage).cloned().unwrap_or_default().into_iter().collect();
+                let affected: Vec<String> = state
+                    .dependents
+                    .get(&stage)
+                    .cloned()
+                    .unwrap_or_default()
+                    .into_iter()
+                    .collect();
                 state.dependents.remove(&stage);
                 state.stages.remove(&stage);
                 for dep_id in affected {

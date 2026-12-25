@@ -43,7 +43,10 @@ impl Engine {
             };
             line.hash = self.hash_for(&line);
             self.last_hash = line.hash.clone();
-            self.pending.push(serde_json::to_string(&line).map_err(|e| KernelError::Io(IoFailure::message(e.to_string())))?);
+            self.pending.push(
+                serde_json::to_string(&line)
+                    .map_err(|e| KernelError::Io(IoFailure::message(e.to_string())))?,
+            );
             self.since_checkpoint += 1;
             crate::intent::evolve(&mut self.intent, &event);
             return Ok(None);
@@ -51,7 +54,12 @@ impl Engine {
         if let Some(reason) = self.verify_command_signature(job)? {
             return Ok(Some(reason));
         }
-        if matches!(job.command, Command::MemberRegistered(_) | Command::MemberRevoked(_) | Command::MemberRoleAssigned(_)) {
+        if matches!(
+            job.command,
+            Command::MemberRegistered(_)
+                | Command::MemberRevoked(_)
+                | Command::MemberRoleAssigned(_)
+        ) {
             if let Some(reason) = self.gate_roster_command(job)? {
                 return Ok(Some(reason));
             }
@@ -77,26 +85,47 @@ impl Engine {
             };
             line.hash = self.hash_for(&line);
             self.last_hash = line.hash.clone();
-            self.pending.push(serde_json::to_string(&line).map_err(|e| KernelError::Io(IoFailure::message(e.to_string())))?);
+            self.pending.push(
+                serde_json::to_string(&line)
+                    .map_err(|e| KernelError::Io(IoFailure::message(e.to_string())))?,
+            );
             self.since_checkpoint += 1;
             self.apply_roster(&job.command);
             return Ok(None);
         }
         if let Command::OrderDeclared(c) = &job.command {
             if c.spec.id.is_empty() || c.spec.id != job.order {
-                let refusal = Refusal::FormatInvalid { stage: c.spec.id.clone(), reasons: "OrderSpec.id 須非空且與 job order 一致".to_string() };
+                let refusal = Refusal::FormatInvalid {
+                    stage: c.spec.id.clone(),
+                    reasons: "OrderSpec.id 須非空且與 job order 一致".to_string(),
+                };
                 let rendered = refusal.render();
                 let state = self.order_state(&job.order);
-                state.dedup.insert(job.command_id.clone(), DedupEntry { outcome: Some(rendered.clone()), stage: Some(job.command.stage().to_string()) });
+                state.dedup.insert(
+                    job.command_id.clone(),
+                    DedupEntry {
+                        outcome: Some(rendered.clone()),
+                        stage: Some(job.command.stage().to_string()),
+                    },
+                );
                 return Ok(Some(rendered));
             }
             if let Some(stamped) = self.order_state(&job.order).spec.clone()
                 && stamped != c.spec
             {
-                let refusal = Refusal::FingerprintMismatch { incoming: crate::orderdef::spec_fingerprint(&c.spec), stamped: crate::orderdef::spec_fingerprint(&stamped) };
+                let refusal = Refusal::FingerprintMismatch {
+                    incoming: crate::orderdef::spec_fingerprint(&c.spec),
+                    stamped: crate::orderdef::spec_fingerprint(&stamped),
+                };
                 let rendered = refusal.render();
                 let state = self.order_state(&job.order);
-                state.dedup.insert(job.command_id.clone(), DedupEntry { outcome: Some(rendered.clone()), stage: Some(job.command.stage().to_string()) });
+                state.dedup.insert(
+                    job.command_id.clone(),
+                    DedupEntry {
+                        outcome: Some(rendered.clone()),
+                        stage: Some(job.command.stage().to_string()),
+                    },
+                );
                 return Ok(Some(rendered));
             }
             self.next_seq();
@@ -121,14 +150,20 @@ impl Engine {
             };
             line.hash = self.hash_for(&line);
             self.last_hash = line.hash.clone();
-            self.pending.push(serde_json::to_string(&line).map_err(|e| KernelError::Io(IoFailure::message(e.to_string())))?);
+            self.pending.push(
+                serde_json::to_string(&line)
+                    .map_err(|e| KernelError::Io(IoFailure::message(e.to_string())))?,
+            );
             self.since_checkpoint += 1;
             let state = self.order_state(&job.order);
             state.spec = Some(c.spec.clone());
             state.version += 1;
             return Ok(None);
         }
-        let gated = matches!(job.command, Command::Commit(_) | Command::HandIn(_) | Command::Release(_) | Command::Refresh(_));
+        let gated = matches!(
+            job.command,
+            Command::Commit(_) | Command::HandIn(_) | Command::Release(_) | Command::Refresh(_)
+        );
         {
             let state = self.order_state(&job.order);
             if let Some(prev) = state.dedup.get(&job.command_id) {
@@ -136,27 +171,66 @@ impl Engine {
             }
         }
         if let Command::SealCommit(c) = &job.command {
-            let valid_commitment = c.commitment.len() == 64 && c.commitment.bytes().all(|b| b.is_ascii_hexdigit());
+            let valid_commitment =
+                c.commitment.len() == 64 && c.commitment.bytes().all(|b| b.is_ascii_hexdigit());
             if c.id.trim().is_empty() || !valid_commitment || c.session.is_empty() {
-                let refusal = Refusal::FormatInvalid { stage: c.stage.clone(), reasons: "密封承諾格式不符".to_string() };
+                let refusal = Refusal::FormatInvalid {
+                    stage: c.stage.clone(),
+                    reasons: "密封承諾格式不符".to_string(),
+                };
                 let rendered = refusal.render();
                 let state = self.order_state(&job.order);
-                state.dedup.insert(job.command_id.clone(), DedupEntry { outcome: Some(rendered.clone()), stage: Some(job.command.stage().to_string()) });
+                state.dedup.insert(
+                    job.command_id.clone(),
+                    DedupEntry {
+                        outcome: Some(rendered.clone()),
+                        stage: Some(job.command.stage().to_string()),
+                    },
+                );
                 return Ok(Some(rendered));
             }
-            let judge_fp = self.sessions.get(&c.session).cloned().unwrap_or_else(|| c.pubkey.clone());
+            let judge_fp = self
+                .sessions
+                .get(&c.session)
+                .cloned()
+                .unwrap_or_else(|| c.pubkey.clone());
             self.next_seq();
-            let mut line = journal_line_sparse(2, self.seq, &self.last_hash.clone(), "sealed_commit", &job.order, &c.id, &judge_fp, "", &c.stage, &c.commitment)?;
+            let mut line = journal_line_sparse(
+                2,
+                self.seq,
+                &self.last_hash.clone(),
+                "sealed_commit",
+                &job.order,
+                &c.id,
+                &judge_fp,
+                "",
+                &c.stage,
+                &c.commitment,
+            )?;
             line.hash = record_hash(&line);
             self.last_hash = line.hash.clone();
-            self.pending.push(serde_json::to_string(&line).map_err(|e| KernelError::Io(IoFailure::message(e.to_string())))?);
+            self.pending.push(
+                serde_json::to_string(&line)
+                    .map_err(|e| KernelError::Io(IoFailure::message(e.to_string())))?,
+            );
             self.since_checkpoint += 1;
             self.sealed.insert(
                 (job.order.clone(), c.stage.clone(), c.id.clone()),
-                crate::orderdef::SealedCommit { id: c.id.clone(), commitment: c.commitment.clone(), judge_fp, executed: false },
+                crate::orderdef::SealedCommit {
+                    id: c.id.clone(),
+                    commitment: c.commitment.clone(),
+                    judge_fp,
+                    executed: false,
+                },
             );
             let state = self.order_state(&job.order);
-            state.dedup.insert(job.command_id.clone(), DedupEntry { outcome: None, stage: Some(c.stage.clone()) });
+            state.dedup.insert(
+                job.command_id.clone(),
+                DedupEntry {
+                    outcome: None,
+                    stage: Some(c.stage.clone()),
+                },
+            );
             return Ok(None);
         }
         if let Some(reason) = self.gate_capability(job, &at)? {
@@ -183,10 +257,22 @@ impl Engine {
                 && !t.orchestra_roles.is_empty()
                 && !t.orchestra_roles.iter().any(|r| r == &c.role)
             {
-                let refusal = Refusal::FormatInvalid { stage: c.stage.clone(), reasons: format!("orchestra 角色未宣告（宣告角色：{}），請以宣告角色接單", t.orchestra_roles.join(",")) };
+                let refusal = Refusal::FormatInvalid {
+                    stage: c.stage.clone(),
+                    reasons: format!(
+                        "orchestra 角色未宣告（宣告角色：{}），請以宣告角色接單",
+                        t.orchestra_roles.join(",")
+                    ),
+                };
                 let rendered = refusal.render();
                 let state = self.order_state(&job.order);
-                state.dedup.insert(job.command_id.clone(), DedupEntry { outcome: Some(rendered.clone()), stage: Some(job.command.stage().to_string()) });
+                state.dedup.insert(
+                    job.command_id.clone(),
+                    DedupEntry {
+                        outcome: Some(rendered.clone()),
+                        stage: Some(job.command.stage().to_string()),
+                    },
+                );
                 return Ok(Some(rendered));
             }
         }
@@ -196,10 +282,41 @@ impl Engine {
         if let Some(reason) = self.gate_accept_and_archive(job)? {
             return Ok(Some(reason));
         }
+        if let Some(reason) = self.gate_mvp_plan(job)? {
+            return Ok(Some(reason));
+        }
+        if let Some(reason) = self.gate_mvp_bound(job)? {
+            return Ok(Some(reason));
+        }
         let mut take_baseline: Option<BTreeMap<String, crate::snapshot::ManifestEntry>> = None;
+        let mut take_root_override: Option<PathBuf> = None;
         let mut stale_baseline_seq: Option<u64> = None;
         if matches!(job.command, Command::Take(_)) {
             let take_stage_name = job.command.stage().to_string();
+            if let Command::Take(c) = &job.command {
+                let root = match c.workspace.as_deref() {
+                    Some(ws) => {
+                        let trimmed = ws.trim();
+                        let path = PathBuf::from(trimmed);
+                        if trimmed.is_empty() || !path.is_absolute() {
+                            let reason =
+                                format!("段 {take_stage_name} workspace 必須是絕對路徑：{ws:?}");
+                            let state = self.order_state(&job.order);
+                            state.dedup.insert(
+                                job.command_id.clone(),
+                                DedupEntry {
+                                    outcome: Some(reason.clone()),
+                                    stage: Some(job.command.stage().to_string()),
+                                },
+                            );
+                            return Ok(Some(reason));
+                        }
+                        path
+                    }
+                    None => self.workspace_root(),
+                };
+                take_root_override = Some(root);
+            }
             let (touches, stage_state): (Vec<String>, Option<crate::transitions::TaskState>) = {
                 let board = self.board(&job.order);
                 match board.get(&take_stage_name) {
@@ -211,14 +328,30 @@ impl Engine {
                 let board = self.board(&job.order);
                 if let Some(t) = board.get(&take_stage_name)
                     && t.quality_epoch >= 1
-                    && crate::orderdef::effective_stage_kind(&take_stage_name, &crate::orderdef::StageFormat { stage_kind: t.stage_kind.clone(), ..Default::default() }).is_some()
+                    && crate::orderdef::effective_stage_kind(
+                        &take_stage_name,
+                        &crate::orderdef::StageFormat {
+                            stage_kind: t.stage_kind.clone(),
+                            ..Default::default()
+                        },
+                    )
+                    .is_some()
                     && crate::orderdef::kernel_touches(&t.touches)
                     && !crate::orderdef::has_formal_deliverable(&t.deliverables)
                     && !crate::orderdef::waiver_covers(&t.waivers, "contract")
                 {
-                    let reason = format!("段 {take_stage_name} contract-first 拒絕接單：內核路徑 {} 無 formal deliverable 且無 contract 聯署豁免", t.touches.join(","));
+                    let reason = format!(
+                        "段 {take_stage_name} contract-first 拒絕接單：內核路徑 {} 無 formal deliverable 且無 contract 聯署豁免",
+                        t.touches.join(",")
+                    );
                     let state = self.order_state(&job.order);
-                    state.dedup.insert(job.command_id.clone(), DedupEntry { outcome: Some(reason.clone()), stage: Some(job.command.stage().to_string()) });
+                    state.dedup.insert(
+                        job.command_id.clone(),
+                        DedupEntry {
+                            outcome: Some(reason.clone()),
+                            stage: Some(job.command.stage().to_string()),
+                        },
+                    );
                     return Ok(Some(reason));
                 }
             }
@@ -229,51 +362,113 @@ impl Engine {
                     _ => String::new(),
                 };
                 let verdict_kind = |stage_name: &str, kind: &Option<String>| {
-                    crate::orderdef::effective_stage_kind(stage_name, &crate::orderdef::StageFormat { stage_kind: kind.clone(), ..Default::default() }).as_deref() == Some("verdict")
+                    crate::orderdef::effective_stage_kind(
+                        stage_name,
+                        &crate::orderdef::StageFormat {
+                            stage_kind: kind.clone(),
+                            ..Default::default()
+                        },
+                    )
+                    .as_deref()
+                        == Some("verdict")
                 };
-                let is_verdict = board.get(&take_stage_name).map(|t| verdict_kind(&take_stage_name, &t.stage_kind)).unwrap_or(false);
+                let is_verdict = board
+                    .get(&take_stage_name)
+                    .map(|t| verdict_kind(&take_stage_name, &t.stage_kind))
+                    .unwrap_or(false);
                 if is_verdict && !taker.is_empty() {
                     let impl_authors: Vec<String> = board
                         .values()
                         .filter(|o| o.id != take_stage_name)
-                        .filter(|o| crate::orderdef::effective_stage_kind(&o.id, &crate::orderdef::StageFormat { stage_kind: o.stage_kind.clone(), ..Default::default() }).as_deref() == Some("impl"))
-                        .filter_map(|o| self.capabilities.get(&format!("{}:{}", job.order, o.id)).map(|c| c.payload.session.clone()))
+                        .filter(|o| {
+                            crate::orderdef::effective_stage_kind(
+                                &o.id,
+                                &crate::orderdef::StageFormat {
+                                    stage_kind: o.stage_kind.clone(),
+                                    ..Default::default()
+                                },
+                            )
+                            .as_deref()
+                                == Some("impl")
+                        })
+                        .filter_map(|o| {
+                            self.capabilities
+                                .get(&format!("{}:{}", job.order, o.id))
+                                .map(|c| c.payload.session.clone())
+                        })
                         .collect();
                     if impl_authors.iter().any(|a| a == &taker) {
-                        let reason = format!("段 {take_stage_name} verdict 執行者不得為 impl 作者（裁判換人）：{taker}");
+                        let reason = format!(
+                            "段 {take_stage_name} verdict 執行者不得為 impl 作者（裁判換人）：{taker}"
+                        );
                         let state = self.order_state(&job.order);
-                        state.dedup.insert(job.command_id.clone(), DedupEntry { outcome: Some(reason.clone()), stage: Some(job.command.stage().to_string()) });
+                        state.dedup.insert(
+                            job.command_id.clone(),
+                            DedupEntry {
+                                outcome: Some(reason.clone()),
+                                stage: Some(job.command.stage().to_string()),
+                            },
+                        );
                         return Ok(Some(reason));
                     }
                 }
             }
             if !touches.is_empty() {
-                let root = self.workspace_root();
-                match crate::snapshot::scan_fenced(&root, &BTreeMap::new(), &self.dir.join("blobs")) {
+                let root = take_root_override
+                    .clone()
+                    .unwrap_or_else(|| self.workspace_root());
+                match crate::snapshot::scan_fenced(&root, &BTreeMap::new(), &self.dir.join("blobs"))
+                {
                     Ok(outcome) => {
-                        if let Some(existing) = self.baselines.get(&(job.order.clone(), take_stage_name.clone())) {
+                        if let Some(existing) = self
+                            .baselines
+                            .get(&(job.order.clone(), take_stage_name.clone()))
+                        {
                             if stage_state == Some(crate::transitions::TaskState::Taken) {
                                 // 基線屬進行中 taken：越權變更仍拒絕（fail-closed 不鬆動）。
                                 let diff = crate::snapshot::touched(existing, &outcome.manifest);
-                                let allowed: std::collections::BTreeSet<String> = touches.iter().cloned().collect();
+                                let allowed: std::collections::BTreeSet<String> =
+                                    touches.iter().cloned().collect();
                                 if let Err(over) = crate::orderdef::purify(&diff, &allowed) {
-                                    let reason = format!("段 {take_stage_name} 淨化基線覆寫拒絕：未處理的越權變更 {}（基線不覆寫）", over.join("、"));
+                                    let reason = format!(
+                                        "段 {take_stage_name} 淨化基線覆寫拒絕：未處理的越權變更 {}（基線不覆寫）",
+                                        over.join("、")
+                                    );
                                     let state = self.order_state(&job.order);
-                                    state.dedup.insert(job.command_id.clone(), DedupEntry { outcome: Some(reason.clone()), stage: Some(job.command.stage().to_string()) });
+                                    state.dedup.insert(
+                                        job.command_id.clone(),
+                                        DedupEntry {
+                                            outcome: Some(reason.clone()),
+                                            stage: Some(job.command.stage().to_string()),
+                                        },
+                                    );
                                     return Ok(Some(reason));
                                 }
                             } else {
                                 // 基線屬已結束 attempt 的殘留（段不在 taken）：不拒絕，
                                 // 稍後以 baseline_replaced 事件顯式取代（防 wedge 兜底）。
-                                stale_baseline_seq = Some(self.baseline_seqs.get(&(job.order.clone(), take_stage_name.clone())).copied().unwrap_or(0));
+                                stale_baseline_seq = Some(
+                                    self.baseline_seqs
+                                        .get(&(job.order.clone(), take_stage_name.clone()))
+                                        .copied()
+                                        .unwrap_or(0),
+                                );
                             }
                         }
                         take_baseline = Some(outcome.manifest);
                     }
                     Err(e) => {
-                        let reason = format!("段 {take_stage_name} 淨化基線掃描失敗：{e}，拒絕接單（圍欄基線缺席不繼續）");
+                        let reason = format!(
+                            "段 {take_stage_name} 淨化基線掃描失敗：{e}，拒絕接單（圍欄基線缺席不繼續）"
+                        );
                         let state = self.order_state(&job.order);
-                        state.dedup.insert(job.command_id.clone(), DedupEntry { outcome: Some(reason.clone()), stage: Some(job.command.stage().to_string()) });
+                        state.dedup.insert(
+                            job.command_id.clone(),
+                            DedupEntry {
+                                outcome: Some(reason.clone()),
+                                stage: Some(job.command.stage().to_string()),
+                            },
+                        );
                         return Ok(Some(reason));
                     }
                 }
@@ -292,7 +487,13 @@ impl Engine {
         if let Err(refusal) = fold_result {
             let rendered = refusal.render();
             let state = self.order_state(&job.order);
-            state.dedup.insert(job.command_id.clone(), DedupEntry { outcome: Some(rendered.clone()), stage: Some(job.command.stage().to_string()) });
+            state.dedup.insert(
+                job.command_id.clone(),
+                DedupEntry {
+                    outcome: Some(rendered.clone()),
+                    stage: Some(job.command.stage().to_string()),
+                },
+            );
             self.maybe_gate_debt(&job.order.clone(), &refusal);
             return Ok(Some(rendered));
         }
@@ -304,7 +505,8 @@ impl Engine {
                 .and_then(|s| s.stages.get(&stage_name))
                 .map(|t| t.state)
                 == Some(crate::transitions::TaskState::Ready);
-            if now_ready && pre_ready_state != Some(crate::transitions::TaskState::Ready)
+            if now_ready
+                && pre_ready_state != Some(crate::transitions::TaskState::Ready)
                 && let Some(state) = self.orders.get_mut(&job.order)
                 && let Some(task) = state.stages.get_mut(&stage_name)
             {
@@ -325,8 +527,12 @@ impl Engine {
             // 基線隨憑證生滅：release 離開 taken（含 offered 取消）即作廢基線，
             // 下一次 take 重新快照，不留舊 attempt 殘留（防 wedge）。
             let release_stage = job.command.stage().to_string();
-            self.baselines.remove(&(job.order.clone(), release_stage.clone()));
-            self.baseline_seqs.remove(&(job.order.clone(), release_stage));
+            self.baselines
+                .remove(&(job.order.clone(), release_stage.clone()));
+            self.baseline_seqs
+                .remove(&(job.order.clone(), release_stage.clone()));
+            self.baseline_roots
+                .remove(&(job.order.clone(), release_stage));
         }
         if matches!(job.command, Command::Take(_) | Command::Refresh(_)) {
             let take_stage = job.command.stage().to_string();
@@ -335,7 +541,11 @@ impl Engine {
                 Command::Refresh(c) => (c.session.clone(), c.attempt, c.pubkey.clone()),
                 _ => unreachable!("mint block runs only for Take and Refresh"),
             };
-            let take_fp = self.sessions.get(&take_session).cloned().unwrap_or(take_pubkey);
+            let take_fp = self
+                .sessions
+                .get(&take_session)
+                .cloned()
+                .unwrap_or(take_pubkey);
             if let Some(old_baseline_seq) = stale_baseline_seq {
                 self.next_seq();
                 let mut replaced = JournalLine {
@@ -349,7 +559,9 @@ impl Engine {
                     command_id: job.command_id.clone(),
                     at: at.clone(),
                     input: None,
-                    outcome: Some(format!("舊基線 seq {old_baseline_seq} 由本段 take 取代：段不在 taken 狀態，舊基線屬已結束 attempt")),
+                    outcome: Some(format!(
+                        "舊基線 seq {old_baseline_seq} 由本段 take 取代：段不在 taken 狀態，舊基線屬已結束 attempt"
+                    )),
                     stage: take_stage.clone(),
                     digest: old_baseline_seq.to_string(),
                     payload: None,
@@ -359,12 +571,24 @@ impl Engine {
                 };
                 replaced.hash = self.hash_for(&replaced);
                 self.last_hash = replaced.hash.clone();
-                self.pending.push(serde_json::to_string(&replaced).map_err(|e| KernelError::Io(IoFailure::message(e.to_string())))?);
+                self.pending.push(
+                    serde_json::to_string(&replaced)
+                        .map_err(|e| KernelError::Io(IoFailure::message(e.to_string())))?,
+                );
                 self.since_checkpoint += 1;
             }
-            let mut minted = self.mint_capability(&job.order, &take_stage, &take_session, take_attempt, &at, &take_fp);
+            let mut minted = self.mint_capability(
+                &job.order,
+                &take_stage,
+                &take_session,
+                take_attempt,
+                &at,
+                &take_fp,
+            );
             if matches!(job.command, Command::Refresh(_)) {
-                minted.consumed.insert(format!("RefreshCredential:{}", job.command_id));
+                minted
+                    .consumed
+                    .insert(format!("RefreshCredential:{}", job.command_id));
             }
             self.next_seq();
             let mut line = JournalLine {
@@ -388,12 +612,27 @@ impl Engine {
             };
             line.hash = self.hash_for(&line);
             self.last_hash = line.hash.clone();
-            self.pending.push(serde_json::to_string(&line).map_err(|e| KernelError::Io(IoFailure::message(e.to_string())))?);
+            self.pending.push(
+                serde_json::to_string(&line)
+                    .map_err(|e| KernelError::Io(IoFailure::message(e.to_string())))?,
+            );
             self.since_checkpoint += 1;
-            self.capabilities.insert(format!("{}:{}", job.order, take_stage.clone()), minted);
+            self.capabilities
+                .insert(format!("{}:{}", job.order, take_stage.clone()), minted);
+            if let Command::Take(c) = &job.command
+                && c.workspace.is_some()
+            {
+                let root = take_root_override
+                    .clone()
+                    .unwrap_or_else(|| self.workspace_root());
+                self.baseline_roots
+                    .insert((job.order.clone(), take_stage.clone()), root);
+            }
             if let Some(manifest) = take_baseline {
-                self.baselines.insert((job.order.clone(), take_stage.clone()), manifest);
-                self.baseline_seqs.insert((job.order.clone(), take_stage.clone()), self.seq);
+                self.baselines
+                    .insert((job.order.clone(), take_stage.clone()), manifest);
+                self.baseline_seqs
+                    .insert((job.order.clone(), take_stage.clone()), self.seq);
             }
         }
         if matches!(job.command, Command::Take(_)) {
@@ -427,7 +666,10 @@ impl Engine {
         };
         line.hash = self.hash_for(&line);
         self.last_hash = line.hash.clone();
-        self.pending.push(serde_json::to_string(&line).map_err(|e| KernelError::Io(IoFailure::message(e.to_string())))?);
+        self.pending.push(
+            serde_json::to_string(&line)
+                .map_err(|e| KernelError::Io(IoFailure::message(e.to_string())))?,
+        );
         self.since_checkpoint += 1;
         if gated {
             let (gstage, gchanges): (&str, Vec<String>) = match &job.command {
@@ -442,7 +684,8 @@ impl Engine {
             let key = format!("{}:{}", job.order, gstage);
             if let Some(cap) = self.capabilities.get_mut(&key) {
                 for gc in gchanges {
-                    cap.consumed.insert(format!("{}:{}", job.command.kind(), gc));
+                    cap.consumed
+                        .insert(format!("{}:{}", job.command.kind(), gc));
                 }
             }
         }
@@ -451,31 +694,52 @@ impl Engine {
             let boost_order = job.order.clone();
             self.apply_p0_quota(&boost_order, &boost_stage);
         }
-        if matches!(job.command, Command::Archive(_) | Command::Release(_) | Command::Expire(_)) {
+        if matches!(
+            job.command,
+            Command::Archive(_) | Command::Release(_) | Command::Expire(_)
+        ) {
             self.promote_pending_p0();
         }
         if matches!(job.command, Command::Archive(_)) {
             let archived_stage = job.command.stage().to_string();
-            let outcome_text = self.board(&job.order).get(&archived_stage).map(|t| t.outcome.clone()).unwrap_or_default();
+            let outcome_text = self
+                .board(&job.order)
+                .get(&archived_stage)
+                .map(|t| t.outcome.clone())
+                .unwrap_or_default();
             self.settle_gate_debts_referenced(&outcome_text);
             let state = self.order_state(&job.order);
-            state.dedup.retain(|_, e| !(e.outcome.is_some() && e.stage.as_deref() == Some(archived_stage.as_str())));
+            state.dedup.retain(|_, e| {
+                !(e.outcome.is_some() && e.stage.as_deref() == Some(archived_stage.as_str()))
+            });
         }
         let state = self.order_state(&job.order);
         state.version += 1;
-        state.dedup.insert(job.command_id.clone(), DedupEntry { outcome: None, stage: Some(job.command.stage().to_string()) });
+        state.dedup.insert(
+            job.command_id.clone(),
+            DedupEntry {
+                outcome: None,
+                stage: Some(job.command.stage().to_string()),
+            },
+        );
         Ok(None)
     }
 
     pub(crate) fn maybe_gate_debt(&mut self, order: &str, refusal: &Refusal) {
         let (fingerprint, stage_name) = match refusal {
-            Refusal::SaidUnclassified { stage, said } => (format!("said-unclassified:{said}"), stage.clone()),
+            Refusal::SaidUnclassified { stage, said } => {
+                (format!("said-unclassified:{said}"), stage.clone())
+            }
             Refusal::FormatInvalid { stage, .. } => ("format-invalid".to_string(), stage.clone()),
             Refusal::SelfAccept { stage, .. } => ("self-accept".to_string(), stage.clone()),
             Refusal::NeedsMissing { .. } => ("needs-missing".to_string(), String::new()),
             _ => return,
         };
-        if self.gate_debts.iter().any(|d| d.order == order && d.fingerprint == fingerprint && !d.settled) {
+        if self
+            .gate_debts
+            .iter()
+            .any(|d| d.order == order && d.fingerprint == fingerprint && !d.settled)
+        {
             return;
         }
         self.next_seq();
@@ -523,7 +787,11 @@ impl Engine {
             .map(|d| d.id.clone())
             .collect();
         for id in targets {
-            let Some(idx) = self.gate_debts.iter().position(|d| d.id == id && !d.settled) else {
+            let Some(idx) = self
+                .gate_debts
+                .iter()
+                .position(|d| d.id == id && !d.settled)
+            else {
                 continue;
             };
             let debt_order = self.gate_debts[idx].order.clone();
@@ -575,7 +843,11 @@ impl Engine {
         self.orders
             .values()
             .flat_map(|s| s.stages.values())
-            .filter(|t| t.priority == crate::orderdef::PriorityClass::P0 && !t.p0_pending && !t.state.is_settled())
+            .filter(|t| {
+                t.priority == crate::orderdef::PriorityClass::P0
+                    && !t.p0_pending
+                    && !t.state.is_settled()
+            })
             .count()
     }
 
@@ -607,7 +879,8 @@ impl Engine {
                 .orders
                 .iter()
                 .flat_map(|(oid, s)| {
-                    s.stages.values()
+                    s.stages
+                        .values()
                         .filter(|t| t.p0_pending && !t.state.is_settled())
                         .map(move |t| (t.ready_since_seq, oid.clone(), t.id.clone()))
                 })
@@ -628,7 +901,12 @@ impl Engine {
     }
 
     pub(crate) fn register_lane_conflict(&mut self, order: &str, stage: &str) {
-        let Some(my_touches) = self.orders.get(order).and_then(|s| s.stages.get(stage)).map(|t| t.touches.clone()) else {
+        let Some(my_touches) = self
+            .orders
+            .get(order)
+            .and_then(|s| s.stages.get(stage))
+            .map(|t| t.touches.clone())
+        else {
             return;
         };
         let conflict = self.orders.iter().any(|(oid, s)| {
@@ -646,10 +924,15 @@ impl Engine {
         }
     }
 
-    pub fn apply_intent(&mut self, event: crate::intent::Event) -> Result<Option<String>, KernelError> {
+    pub fn apply_intent(
+        &mut self,
+        event: crate::intent::Event,
+    ) -> Result<Option<String>, KernelError> {
         self.send(Job {
             command_id: Self::next_command_id(),
-            command: Command::Intent(IntentCmd { event: Box::new(event) }),
+            command: Command::Intent(IntentCmd {
+                event: Box::new(event),
+            }),
             order: String::new(),
         })
     }
@@ -668,17 +951,35 @@ impl Engine {
             match board.get(stage) {
                 Some(t) => {
                     let Some(change) = t.changes.last().cloned() else {
-                        return Ok(Some(Refusal::NoChanges { id: stage.to_string() }.render()));
+                        return Ok(Some(
+                            Refusal::NoChanges {
+                                id: stage.to_string(),
+                            }
+                            .render(),
+                        ));
                     };
                     (t.owner.clone(), t.attempt, change, t.said.clone())
                 }
-                None => return Ok(Some(Refusal::StageMissing { stage: stage.to_string() }.render())),
+                None => {
+                    return Ok(Some(
+                        Refusal::StageMissing {
+                            stage: stage.to_string(),
+                        }
+                        .render(),
+                    ));
+                }
             }
         };
         // §3e 首列缺口：work_done 不得繞過 said gate 直接交件。
         for said in &saids {
             if !self.intent.classified.contains_key(said) {
-                return Ok(Some(Refusal::SaidUnclassified { stage: stage.to_string(), said: said.clone() }.render()));
+                return Ok(Some(
+                    Refusal::SaidUnclassified {
+                        stage: stage.to_string(),
+                        said: said.clone(),
+                    }
+                    .render(),
+                ));
             }
         }
         let command_id = Self::next_command_id();
@@ -702,24 +1003,53 @@ impl Engine {
         self.settle_as(order, stage, "")
     }
 
-    pub fn settle_as(&mut self, order: &str, stage: &str, session: &str) -> Result<Option<String>, KernelError> {
+    pub fn settle_as(
+        &mut self,
+        order: &str,
+        stage: &str,
+        session: &str,
+    ) -> Result<Option<String>, KernelError> {
         use crate::transitions::TaskState;
         if session.is_empty() {
-            return Ok(Some(Refusal::MissingSignature { stage: stage.to_string() }.render()));
+            return Ok(Some(
+                Refusal::MissingSignature {
+                    stage: stage.to_string(),
+                }
+                .render(),
+            ));
         }
         let Some(seed) = self.session_seed(session) else {
-            return Ok(Some(Refusal::MissingSignature { stage: stage.to_string() }.render()));
+            return Ok(Some(
+                Refusal::MissingSignature {
+                    stage: stage.to_string(),
+                }
+                .render(),
+            ));
         };
         let fp = ed25519_pubkey_hex_from_seed(&seed);
         match self.sessions.get(session) {
             Some(registered) if registered != &fp => {
-                return Ok(Some(Refusal::SignatureFailed { stage: stage.to_string() }.render()));
+                return Ok(Some(
+                    Refusal::SignatureFailed {
+                        stage: stage.to_string(),
+                    }
+                    .render(),
+                ));
             }
             Some(_) => {}
             None => self.register_session(session, &fp)?,
         }
         let steps: [(TaskState, Command); 3] = [
-            (TaskState::HandedIn, Command::Accept(AcceptCmd { stage: stage.to_string(), session: session.to_string(), pubkey: String::new(), sig: String::new() , sealed: Vec::new()})),
+            (
+                TaskState::HandedIn,
+                Command::Accept(AcceptCmd {
+                    stage: stage.to_string(),
+                    session: session.to_string(),
+                    pubkey: String::new(),
+                    sig: String::new(),
+                    sealed: Vec::new(),
+                }),
+            ),
             (
                 TaskState::Merging,
                 Command::Merge(MergeCmd {
@@ -727,7 +1057,12 @@ impl Engine {
                     commit: "engine-merge".to_string(),
                 }),
             ),
-            (TaskState::Done, Command::Archive(ArchiveCmd { stage: stage.to_string() })),
+            (
+                TaskState::Done,
+                Command::Archive(ArchiveCmd {
+                    stage: stage.to_string(),
+                }),
+            ),
         ];
         for (needed, mut cmd) in steps {
             let current = self.board(order).get(stage).map(|t| t.state);
@@ -748,8 +1083,16 @@ impl Engine {
         }
         match self.board(order).get(stage).map(|t| t.state) {
             Some(TaskState::Archived) => Ok(None),
-            Some(other) => Ok(Some(format!("{stage} 現在是 {}，還不能歸檔", other.as_str()))),
-            None => Ok(Some(Refusal::StageMissing { stage: stage.to_string() }.render())),
+            Some(other) => Ok(Some(format!(
+                "{stage} 現在是 {}，還不能歸檔",
+                other.as_str()
+            ))),
+            None => Ok(Some(
+                Refusal::StageMissing {
+                    stage: stage.to_string(),
+                }
+                .render(),
+            )),
         }
     }
 
@@ -761,12 +1104,25 @@ impl Engine {
         self.settle(order, stage)
     }
 
-    pub fn release_stage(&mut self, order: &str, stage: &str, session: &str, reason: &str) -> Result<Option<String>, KernelError> {
+    pub fn release_stage(
+        &mut self,
+        order: &str,
+        stage: &str,
+        session: &str,
+        reason: &str,
+    ) -> Result<Option<String>, KernelError> {
         let attempt = {
             let board = self.board(order);
             match board.get(stage) {
                 Some(t) => t.attempt,
-                None => return Ok(Some(Refusal::StageMissing { stage: stage.to_string() }.render())),
+                None => {
+                    return Ok(Some(
+                        Refusal::StageMissing {
+                            stage: stage.to_string(),
+                        }
+                        .render(),
+                    ));
+                }
             }
         };
         let command_id = Self::next_command_id();
@@ -807,7 +1163,18 @@ impl Engine {
         let mut rows: Vec<crate::orderdef::ReadyRow> = Vec::new();
         for order in self.order_ids() {
             let board = self.board(&order);
-            let param_rows: Vec<crate::orderdef::ParamRow> = board.values().map(|t| (t.id.clone(), t.needs.clone(), t.importance, t.urgency, t.flaky)).collect();
+            let param_rows: Vec<crate::orderdef::ParamRow> = board
+                .values()
+                .map(|t| {
+                    (
+                        t.id.clone(),
+                        t.needs.clone(),
+                        t.importance,
+                        t.urgency,
+                        t.flaky,
+                    )
+                })
+                .collect();
             let params = crate::orderdef::effective_params(&param_rows);
             for t in board.values() {
                 if t.state.as_str() == "ready" && (line.is_empty() || t.line == line) {
@@ -818,19 +1185,26 @@ impl Engine {
                         0
                     };
                     let score = crate::orderdef::task_score(ei, eu, blocking, age_windows);
-                    let seat_rank = if self.effective_priority(t) == crate::orderdef::PriorityClass::P0 { 0 } else { 1 };
-                    let suffix = if t.importance != 0 || t.urgency != 0 || t.flaky || t.expedite || t.freeze {
-                        let mut s = format!(" I{ei} U{eu} b{blocking} score={score}");
-                        if t.expedite {
-                            s.push_str(" expedite");
-                        }
-                        if t.freeze {
-                            s.push_str(" freeze");
-                        }
-                        s
-                    } else {
-                        String::new()
-                    };
+                    let seat_rank =
+                        if self.effective_priority(t) == crate::orderdef::PriorityClass::P0 {
+                            0
+                        } else {
+                            1
+                        };
+                    let suffix =
+                        if t.importance != 0 || t.urgency != 0 || t.flaky || t.expedite || t.freeze
+                        {
+                            let mut s = format!(" I{ei} U{eu} b{blocking} score={score}");
+                            if t.expedite {
+                                s.push_str(" expedite");
+                            }
+                            if t.freeze {
+                                s.push_str(" freeze");
+                            }
+                            s
+                        } else {
+                            String::new()
+                        };
                     rows.push(crate::orderdef::ReadyRow {
                         seat_rank,
                         score,
@@ -855,7 +1229,11 @@ impl Engine {
     }
 
     pub(crate) fn effective_priority(&self, task: &Task) -> crate::orderdef::PriorityClass {
-        crate::orderdef::effective_priority(self.effective_declared(task), task.ready_since_seq, self.seq)
+        crate::orderdef::effective_priority(
+            self.effective_declared(task),
+            task.ready_since_seq,
+            self.seq,
+        )
     }
 
     pub fn stats(&self) -> (u64, usize, usize, String) {
@@ -863,15 +1241,30 @@ impl Engine {
         let mut err = self.prove_error.clone().unwrap_or_default();
         let drops = self.proof_feedback_drops();
         if drops > 0 {
-            err = if err.is_empty() { format!("proof-feedback-drops={drops}") } else { format!("{err} proof-feedback-drops={drops}") };
+            err = if err.is_empty() {
+                format!("proof-feedback-drops={drops}")
+            } else {
+                format!("{err} proof-feedback-drops={drops}")
+            };
         }
         let degraded = self.landlock_degrades();
         if degraded > 0 {
-            err = if err.is_empty() { format!("landlock-degraded={degraded}") } else { format!("{err} landlock-degraded={degraded}") };
+            err = if err.is_empty() {
+                format!("landlock-degraded={degraded}")
+            } else {
+                format!("{err} landlock-degraded={degraded}")
+            };
         }
         if self.jobs_done > 0 {
-            let drain = format!("drain_n={} drain_t_ms={} jobs_done={} queue_peak={}", self.drain_n, self.drain_window_ms, self.jobs_done, self.queue_peak);
-            err = if err.is_empty() { drain } else { format!("{err} {drain}") };
+            let drain = format!(
+                "drain_n={} drain_t_ms={} jobs_done={} queue_peak={}",
+                self.drain_n, self.drain_window_ms, self.jobs_done, self.queue_peak
+            );
+            err = if err.is_empty() {
+                drain
+            } else {
+                format!("{err} {drain}")
+            };
         }
         let exempt = self
             .orders
@@ -879,13 +1272,20 @@ impl Engine {
             .flat_map(|s| s.stages.values())
             .filter(|t| t.quality_epoch == 0 && !t.state.is_settled())
             .filter(|t| {
-                let probe = crate::orderdef::StageFormat { stage_kind: t.stage_kind.clone(), ..Default::default() };
+                let probe = crate::orderdef::StageFormat {
+                    stage_kind: t.stage_kind.clone(),
+                    ..Default::default()
+                };
                 crate::orderdef::effective_stage_kind(&t.id.clone(), &probe).is_some()
             })
             .count();
         if exempt > 0 {
             let note = format!("quality-exempt={exempt}");
-            err = if err.is_empty() { note } else { format!("{err} {note}") };
+            err = if err.is_empty() {
+                note
+            } else {
+                format!("{err} {note}")
+            };
         }
         let expedite_active = self
             .orders
@@ -894,11 +1294,19 @@ impl Engine {
             .any(|t| t.expedite && !t.state.is_settled());
         if expedite_active {
             let note = "expedite_active=1 main_paused=1";
-            err = if err.is_empty() { note.to_string() } else { format!("{err} {note}") };
+            err = if err.is_empty() {
+                note.to_string()
+            } else {
+                format!("{err} {note}")
+            };
         }
         if self.anon_plan_offer > 0 {
             let note = format!("anon-plan-offer={}", self.anon_plan_offer);
-            err = if err.is_empty() { note } else { format!("{err} {note}") };
+            err = if err.is_empty() {
+                note
+            } else {
+                format!("{err} {note}")
+            };
         }
         let mut taken_resources: Vec<String> = self
             .orders
@@ -911,7 +1319,11 @@ impl Engine {
         taken_resources.dedup();
         if !taken_resources.is_empty() {
             let note = format!("resources={}", taken_resources.join(","));
-            err = if err.is_empty() { note } else { format!("{err} {note}") };
+            err = if err.is_empty() {
+                note
+            } else {
+                format!("{err} {note}")
+            };
         }
         (self.seq, self.orders.len(), stages, err)
     }
@@ -943,25 +1355,38 @@ impl Engine {
         let mut format = Self::stage_format_from_plan(p);
         format.quality_epoch = crate::orderdef::QUALITY_EPOCH;
         let stage = job.command.stage().to_string();
-        let mut violations = crate::orderdef::decide_quality(&stage, &format, &p.touches, p.touches_undeclared);
+        let mut violations =
+            crate::orderdef::decide_quality(&stage, &format, &p.touches, p.touches_undeclared);
         violations.extend(crate::orderdef::decide_stage(&stage, &format));
         if crate::orderdef::effective_stage_kind(&stage, &format).as_deref() == Some("impl")
             && crate::orderdef::kernel_touches(&p.touches)
             && !crate::orderdef::has_formal_deliverable(&p.deliverables)
             && !crate::orderdef::waiver_covers(&p.waivers, "contract")
         {
-            violations.push(crate::orderdef::Violation::ContractMissing { stage: stage.clone() });
+            violations.push(crate::orderdef::Violation::ContractMissing {
+                stage: stage.clone(),
+            });
         }
         if violations.is_empty() {
             return Ok(None);
         }
         let refusal = Refusal::FormatInvalid {
             stage: stage.clone(),
-            reasons: violations.iter().map(|v| v.render()).collect::<Vec<_>>().join("；"),
+            reasons: violations
+                .iter()
+                .map(|v| v.render())
+                .collect::<Vec<_>>()
+                .join("；"),
         };
         let rendered = refusal.render();
         let state = self.order_state(&job.order);
-        state.dedup.insert(job.command_id.clone(), DedupEntry { outcome: Some(rendered.clone()), stage: Some(stage) });
+        state.dedup.insert(
+            job.command_id.clone(),
+            DedupEntry {
+                outcome: Some(rendered.clone()),
+                stage: Some(stage),
+            },
+        );
         self.maybe_gate_debt(&job.order.clone(), &refusal);
         Ok(Some(rendered))
     }
@@ -975,8 +1400,13 @@ impl Engine {
             let Some(t) = board.get(&c.stage) else {
                 return Ok(None);
             };
-            let probe = crate::orderdef::StageFormat { stage_kind: t.stage_kind.clone(), ..Default::default() };
-            let freeze = t.freeze || crate::orderdef::effective_stage_kind(&c.stage, &probe).as_deref() == Some("freeze");
+            let probe = crate::orderdef::StageFormat {
+                stage_kind: t.stage_kind.clone(),
+                ..Default::default()
+            };
+            let freeze = t.freeze
+                || crate::orderdef::effective_stage_kind(&c.stage, &probe).as_deref()
+                    == Some("freeze");
             (t.expedite, freeze)
         };
         let mut expedite_active = false;
@@ -993,16 +1423,26 @@ impl Engine {
             }
         }
         let refusal = if is_expedite && !crate::orderdef::expedite_seat_free(seat_taken) {
-            Some(Refusal::ExpediteSeatFull { stage: c.stage.clone() })
+            Some(Refusal::ExpediteSeatFull {
+                stage: c.stage.clone(),
+            })
         } else if !crate::orderdef::admission_allows(is_expedite, is_freeze, expedite_active) {
-            Some(Refusal::MainPaused { stage: c.stage.clone() })
+            Some(Refusal::MainPaused {
+                stage: c.stage.clone(),
+            })
         } else {
             None
         };
         if let Some(refusal) = refusal {
             let rendered = refusal.render();
             let state = self.order_state(&job.order);
-            state.dedup.insert(job.command_id.clone(), DedupEntry { outcome: Some(rendered.clone()), stage: Some(job.command.stage().to_string()) });
+            state.dedup.insert(
+                job.command_id.clone(),
+                DedupEntry {
+                    outcome: Some(rendered.clone()),
+                    stage: Some(job.command.stage().to_string()),
+                },
+            );
             self.maybe_gate_debt(&job.order.clone(), &refusal);
             return Ok(Some(rendered));
         }
@@ -1017,29 +1457,53 @@ impl Engine {
         let refuse = |engine: &mut Engine, job: &Job, refusal: Refusal| {
             let rendered = refusal.render();
             let state = engine.order_state(&job.order);
-            state.dedup.insert(job.command_id.clone(), DedupEntry { outcome: Some(rendered.clone()), stage: Some(job.command.stage().to_string()) });
+            state.dedup.insert(
+                job.command_id.clone(),
+                DedupEntry {
+                    outcome: Some(rendered.clone()),
+                    stage: Some(job.command.stage().to_string()),
+                },
+            );
             Ok(Some(rendered))
         };
         if c.said.is_empty() {
-            let refusal = Refusal::PriorityBoostRefused { stage: stage.clone(), reason: "缺少 said 留痕（升級必須引用已分類原話）".to_string() };
+            let refusal = Refusal::PriorityBoostRefused {
+                stage: stage.clone(),
+                reason: "缺少 said 留痕（升級必須引用已分類原話）".to_string(),
+            };
             return refuse(self, job, refusal);
         }
         for said in &c.said {
             if !self.intent.classified.contains_key(said) {
-                let refusal = Refusal::SaidUnclassified { stage: stage.clone(), said: said.clone() };
+                let refusal = Refusal::SaidUnclassified {
+                    stage: stage.clone(),
+                    said: said.clone(),
+                };
                 let rendered = refusal.render();
                 let state = self.order_state(&job.order);
-                state.dedup.insert(job.command_id.clone(), DedupEntry { outcome: Some(rendered.clone()), stage: Some(job.command.stage().to_string()) });
+                state.dedup.insert(
+                    job.command_id.clone(),
+                    DedupEntry {
+                        outcome: Some(rendered.clone()),
+                        stage: Some(job.command.stage().to_string()),
+                    },
+                );
                 self.maybe_gate_debt(&job.order.clone(), &refusal);
                 return Ok(Some(rendered));
             }
         }
         if c.reason.trim().is_empty() {
-            let refusal = Refusal::PriorityBoostRefused { stage: stage.clone(), reason: "缺少升級理由".to_string() };
+            let refusal = Refusal::PriorityBoostRefused {
+                stage: stage.clone(),
+                reason: "缺少升級理由".to_string(),
+            };
             return refuse(self, job, refusal);
         }
         if c.expiry_seq > 0 && c.expiry_seq <= self.seq {
-            let refusal = Refusal::PriorityBoostRefused { stage: stage.clone(), reason: "expiry 已過（須為未來 seq 或 0 表示不過期）".to_string() };
+            let refusal = Refusal::PriorityBoostRefused {
+                stage: stage.clone(),
+                reason: "expiry 已過（須為未來 seq 或 0 表示不過期）".to_string(),
+            };
             return refuse(self, job, refusal);
         }
         let (state_name, current) = {
@@ -1057,28 +1521,42 @@ impl Engine {
             }
         };
         let Some(state_name) = state_name else {
-            let refusal = Refusal::StageMissing { stage: stage.clone() };
+            let refusal = Refusal::StageMissing {
+                stage: stage.clone(),
+            };
             return refuse(self, job, refusal);
         };
         if state_name != crate::transitions::TaskState::Ready {
-            let refusal = Refusal::PriorityBoostRefused { stage: stage.clone(), reason: format!("段現在是 {}，不搶佔運行中段", state_name.as_str()) };
+            let refusal = Refusal::PriorityBoostRefused {
+                stage: stage.clone(),
+                reason: format!("段現在是 {}，不搶佔運行中段", state_name.as_str()),
+            };
             return refuse(self, job, refusal);
         }
         if c.to_class.index() >= current.index() {
-            let refusal = Refusal::PriorityBoostRefused { stage: stage.clone(), reason: "目標類未高於現行有效類".to_string() };
+            let refusal = Refusal::PriorityBoostRefused {
+                stage: stage.clone(),
+                reason: "目標類未高於現行有效類".to_string(),
+            };
             return refuse(self, job, refusal);
         }
         Ok(None)
     }
 
     fn gate_capability(&mut self, job: &Job, at: &str) -> Result<Option<String>, KernelError> {
-        let gated = matches!(job.command, Command::Commit(_) | Command::HandIn(_) | Command::Release(_) | Command::Refresh(_));
+        let gated = matches!(
+            job.command,
+            Command::Commit(_) | Command::HandIn(_) | Command::Release(_) | Command::Refresh(_)
+        );
         if gated {
             // offered 狀態的 release 是取消 offer：尚未 take、無段憑證，跳過憑證檢查，
             // 由 model::release 以指派憑證（受派者 owner / 派單者 "plan" + attempt）把關。
             if matches!(job.command, Command::Release(_)) {
                 let release_stage = job.command.stage().to_string();
-                let offered = matches!(self.board(&job.order).get(&release_stage).map(|t| t.state), Some(crate::transitions::TaskState::Offered));
+                let offered = matches!(
+                    self.board(&job.order).get(&release_stage).map(|t| t.state),
+                    Some(crate::transitions::TaskState::Offered)
+                );
                 if offered {
                     return Ok(None);
                 }
@@ -1088,17 +1566,41 @@ impl Engine {
                 Command::HandIn(c) => c
                     .changes
                     .iter()
-                    .map(|p| (c.stage.as_str(), c.session.as_str(), c.attempt, p.value().as_str()))
+                    .map(|p| {
+                        (
+                            c.stage.as_str(),
+                            c.session.as_str(),
+                            c.attempt,
+                            p.value().as_str(),
+                        )
+                    })
                     .collect(),
                 Command::Release(c) => vec![(&c.stage, &c.session, c.attempt, "")],
-                Command::Refresh(c) => vec![(&c.stage, &c.session, c.attempt, job.command_id.as_str())],
+                Command::Refresh(c) => {
+                    vec![(&c.stage, &c.session, c.attempt, job.command_id.as_str())]
+                }
                 _ => Vec::new(),
             };
             for (gstage, gsession, gattempt, gchange) in checks {
                 let caller_fp = self.sessions.get(gsession).cloned().unwrap_or_default();
-                if let Some(reason) = self.capability_refusal(&job.order, gstage, gsession, gattempt, job.command.kind(), gchange, at, &caller_fp) {
+                if let Some(reason) = self.capability_refusal(
+                    &job.order,
+                    gstage,
+                    gsession,
+                    gattempt,
+                    job.command.kind(),
+                    gchange,
+                    at,
+                    &caller_fp,
+                ) {
                     let state = self.order_state(&job.order);
-                    state.dedup.insert(job.command_id.clone(), DedupEntry { outcome: Some(reason.clone()), stage: Some(job.command.stage().to_string()) });
+                    state.dedup.insert(
+                        job.command_id.clone(),
+                        DedupEntry {
+                            outcome: Some(reason.clone()),
+                            stage: Some(job.command.stage().to_string()),
+                        },
+                    );
                     return Ok(Some(reason));
                 }
             }
@@ -1113,14 +1615,26 @@ impl Engine {
             use crate::router::Route;
             let refused = match crate::router::route_anomaly(intent) {
                 Route::Proceed | Route::ProceedAssumed => None,
-                Route::Reject => Some(Refusal::IntentRejected { stage: c.stage.clone() }),
-                Route::HoldAsk => Some(Refusal::IntentHeld { stage: c.stage.clone() }),
-                Route::Undo => Some(Refusal::IntentUndo { stage: c.stage.clone() }),
+                Route::Reject => Some(Refusal::IntentRejected {
+                    stage: c.stage.clone(),
+                }),
+                Route::HoldAsk => Some(Refusal::IntentHeld {
+                    stage: c.stage.clone(),
+                }),
+                Route::Undo => Some(Refusal::IntentUndo {
+                    stage: c.stage.clone(),
+                }),
             };
             if let Some(refusal) = refused {
                 let rendered = refusal.render();
                 let state = self.order_state(&job.order);
-                state.dedup.insert(job.command_id.clone(), DedupEntry { outcome: Some(rendered.clone()), stage: Some(job.command.stage().to_string()) });
+                state.dedup.insert(
+                    job.command_id.clone(),
+                    DedupEntry {
+                        outcome: Some(rendered.clone()),
+                        stage: Some(job.command.stage().to_string()),
+                    },
+                );
                 return Ok(Some(rendered));
             }
         }
@@ -1131,10 +1645,19 @@ impl Engine {
         if let Command::Plan(p) = &job.command {
             for said in &p.said {
                 if !self.intent.classified.contains_key(said) {
-                    let refusal = Refusal::SaidUnclassified { stage: p.stage.clone(), said: said.clone() };
+                    let refusal = Refusal::SaidUnclassified {
+                        stage: p.stage.clone(),
+                        said: said.clone(),
+                    };
                     let rendered = refusal.render();
                     let state = self.order_state(&job.order);
-                    state.dedup.insert(job.command_id.clone(), DedupEntry { outcome: Some(rendered.clone()), stage: Some(job.command.stage().to_string()) });
+                    state.dedup.insert(
+                        job.command_id.clone(),
+                        DedupEntry {
+                            outcome: Some(rendered.clone()),
+                            stage: Some(job.command.stage().to_string()),
+                        },
+                    );
                     self.maybe_gate_debt(&job.order.clone(), &refusal);
                     return Ok(Some(rendered));
                 }
@@ -1143,26 +1666,158 @@ impl Engine {
         Ok(None)
     }
 
-    fn gate_accept_and_archive(&mut self, job: &Job) -> Result<Option<String>, KernelError> {
-        if let Command::Accept(c) = &job.command {
-            let accepter_fp = self.sessions.get(&c.session).cloned().unwrap_or_else(|| c.pubkey.clone());
-            let (owner, owner_fp) = self.board(&job.order).get(&c.stage).map(|t| (t.owner.clone(), t.owner_pubkey_fp.clone())).unwrap_or_default();
-            let self_accept = (!owner_fp.is_empty() && !accepter_fp.is_empty() && owner_fp == accepter_fp)
-                || (owner_fp.is_empty() && !c.session.is_empty() && owner == c.session);
-            if self_accept {
-                let refusal = Refusal::SelfAccept { stage: c.stage.clone(), session: c.session.clone() };
+    /// 263 MVP plan gate: a contract-bound plan must pass the strict
+    /// MVP check (resolvable sources against the intent ledger,
+    /// confirmed intent, no placeholders) before any stage is built.
+    fn gate_mvp_plan(&mut self, job: &Job) -> Result<Option<String>, KernelError> {
+        if let Command::Plan(p) = &job.command
+            && let Some(c) = &p.mvp_contract
+        {
+            let known: std::collections::BTreeSet<String> = self
+                .intent
+                .classified
+                .keys()
+                .cloned()
+                .chain(self.intent.nodes.keys().cloned())
+                .collect();
+            let base = self.workspace_root();
+            let resolver = crate::contract::mvp::default_resolver(&known, &base);
+            if let Err(errs) = crate::contract::mvp::check_mvp(c, &resolver) {
+                let refusal = Refusal::FormatInvalid {
+                    stage: p.stage.clone(),
+                    reasons: errs
+                        .iter()
+                        .map(|e| e.render())
+                        .collect::<Vec<_>>()
+                        .join("；"),
+                };
                 let rendered = refusal.render();
                 let state = self.order_state(&job.order);
-                state.dedup.insert(job.command_id.clone(), DedupEntry { outcome: Some(rendered.clone()), stage: Some(job.command.stage().to_string()) });
+                state.dedup.insert(
+                    job.command_id.clone(),
+                    DedupEntry {
+                        outcome: Some(rendered.clone()),
+                        stage: Some(job.command.stage().to_string()),
+                    },
+                );
+                return Ok(Some(rendered));
+            }
+        }
+        Ok(None)
+    }
+
+    /// 263 MVP mount gate: contract-bound stages may only hand in,
+    /// accept, merge, or archive behind a verdict ACCEPT recorded as
+    /// journaled runner evidence. Non-bound stages are unaffected.
+    fn gate_mvp_bound(&mut self, job: &Job) -> Result<Option<String>, KernelError> {
+        if !matches!(
+            job.command,
+            Command::HandIn(_) | Command::Accept(_) | Command::Merge(_) | Command::Archive(_)
+        ) {
+            return Ok(None);
+        }
+        let stage = job.command.stage().to_string();
+        let refusal = {
+            let board = self.board(&job.order);
+            match board.get(&stage) {
+                Some(t) if t.mvp_contract.is_some() => {
+                    let checked = crate::contract::mvp::CheckedMvpContract {
+                        contract: t.mvp_contract.clone().unwrap(),
+                        digest: t.mvp_digest.clone(),
+                    };
+                    let evidence = t.quality.as_ref().and_then(|q| q.mvp_evidence.clone());
+                    match evidence {
+                        Some(ev) => match crate::contract::mvp::verdict_mvp(&checked, &ev) {
+                            crate::contract::mvp::MvpVerdict::Accept => None,
+                            crate::contract::mvp::MvpVerdict::Reject { reasons } => {
+                                Some(Refusal::FormatInvalid {
+                                    stage: stage.clone(),
+                                    reasons: format!(
+                                        "MVP verdict 未 ACCEPT：{}",
+                                        reasons
+                                            .iter()
+                                            .map(|r| r.render())
+                                            .collect::<Vec<_>>()
+                                            .join("；")
+                                    ),
+                                })
+                            }
+                        },
+                        None => Some(Refusal::FormatInvalid {
+                            stage: stage.clone(),
+                            reasons: "MVP verdict 未 ACCEPT：尚無 runner 證據（EVIDENCE_MISSING）"
+                                .to_string(),
+                        }),
+                    }
+                }
+                _ => None,
+            }
+        };
+        if let Some(refusal) = refusal {
+            let rendered = refusal.render();
+            let state = self.order_state(&job.order);
+            state.dedup.insert(
+                job.command_id.clone(),
+                DedupEntry {
+                    outcome: Some(rendered.clone()),
+                    stage: Some(job.command.stage().to_string()),
+                },
+            );
+            return Ok(Some(rendered));
+        }
+        Ok(None)
+    }
+
+    fn gate_accept_and_archive(&mut self, job: &Job) -> Result<Option<String>, KernelError> {
+        if let Command::Accept(c) = &job.command {
+            let accepter_fp = self
+                .sessions
+                .get(&c.session)
+                .cloned()
+                .unwrap_or_else(|| c.pubkey.clone());
+            let (owner, owner_fp) = self
+                .board(&job.order)
+                .get(&c.stage)
+                .map(|t| (t.owner.clone(), t.owner_pubkey_fp.clone()))
+                .unwrap_or_default();
+            let self_accept =
+                (!owner_fp.is_empty() && !accepter_fp.is_empty() && owner_fp == accepter_fp)
+                    || (owner_fp.is_empty() && !c.session.is_empty() && owner == c.session);
+            if self_accept {
+                let refusal = Refusal::SelfAccept {
+                    stage: c.stage.clone(),
+                    session: c.session.clone(),
+                };
+                let rendered = refusal.render();
+                let state = self.order_state(&job.order);
+                state.dedup.insert(
+                    job.command_id.clone(),
+                    DedupEntry {
+                        outcome: Some(rendered.clone()),
+                        stage: Some(job.command.stage().to_string()),
+                    },
+                );
                 self.maybe_gate_debt(&job.order.clone(), &refusal);
                 return Ok(Some(rendered));
             }
         }
         if let Command::Accept(c) = &job.command {
-            let accepter_fp = self.sessions.get(&c.session).cloned().unwrap_or_else(|| c.pubkey.clone());
-            if let Some(reason) = self.execute_sealed(&job.order, &c.stage, &accepter_fp, &c.sealed)? {
+            let accepter_fp = self
+                .sessions
+                .get(&c.session)
+                .cloned()
+                .unwrap_or_else(|| c.pubkey.clone());
+            if let Some(reason) =
+                self.execute_sealed(&job.order, &c.stage, &accepter_fp, &c.sealed)?
+            {
                 let state = self.order_state(&job.order);
-                state.dedup.insert(job.command_id.clone(), DedupEntry { outcome: Some(reason.clone()), stage: Some(job.command.stage().to_string()) });
+                state.dedup.insert(
+                    job.command_id.clone(),
+                    DedupEntry {
+                        outcome: Some(reason.clone()),
+                        stage: Some(job.command.stage().to_string()),
+                    },
+                );
                 return Ok(Some(reason));
             }
         }
@@ -1171,7 +1826,15 @@ impl Engine {
             let (prev, current, best, conditions, registry, stage_kind_s, quality_epoch_s) = {
                 let board = self.board(&job.order);
                 match board.get(&stage) {
-                    Some(t) => (t.prev_quality.clone(), t.quality.clone(), t.best_quality.clone(), t.conditions.clone(), t.metric_dirs.clone(), t.stage_kind.clone(), t.quality_epoch),
+                    Some(t) => (
+                        t.prev_quality.clone(),
+                        t.quality.clone(),
+                        t.best_quality.clone(),
+                        t.conditions.clone(),
+                        t.metric_dirs.clone(),
+                        t.stage_kind.clone(),
+                        t.quality_epoch,
+                    ),
                     None => (None, None, None, Vec::new(), BTreeMap::new(), None, 0),
                 }
             };
@@ -1179,10 +1842,18 @@ impl Engine {
                 && !cur_q.sig.is_empty()
                 && !self.quality_sig_valid(&job.order, &stage, cur_q.seq, cur_q)
             {
-                let refusal = Refusal::EvidenceSignature { stage: stage.clone() };
+                let refusal = Refusal::EvidenceSignature {
+                    stage: stage.clone(),
+                };
                 let rendered = refusal.render();
                 let state = self.order_state(&job.order);
-                state.dedup.insert(job.command_id.clone(), DedupEntry { outcome: Some(rendered.clone()), stage: Some(job.command.stage().to_string()) });
+                state.dedup.insert(
+                    job.command_id.clone(),
+                    DedupEntry {
+                        outcome: Some(rendered.clone()),
+                        stage: Some(job.command.stage().to_string()),
+                    },
+                );
                 return Ok(Some(rendered));
             }
             if let Some(cur_q) = &current {
@@ -1195,20 +1866,45 @@ impl Engine {
                 if !violations.is_empty() {
                     let refusal = Refusal::RatchetRefused {
                         stage: stage.clone(),
-                        reasons: violations.iter().map(|v| v.render()).collect::<Vec<_>>().join("；"),
+                        reasons: violations
+                            .iter()
+                            .map(|v| v.render())
+                            .collect::<Vec<_>>()
+                            .join("；"),
                     };
                     let rendered = refusal.render();
                     let state = self.order_state(&job.order);
-                    state.dedup.insert(job.command_id.clone(), DedupEntry { outcome: Some(rendered.clone()), stage: Some(job.command.stage().to_string()) });
+                    state.dedup.insert(
+                        job.command_id.clone(),
+                        DedupEntry {
+                            outcome: Some(rendered.clone()),
+                            stage: Some(job.command.stage().to_string()),
+                        },
+                    );
                     return Ok(Some(rendered));
                 }
-                let probe = crate::orderdef::StageFormat { stage_kind: stage_kind_s.clone(), quality_epoch: quality_epoch_s, ..Default::default() };
-                let seal_reasons = crate::orderdef::seal_v2_refusals(&stage, &probe, cur_q, &Self::git_head_sha(&self.workspace.clone()));
+                let probe = crate::orderdef::StageFormat {
+                    stage_kind: stage_kind_s.clone(),
+                    quality_epoch: quality_epoch_s,
+                    ..Default::default()
+                };
+                let seal_head = Self::git_head_sha(&self.stage_workspace_root(&job.order, &stage));
+                let seal_reasons =
+                    crate::orderdef::seal_v2_refusals(&stage, &probe, cur_q, &seal_head);
                 if !seal_reasons.is_empty() {
-                    let refusal = Refusal::VerdictResidual { stage: stage.clone(), reasons: seal_reasons.join("；") };
+                    let refusal = Refusal::VerdictResidual {
+                        stage: stage.clone(),
+                        reasons: seal_reasons.join("；"),
+                    };
                     let rendered = refusal.render();
                     let state = self.order_state(&job.order);
-                    state.dedup.insert(job.command_id.clone(), DedupEntry { outcome: Some(rendered.clone()), stage: Some(job.command.stage().to_string()) });
+                    state.dedup.insert(
+                        job.command_id.clone(),
+                        DedupEntry {
+                            outcome: Some(rendered.clone()),
+                            stage: Some(job.command.stage().to_string()),
+                        },
+                    );
                     return Ok(Some(rendered));
                 }
             }
@@ -1217,11 +1913,27 @@ impl Engine {
             let archive_stage = job.command.stage().to_string();
             let board = self.board(&job.order);
             if let Some(t) = board.get(&archive_stage) {
-                let is_verdict = crate::orderdef::effective_stage_kind(&archive_stage, &crate::orderdef::StageFormat { stage_kind: t.stage_kind.clone(), ..Default::default() }).as_deref() == Some("verdict");
+                let is_verdict = crate::orderdef::effective_stage_kind(
+                    &archive_stage,
+                    &crate::orderdef::StageFormat {
+                        stage_kind: t.stage_kind.clone(),
+                        ..Default::default()
+                    },
+                )
+                .as_deref()
+                    == Some("verdict");
                 if is_verdict && t.quality_epoch >= 1 && t.feedback_refs.is_empty() {
-                    let reason = format!("段 {archive_stage} archive 缺回饋宣告：verdict 段須以 feedback_refs 宣告衍生單或 none 理由");
+                    let reason = format!(
+                        "段 {archive_stage} archive 缺回饋宣告：verdict 段須以 feedback_refs 宣告衍生單或 none 理由"
+                    );
                     let state = self.order_state(&job.order);
-                    state.dedup.insert(job.command_id.clone(), DedupEntry { outcome: Some(reason.clone()), stage: Some(job.command.stage().to_string()) });
+                    state.dedup.insert(
+                        job.command_id.clone(),
+                        DedupEntry {
+                            outcome: Some(reason.clone()),
+                            stage: Some(job.command.stage().to_string()),
+                        },
+                    );
                     return Ok(Some(reason));
                 }
             }
@@ -1230,7 +1942,13 @@ impl Engine {
             && let Some(reason) = self.verify_replay(&job.order)?
         {
             let state = self.order_state(&job.order);
-            state.dedup.insert(job.command_id.clone(), DedupEntry { outcome: Some(reason.clone()), stage: Some(job.command.stage().to_string()) });
+            state.dedup.insert(
+                job.command_id.clone(),
+                DedupEntry {
+                    outcome: Some(reason.clone()),
+                    stage: Some(job.command.stage().to_string()),
+                },
+            );
             return Ok(Some(reason));
         }
         Ok(None)

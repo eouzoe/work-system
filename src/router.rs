@@ -58,7 +58,10 @@ pub fn route_anomaly(input: &AnomalyInput) -> Route {
     if !input.legal || !input.credential_ok {
         return Route::Reject;
     }
-    if input.effect_class == EffectClass::C || !input.reversible || input.clarity == Clarity::ExplicitOpen {
+    if input.effect_class == EffectClass::C
+        || !input.reversible
+        || input.clarity == Clarity::ExplicitOpen
+    {
         return Route::HoldAsk;
     }
     if !input.compensation_known {
@@ -129,7 +132,9 @@ mod proofs {
         let input = any_input();
         if input.legal
             && input.credential_ok
-            && (input.effect_class == EffectClass::C || !input.reversible || input.clarity == Clarity::ExplicitOpen)
+            && (input.effect_class == EffectClass::C
+                || !input.reversible
+                || input.clarity == Clarity::ExplicitOpen)
         {
             assert_eq!(route_anomaly(&input), Route::HoldAsk);
         }

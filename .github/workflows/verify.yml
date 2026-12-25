@@ -55,6 +55,10 @@ jobs:
           tar -xzf "$RUNNER_TEMP/jj.tar.gz" -C "$RUNNER_TEMP/bin" ./jj
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
           "$RUNNER_TEMP/bin/jj" --version
+      - name: Install Lean (elan, pinned by lean-toolchain for formal_gate)
+        run: |
+          curl -fsSL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain leanprover/lean4:v4.36.0
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
       - run: cargo test --locked
       - run: cargo clippy --locked --all-targets -- -D warnings
 

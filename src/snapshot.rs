@@ -41,7 +41,13 @@ fn walk(root: &Path, out: &mut Vec<PathBuf>, fenced: bool) -> Result<(), KernelE
             .require_git(false)
             .follow_links(false);
     } else {
-        builder.standard_filters(true).hidden(false).follow_links(false).parents(false).hidden(false).require_git(false);
+        builder
+            .standard_filters(true)
+            .hidden(false)
+            .follow_links(false)
+            .parents(false)
+            .hidden(false)
+            .require_git(false);
     }
     for entry in builder.build() {
         let entry = entry.map_err(|e| KernelError::Snapshot(IoFailure::message(e.to_string())))?;
@@ -51,11 +57,21 @@ fn walk(root: &Path, out: &mut Vec<PathBuf>, fenced: bool) -> Result<(), KernelE
         }
         let rel = path
             .strip_prefix(root)
-            .map_err(|e| KernelError::Snapshot(IoFailure::message(format!("strip prefix {}: {e}", path.display()))))?
+            .map_err(|e| {
+                KernelError::Snapshot(IoFailure::message(format!(
+                    "strip prefix {}: {e}",
+                    path.display()
+                )))
+            })?
             .to_string_lossy()
             .to_string();
         let excluded = if fenced {
-            rel.split('/').any(|c| matches!(c, ".git" | ".jj" | ".work-system-rust" | ".wsrust" | "target"))
+            rel.split('/').any(|c| {
+                matches!(
+                    c,
+                    ".git" | ".jj" | ".work-system-rust" | ".wsrust" | "target"
+                )
+            })
         } else {
             rel == ".wsrust"
                 || rel.starts_with(".wsrust/")
@@ -75,27 +91,48 @@ fn walk(root: &Path, out: &mut Vec<PathBuf>, fenced: bool) -> Result<(), KernelE
     Ok(())
 }
 
-pub fn scan(root: &Path, baseline: &BTreeMap<String, ManifestEntry>, blob_dir: &Path) -> Result<ScanOutcome, KernelError> {
+pub fn scan(
+    root: &Path,
+    baseline: &BTreeMap<String, ManifestEntry>,
+    blob_dir: &Path,
+) -> Result<ScanOutcome, KernelError> {
     scan_with(root, baseline, blob_dir, false)
 }
 
-pub fn scan_fenced(root: &Path, baseline: &BTreeMap<String, ManifestEntry>, blob_dir: &Path) -> Result<ScanOutcome, KernelError> {
+pub fn scan_fenced(
+    root: &Path,
+    baseline: &BTreeMap<String, ManifestEntry>,
+    blob_dir: &Path,
+) -> Result<ScanOutcome, KernelError> {
     scan_with(root, baseline, blob_dir, true)
 }
 
-fn scan_with(root: &Path, baseline: &BTreeMap<String, ManifestEntry>, blob_dir: &Path, fenced: bool) -> Result<ScanOutcome, KernelError> {
+fn scan_with(
+    root: &Path,
+    baseline: &BTreeMap<String, ManifestEntry>,
+    blob_dir: &Path,
+    fenced: bool,
+) -> Result<ScanOutcome, KernelError> {
     let mut files = Vec::new();
     walk(root, &mut files, fenced)?;
     let mut outcome = ScanOutcome::default();
     for path in files {
         let rel = path
             .strip_prefix(root)
-            .map_err(|e| KernelError::Snapshot(IoFailure::message(format!("strip prefix {}: {e}", path.display()))))?
+            .map_err(|e| {
+                KernelError::Snapshot(IoFailure::message(format!(
+                    "strip prefix {}: {e}",
+                    path.display()
+                )))
+            })?
             .to_string_lossy()
             .to_string();
-        let is_symlink = std::fs::symlink_metadata(&path).map(|m| m.file_type().is_symlink()).unwrap_or(false);
+        let is_symlink = std::fs::symlink_metadata(&path)
+            .map(|m| m.file_type().is_symlink())
+            .unwrap_or(false);
         let meta = if is_symlink {
-            std::fs::symlink_metadata(&path).map_err(|e| KernelError::Snapshot(IoFailure::from(e)))?
+            std::fs::symlink_metadata(&path)
+                .map_err(|e| KernelError::Snapshot(IoFailure::from(e)))?
         } else {
             std::fs::metadata(&path).map_err(|e| KernelError::Snapshot(IoFailure::from(e)))?
         };
@@ -107,23 +144,30 @@ fn scan_with(root: &Path, baseline: &BTreeMap<String, ManifestEntry>, blob_dir: 
             hash: None,
         };
         let reuse = baseline.get(&rel).filter(|b| {
-            b.size == entry_now.size && b.mtime_ns == entry_now.mtime_ns && b.ctime_ns == entry_now.ctime_ns && b.hash.is_some()
+            b.size == entry_now.size
+                && b.mtime_ns == entry_now.mtime_ns
+                && b.ctime_ns == entry_now.ctime_ns
+                && b.hash.is_some()
         });
         let mut entry = entry_now;
         if let Some(b) = reuse {
             entry.hash = b.hash.clone();
             outcome.reused += 1;
         } else if is_symlink {
-            let target = std::fs::read_link(&path).map_err(|e| KernelError::Snapshot(IoFailure::from(e)))?;
+            let target =
+                std::fs::read_link(&path).map_err(|e| KernelError::Snapshot(IoFailure::from(e)))?;
             entry.hash = Some(sha256_hex(target.to_string_lossy().as_bytes()));
             outcome.hashed += 1;
         } else {
-            let bytes = std::fs::read(&path).map_err(|e| KernelError::Snapshot(IoFailure::from(e)))?;
+            let bytes =
+                std::fs::read(&path).map_err(|e| KernelError::Snapshot(IoFailure::from(e)))?;
             let hash = sha256_hex(&bytes);
             let blob_path = blob_dir.join(&hash[..2]).join(&hash);
             if !blob_path.exists() {
-                std::fs::create_dir_all(blob_path.parent().unwrap()).map_err(|e| KernelError::Snapshot(IoFailure::from(e)))?;
-                std::fs::write(&blob_path, &bytes).map_err(|e| KernelError::Snapshot(IoFailure::from(e)))?;
+                std::fs::create_dir_all(blob_path.parent().unwrap())
+                    .map_err(|e| KernelError::Snapshot(IoFailure::from(e)))?;
+                std::fs::write(&blob_path, &bytes)
+                    .map_err(|e| KernelError::Snapshot(IoFailure::from(e)))?;
             }
             entry.hash = Some(hash);
             outcome.hashed += 1;
@@ -139,7 +183,10 @@ fn is_vcs_metadata(path: &str) -> bool {
     path.split('/').any(|c| matches!(c, ".jj" | ".git"))
 }
 
-pub fn touched(baseline: &BTreeMap<String, ManifestEntry>, current: &BTreeMap<String, ManifestEntry>) -> BTreeSet<String> {
+pub fn touched(
+    baseline: &BTreeMap<String, ManifestEntry>,
+    current: &BTreeMap<String, ManifestEntry>,
+) -> BTreeSet<String> {
     let mut out = BTreeSet::new();
     for (path, entry) in current {
         if is_vcs_metadata(path) {
@@ -163,21 +210,29 @@ pub fn touched(baseline: &BTreeMap<String, ManifestEntry>, current: &BTreeMap<St
     out
 }
 
-pub fn collect_garbage(blob_dir: &Path, keep: &std::collections::BTreeSet<String>) -> Result<usize, KernelError> {
+pub fn collect_garbage(
+    blob_dir: &Path,
+    keep: &std::collections::BTreeSet<String>,
+) -> Result<usize, KernelError> {
     let mut removed = 0usize;
     if !blob_dir.exists() {
         return Ok(0);
     }
-    for prefix in std::fs::read_dir(blob_dir).map_err(|e| KernelError::Snapshot(IoFailure::from(e)))? {
+    for prefix in
+        std::fs::read_dir(blob_dir).map_err(|e| KernelError::Snapshot(IoFailure::from(e)))?
+    {
         let prefix = prefix.map_err(|e| KernelError::Snapshot(IoFailure::from(e)))?;
         if !prefix.file_type().map(|t| t.is_dir()).unwrap_or(false) {
             continue;
         }
-        for entry in std::fs::read_dir(prefix.path()).map_err(|e| KernelError::Snapshot(IoFailure::from(e)))? {
+        for entry in std::fs::read_dir(prefix.path())
+            .map_err(|e| KernelError::Snapshot(IoFailure::from(e)))?
+        {
             let entry = entry.map_err(|e| KernelError::Snapshot(IoFailure::from(e)))?;
             let hash = entry.file_name().to_string_lossy().to_string();
             if !keep.contains(&hash) {
-                std::fs::remove_file(entry.path()).map_err(|e| KernelError::Snapshot(IoFailure::from(e)))?;
+                std::fs::remove_file(entry.path())
+                    .map_err(|e| KernelError::Snapshot(IoFailure::from(e)))?;
                 removed += 1;
             }
         }
@@ -191,7 +246,12 @@ mod tests {
     use super::*;
 
     fn tmpdir(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("wsrust-snap-{}-{}-{:?}", name, std::process::id(), std::time::SystemTime::now()));
+        let dir = std::env::temp_dir().join(format!(
+            "wsrust-snap-{}-{}-{:?}",
+            name,
+            std::process::id(),
+            std::time::SystemTime::now()
+        ));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
@@ -212,13 +272,19 @@ mod tests {
         let second = scan(&root, &first.manifest, &blobs).unwrap();
         assert_eq!(second.hashed, 1, "only the changed file is re-hashed");
         assert_eq!(second.reused, 1);
-        assert_eq!(touched(&first.manifest, &second.manifest), BTreeSet::from(["b.txt".to_string()]));
+        assert_eq!(
+            touched(&first.manifest, &second.manifest),
+            BTreeSet::from(["b.txt".to_string()])
+        );
 
         std::fs::remove_file(root.join("a.txt")).unwrap();
         let third = scan(&root, &second.manifest, &blobs).unwrap();
         assert_eq!(third.hashed, 0);
         assert_eq!(third.manifest.len(), 1);
-        assert_eq!(touched(&second.manifest, &third.manifest), BTreeSet::from(["a.txt".to_string()]));
+        assert_eq!(
+            touched(&second.manifest, &third.manifest),
+            BTreeSet::from(["a.txt".to_string()])
+        );
         let _ = std::fs::remove_dir_all(&root);
         let _ = std::fs::remove_dir_all(&blobs);
     }
@@ -235,7 +301,11 @@ mod tests {
         std::os::unix::fs::symlink("..", root.join("loop")).unwrap();
         std::os::unix::fs::symlink("keep.txt", root.join("link.txt")).unwrap();
         let outcome = scan(&root, &BTreeMap::new(), &blobs).unwrap();
-        assert!(outcome.manifest.contains_key("keep.txt"), "manifest: {:?}", outcome.manifest.keys().collect::<Vec<_>>());
+        assert!(
+            outcome.manifest.contains_key("keep.txt"),
+            "manifest: {:?}",
+            outcome.manifest.keys().collect::<Vec<_>>()
+        );
         assert!(!outcome.manifest.contains_key("ignored.txt"));
         assert!(!outcome.manifest.contains_key("build/out.bin"));
         assert!(outcome.manifest.contains_key("loop"));
@@ -255,11 +325,21 @@ mod tests {
         std::fs::write(root.join("keep.txt"), "keep").unwrap();
         let outcome = scan_fenced(&root, &BTreeMap::new(), &blobs).unwrap();
         assert!(outcome.manifest.contains_key("keep.txt"));
-        assert!(!outcome.manifest.keys().any(|k| k.starts_with(".jj/") || k.starts_with(".git/")), "manifest: {:?}", outcome.manifest.keys().collect::<Vec<_>>());
+        assert!(
+            !outcome
+                .manifest
+                .keys()
+                .any(|k| k.starts_with(".jj/") || k.starts_with(".git/")),
+            "manifest: {:?}",
+            outcome.manifest.keys().collect::<Vec<_>>()
+        );
         std::fs::write(root.join(".jj/repo/index"), "v2-changed").unwrap();
         std::fs::write(root.join("keep.txt"), "keep-changed").unwrap();
         let after = scan_fenced(&root, &outcome.manifest, &blobs).unwrap();
-        assert_eq!(touched(&outcome.manifest, &after.manifest), BTreeSet::from(["keep.txt".to_string()]));
+        assert_eq!(
+            touched(&outcome.manifest, &after.manifest),
+            BTreeSet::from(["keep.txt".to_string()])
+        );
         let _ = std::fs::remove_dir_all(&root);
         let _ = std::fs::remove_dir_all(&blobs);
     }
@@ -279,15 +359,26 @@ mod tests {
         std::fs::create_dir_all(root.join(".work-system-rust")).unwrap();
         std::fs::write(root.join(".work-system-rust/seg-000.bin"), "seg").unwrap();
         let outcome = scan_fenced(&root, &BTreeMap::new(), &blobs).unwrap();
-        assert!(outcome.manifest.contains_key("ignored.txt"), "manifest: {:?}", outcome.manifest.keys().collect::<Vec<_>>());
+        assert!(
+            outcome.manifest.contains_key("ignored.txt"),
+            "manifest: {:?}",
+            outcome.manifest.keys().collect::<Vec<_>>()
+        );
         assert!(outcome.manifest.contains_key("build/out.bin"));
         assert!(!outcome.manifest.contains_key("target/debug/app"));
         assert!(!outcome.manifest.contains_key(".git/config"));
-        assert!(!outcome.manifest.contains_key(".work-system-rust/seg-000.bin"));
+        assert!(
+            !outcome
+                .manifest
+                .contains_key(".work-system-rust/seg-000.bin")
+        );
         let changed = scan_fenced(&root, &outcome.manifest, &blobs).unwrap();
         std::fs::write(root.join("ignored.txt"), "changed").unwrap();
         let after = scan_fenced(&root, &changed.manifest, &blobs).unwrap();
-        assert_eq!(touched(&changed.manifest, &after.manifest), BTreeSet::from(["ignored.txt".to_string()]));
+        assert_eq!(
+            touched(&changed.manifest, &after.manifest),
+            BTreeSet::from(["ignored.txt".to_string()])
+        );
         let _ = std::fs::remove_dir_all(&root);
         let _ = std::fs::remove_dir_all(&blobs);
     }
@@ -298,12 +389,18 @@ mod tests {
         std::fs::write(root.join("a.txt"), "alpha").unwrap();
         std::fs::write(root.join("b.txt"), "beta").unwrap();
         let outcome = scan(&root, &BTreeMap::new(), &blobs).unwrap();
-        let hashes: Vec<String> = outcome.manifest.values().filter_map(|e| e.hash.clone()).collect();
+        let hashes: Vec<String> = outcome
+            .manifest
+            .values()
+            .filter_map(|e| e.hash.clone())
+            .collect();
         assert_eq!(hashes.len(), 2);
         let keep: std::collections::BTreeSet<String> = hashes.iter().take(1).cloned().collect();
         let removed = collect_garbage(&blobs, &keep).unwrap();
         assert_eq!(removed, 1);
-        let kept_path = blobs.join(&keep.iter().next().unwrap()[..2]).join(keep.iter().next().unwrap());
+        let kept_path = blobs
+            .join(&keep.iter().next().unwrap()[..2])
+            .join(keep.iter().next().unwrap());
         assert!(kept_path.exists());
         let _ = std::fs::remove_dir_all(&root);
         let _ = std::fs::remove_dir_all(&blobs);

@@ -1,4 +1,4 @@
-use crate::transitions::{legal_from, TaskState};
+use crate::transitions::{TaskState, legal_from};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
 
@@ -121,6 +121,11 @@ pub struct Task {
     pub orchestra_roles: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub resource_needs: Vec<String>,
+    /// 263 MVP: contract bound at plan (journal-replayed via wire).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mvp_contract: Option<crate::contract::mvp::MvpContract>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub mvp_digest: String,
 }
 
 impl Task {
@@ -173,6 +178,8 @@ impl Task {
             propositions: Vec::new(),
             orchestra_roles: Vec::new(),
             resource_needs: Vec::new(),
+            mvp_contract: None,
+            mvp_digest: String::new(),
         }
     }
     pub fn tries(&self) -> u32 {
@@ -192,48 +199,144 @@ impl Task {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Refusal {
-    StateMismatch { id: String, state: String, suffix: String },
-    FencedOwner { id: String, owner: String, session: String },
-    FencedAttempt { id: String, attempt: u32, given: u32 },
-    RunMissing { id: String },
-    NoChanges { id: String },
-    RepairCauseMissing { id: String },
-    RetractState { stage: String, state: String },
-    RetractDependents { stage: String, dependents: String },
-    StageMissing { stage: String },
-    DuplicateStage { stage: String },
-    NeedsMissing { missing: String },
-    FingerprintMismatch { incoming: String, stamped: String },
-    UnknownCommand { kind: String },
-    UnprovenChange { id: String, change: String },
-    IntentRejected { stage: String },
-    IntentHeld { stage: String },
-    IntentUndo { stage: String },
-    FormatInvalid { stage: String, reasons: String },
-    SaidUnclassified { stage: String, said: String },
-    RatchetRefused { stage: String, reasons: String },
-    SelfAccept { stage: String, session: String },
-    SignatureFailed { stage: String },
-    MissingSignature { stage: String },
-    EvidenceSignature { stage: String },
-    EvidenceFloor { stage: String, got: String, floor: f64 },
-    VerdictResidual { stage: String, reasons: String },
-    PriorityBoostRefused { stage: String, reason: String },
-    ContractUnfulfilled { stage: String, paths: String },
-    ExpediteSeatFull { stage: String },
-    MainPaused { stage: String },
-    RoleRefused { stage: String, action: String },
-    UnshapedNode { node: String, order: String },
-    ProcessesMissing { line: String },
-    ExpansionConflict { stage: String, reason: String },
+    StateMismatch {
+        id: String,
+        state: String,
+        suffix: String,
+    },
+    FencedOwner {
+        id: String,
+        owner: String,
+        session: String,
+    },
+    FencedAttempt {
+        id: String,
+        attempt: u32,
+        given: u32,
+    },
+    RunMissing {
+        id: String,
+    },
+    NoChanges {
+        id: String,
+    },
+    RepairCauseMissing {
+        id: String,
+    },
+    RetractState {
+        stage: String,
+        state: String,
+    },
+    RetractDependents {
+        stage: String,
+        dependents: String,
+    },
+    StageMissing {
+        stage: String,
+    },
+    DuplicateStage {
+        stage: String,
+    },
+    NeedsMissing {
+        missing: String,
+    },
+    FingerprintMismatch {
+        incoming: String,
+        stamped: String,
+    },
+    UnknownCommand {
+        kind: String,
+    },
+    UnprovenChange {
+        id: String,
+        change: String,
+    },
+    IntentRejected {
+        stage: String,
+    },
+    IntentHeld {
+        stage: String,
+    },
+    IntentUndo {
+        stage: String,
+    },
+    FormatInvalid {
+        stage: String,
+        reasons: String,
+    },
+    SaidUnclassified {
+        stage: String,
+        said: String,
+    },
+    RatchetRefused {
+        stage: String,
+        reasons: String,
+    },
+    SelfAccept {
+        stage: String,
+        session: String,
+    },
+    SignatureFailed {
+        stage: String,
+    },
+    MissingSignature {
+        stage: String,
+    },
+    EvidenceSignature {
+        stage: String,
+    },
+    EvidenceFloor {
+        stage: String,
+        got: String,
+        floor: f64,
+    },
+    VerdictResidual {
+        stage: String,
+        reasons: String,
+    },
+    PriorityBoostRefused {
+        stage: String,
+        reason: String,
+    },
+    ContractUnfulfilled {
+        stage: String,
+        paths: String,
+    },
+    ExpediteSeatFull {
+        stage: String,
+    },
+    MainPaused {
+        stage: String,
+    },
+    RoleRefused {
+        stage: String,
+        action: String,
+    },
+    UnshapedNode {
+        node: String,
+        order: String,
+    },
+    ProcessesMissing {
+        line: String,
+    },
+    ExpansionConflict {
+        stage: String,
+        reason: String,
+    },
 }
 
 impl Refusal {
     pub fn render(&self) -> String {
         match self {
-            Refusal::StateMismatch { id, state, suffix } => format!("{id} 現在是 {state}，{suffix}"),
+            Refusal::StateMismatch { id, state, suffix } => {
+                format!("{id} 現在是 {state}，{suffix}")
+            }
             Refusal::FencedOwner { id, owner, session } => {
-                let who = if owner.is_empty() { "沒有人".to_string() } else { owner.clone() };
+                let who = if owner.is_empty() {
+                    "沒有人".to_string()
+                } else {
+                    owner.clone()
+                };
                 format!("{id} 派給的是 {who}，不是 {session}")
             }
             Refusal::FencedAttempt { id, attempt, given } => {
@@ -259,7 +362,9 @@ impl Refusal {
             Refusal::SaidUnclassified { stage, said } => {
                 format!("{stage} 引用的 said:{said} 還沒分類，先到意圖那一側分類再建這一格")
             }
-            Refusal::RatchetRefused { stage, reasons } => format!("{stage} 品質棘輪不通過：{reasons}"),
+            Refusal::RatchetRefused { stage, reasons } => {
+                format!("{stage} 品質棘輪不通過：{reasons}")
+            }
             Refusal::SelfAccept { stage, session } => {
                 format!("{stage} 是 {session} 自己做的，不能自己驗收，請換一個會話來驗")
             }
@@ -282,7 +387,9 @@ impl Refusal {
                 format!("{stage} 優先級升級被拒：{reason}")
             }
             Refusal::ContractUnfulfilled { stage, paths } => {
-                format!("{stage} contract-first 未履約：實際觸及內核路徑 {paths} 但無 formal deliverable 或聯署豁免，拒絕入帳")
+                format!(
+                    "{stage} contract-first 未履約：實際觸及內核路徑 {paths} 但無 formal deliverable 或聯署豁免，拒絕入帳"
+                )
             }
             Refusal::ExpediteSeatFull { stage } => {
                 format!("{stage} expedite 席位已滿（同時至多一段加急進行中），拒絕接單")
@@ -302,8 +409,12 @@ impl Refusal {
             Refusal::ExpansionConflict { stage, reason } => {
                 format!("{stage} 展開衝突：{reason}")
             }
-            Refusal::UnprovenChange { id, change } => format!("{id} 變更 {change} 未經證明就不能交"),
-            Refusal::IntentRejected { stage } => format!("{stage} 的派工意圖被拒（合法性或憑證不符）"),
+            Refusal::UnprovenChange { id, change } => {
+                format!("{id} 變更 {change} 未經證明就不能交")
+            }
+            Refusal::IntentRejected { stage } => {
+                format!("{stage} 的派工意圖被拒（合法性或憑證不符）")
+            }
             Refusal::IntentHeld { stage } => format!("{stage} 的派工意圖被保留，等待再確認"),
             Refusal::IntentUndo { stage } => format!("{stage} 已有異常發生，需先復原再派工"),
         }
@@ -350,7 +461,11 @@ pub fn refresh(task: &mut Task, done: &HashSet<String>) {
     let free = task.needs.iter().all(|n| done.contains(n));
     if task.state == TaskState::Blocked && free {
         task.state = TaskState::Ready;
-    } else if matches!(task.state, TaskState::Ready | TaskState::Offered | TaskState::Taken) && !free {
+    } else if matches!(
+        task.state,
+        TaskState::Ready | TaskState::Offered | TaskState::Taken
+    ) && !free
+    {
         task.owner = String::new();
         task.owner_pubkey_fp = String::new();
         task.state = TaskState::Blocked;
@@ -383,13 +498,23 @@ pub fn commit(task: &mut Task, session: &str, attempt: u32, at: &str, change: &s
     Ok(())
 }
 
-pub fn hand_in(task: &mut Task, session: &str, attempt: u32, at: &str, changes: &[String]) -> Outcome {
+pub fn hand_in(
+    task: &mut Task,
+    session: &str,
+    attempt: u32,
+    at: &str,
+    changes: &[String],
+) -> Outcome {
     legal(task, "HandIn", "不能交")?;
     if task.line != "him" && task.run.trim().is_empty() {
-        return Err(Refusal::RunMissing { id: task.id.clone() });
+        return Err(Refusal::RunMissing {
+            id: task.id.clone(),
+        });
     }
     if task.changes.is_empty() || changes.is_empty() {
-        return Err(Refusal::NoChanges { id: task.id.clone() });
+        return Err(Refusal::NoChanges {
+            id: task.id.clone(),
+        });
     }
     for change in changes {
         if !task.changes.contains(change) {
@@ -428,7 +553,14 @@ pub fn archive(task: &mut Task, at: &str) -> Outcome {
     Ok(())
 }
 
-fn give_back(task: &mut Task, at: &str, by: &str, kind: &str, reason: &str, drop_last_change: bool) {
+fn give_back(
+    task: &mut Task,
+    at: &str,
+    by: &str,
+    kind: &str,
+    reason: &str,
+    drop_last_change: bool,
+) {
     if drop_last_change {
         task.changes.pop();
     }
@@ -436,7 +568,11 @@ fn give_back(task: &mut Task, at: &str, by: &str, kind: &str, reason: &str, drop
     task.owner_pubkey_fp = String::new();
     if task.tries() >= MAX_ATTEMPTS {
         task.state = TaskState::Escalated;
-        let note = format!("{}；這一輪試了 {} 次，通知統籌規劃查原因、修好再放回", reason, task.tries());
+        let note = format!(
+            "{}；這一輪試了 {} 次，通知統籌規劃查原因、修好再放回",
+            reason,
+            task.tries()
+        );
         task.logged(at, by, kind, &note);
     } else {
         task.state = TaskState::Ready;
@@ -459,7 +595,9 @@ pub fn merge_fail(task: &mut Task, at: &str, reason: &str) -> Outcome {
 pub fn repair(task: &mut Task, at: &str, cause: &str) -> Outcome {
     legal(task, "RepairStage", "沒有升級，不用修復")?;
     if cause.trim().is_empty() {
-        return Err(Refusal::RepairCauseMissing { id: task.id.clone() });
+        return Err(Refusal::RepairCauseMissing {
+            id: task.id.clone(),
+        });
     }
     task.round = task.attempt;
     task.state = TaskState::Ready;
@@ -471,7 +609,8 @@ pub fn release(task: &mut Task, session: &str, attempt: u32, at: &str, reason: &
     legal(task, "ReleaseStage", "不能退件")?;
     // offered 狀態的取消（release 語意）：尚未 take、無段憑證可言，改以指派憑證驗證——
     // 受派者（owner）或派單者（"plan"）持目前 attempt 即可取消，不合者拒絕。
-    let offered_cancel = task.state == TaskState::Offered && (session == task.owner || session == "plan");
+    let offered_cancel =
+        task.state == TaskState::Offered && (session == task.owner || session == "plan");
     if offered_cancel {
         if task.attempt != attempt {
             return Err(Refusal::FencedAttempt {
@@ -526,23 +665,45 @@ mod tests {
     #[test]
     fn refusal_renders_human_sentences() {
         assert_eq!(
-            Refusal::StateMismatch { id: "s1".into(), state: "ready".into(), suffix: "不能派".into() }.render(),
+            Refusal::StateMismatch {
+                id: "s1".into(),
+                state: "ready".into(),
+                suffix: "不能派".into()
+            }
+            .render(),
             "s1 現在是 ready，不能派"
         );
         assert_eq!(
-            Refusal::FencedOwner { id: "s1".into(), owner: "".into(), session: "sess-2".into() }.render(),
+            Refusal::FencedOwner {
+                id: "s1".into(),
+                owner: "".into(),
+                session: "sess-2".into()
+            }
+            .render(),
             "s1 派給的是 沒有人，不是 sess-2"
         );
         assert_eq!(
-            Refusal::FencedAttempt { id: "s1".into(), attempt: 3, given: 1 }.render(),
+            Refusal::FencedAttempt {
+                id: "s1".into(),
+                attempt: 3,
+                given: 1
+            }
+            .render(),
             "s1 現在是第 3 次，你拿的是第 1 次，已經收回改派"
         );
         assert_eq!(
-            Refusal::UnknownCommand { kind: "Bogus".into() }.render(),
+            Refusal::UnknownCommand {
+                kind: "Bogus".into()
+            }
+            .render(),
             "未知命令：Bogus"
         );
         assert_eq!(
-            Refusal::RetractDependents { stage: "s1".into(), dependents: "s2".into() }.render(),
+            Refusal::RetractDependents {
+                stage: "s1".into(),
+                dependents: "s2".into()
+            }
+            .render(),
             "還有段在等 s1（s2）：先處理依賴"
         );
     }
@@ -550,18 +711,44 @@ mod tests {
     #[test]
     fn refusal_sentences_match_predecessor_golden() {
         let cases: Vec<(Refusal, &str)> = vec![
-            (Refusal::RunMissing { id: "s1".into() }, "s1 沒寫 run，交不了"),
-            (Refusal::NoChanges { id: "s1".into() }, "s1 還沒有任何通過驗證的變更，交不了"),
-            (Refusal::RepairCauseMissing { id: "s1".into() }, "修復要寫查到的原因與改了什麼"),
-            (Refusal::DuplicateStage { stage: "s1".into() }, "s1 已經存在"),
             (
-                Refusal::FingerprintMismatch { incoming: "新單".into(), stamped: "舊單".into() },
+                Refusal::RunMissing { id: "s1".into() },
+                "s1 沒寫 run，交不了",
+            ),
+            (
+                Refusal::NoChanges { id: "s1".into() },
+                "s1 還沒有任何通過驗證的變更，交不了",
+            ),
+            (
+                Refusal::RepairCauseMissing { id: "s1".into() },
+                "修復要寫查到的原因與改了什麼",
+            ),
+            (
+                Refusal::DuplicateStage { stage: "s1".into() },
+                "s1 已經存在",
+            ),
+            (
+                Refusal::FingerprintMismatch {
+                    incoming: "新單".into(),
+                    stamped: "舊單".into(),
+                },
                 "訂單指紋不符：這張單已開成「舊單」，不接受併入「新單」的段",
             ),
-            (Refusal::NeedsMissing { missing: "s0".into() }, "等的段不存在：s0"),
-            (Refusal::StageMissing { stage: "s9".into() }, "沒有 s9 這一段"),
             (
-                Refusal::RetractState { stage: "s1".into(), state: "taken".into() },
+                Refusal::NeedsMissing {
+                    missing: "s0".into(),
+                },
+                "等的段不存在：s0",
+            ),
+            (
+                Refusal::StageMissing { stage: "s9".into() },
+                "沒有 s9 這一段",
+            ),
+            (
+                Refusal::RetractState {
+                    stage: "s1".into(),
+                    state: "taken".into(),
+                },
                 "s1 現在是 taken，進行中或已結案的段不能收回：先退回或等結案",
             ),
         ];

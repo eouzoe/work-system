@@ -1,12 +1,13 @@
+pub mod contract;
 pub mod engine;
-pub mod intent;
 pub mod errors;
+pub mod intent;
 pub mod journal;
 pub mod mcp;
-pub mod orderdef;
-pub mod projects;
 pub mod mmaplog;
 pub mod model;
+pub mod orderdef;
+pub mod projects;
 pub mod router;
 pub mod ship;
 pub mod snapshot;

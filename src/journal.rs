@@ -1,4 +1,3 @@
-
 use crate::errors::{IoFailure, KernelError};
 use std::fs::{File, OpenOptions};
 use std::io::Write;
@@ -49,10 +48,16 @@ impl Journal for FileJournal {
     }
 
     fn reset(&mut self) -> Result<(), KernelError> {
-        let mut f = OpenOptions::new().write(true).truncate(true).open(&self.path)?;
+        let mut f = OpenOptions::new()
+            .write(true)
+            .truncate(true)
+            .open(&self.path)?;
         f.write_all(&[])?;
         drop(f);
-        self.file = OpenOptions::new().create(true).append(true).open(&self.path)?;
+        self.file = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&self.path)?;
         Ok(())
     }
 }
@@ -104,17 +109,17 @@ impl MmapJournal {
 impl Journal for MmapJournal {
     fn append(&mut self, payload: &str) -> Result<(), KernelError> {
         for line in payload.lines() {
-            self.log
-                .append_with_rotate(line.as_bytes())
-                .map_err(|e| KernelError::FlushFailed(IoFailure::message(format!("mmaplog-append-failed:{e}"))))?;
+            self.log.append_with_rotate(line.as_bytes()).map_err(|e| {
+                KernelError::FlushFailed(IoFailure::message(format!("mmaplog-append-failed:{e}")))
+            })?;
         }
         Ok(())
     }
 
     fn sync(&mut self) -> Result<(), KernelError> {
-        self.log
-            .sync_key()
-            .map_err(|e| KernelError::FlushFailed(IoFailure::message(format!("mmaplog-sync-failed:{e}"))))?;
+        self.log.sync_key().map_err(|e| {
+            KernelError::FlushFailed(IoFailure::message(format!("mmaplog-sync-failed:{e}")))
+        })?;
         Ok(())
     }
 

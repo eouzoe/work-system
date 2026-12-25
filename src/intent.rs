@@ -1,10 +1,12 @@
-
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
 
 pub fn is_valid_said(value: &str) -> bool {
-    value.len() == 8 && value.chars().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+    value.len() == 8
+        && value
+            .chars()
+            .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
 }
 
 pub fn is_valid_node_id(value: &str) -> bool {
@@ -73,9 +75,16 @@ pub struct Prior {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "_tag", rename_all = "snake_case")]
 pub enum Step {
-    Answered { answer: String },
-    Dropped { why: String },
-    Learned { check: String, rule: String },
+    Answered {
+        answer: String,
+    },
+    Dropped {
+        why: String,
+    },
+    Learned {
+        check: String,
+        rule: String,
+    },
     Ordered {
         order: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -83,16 +92,29 @@ pub enum Step {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         prototype: Option<String>,
     },
-    Promoted { requirement: String },
+    Promoted {
+        requirement: String,
+    },
     Recorded {
         #[serde(rename = "where")]
         where_ref: Reference,
     },
-    Refined { statement: String },
-    Rejected { why: String },
-    Researched { sources: Vec<Reference> },
-    Satisfied { evidence: Vec<Reference> },
-    Specified { conditions: Vec<Condition>, prior: Vec<Prior> },
+    Refined {
+        statement: String,
+    },
+    Rejected {
+        why: String,
+    },
+    Researched {
+        sources: Vec<Reference>,
+    },
+    Satisfied {
+        evidence: Vec<Reference>,
+    },
+    Specified {
+        conditions: Vec<Condition>,
+        prior: Vec<Prior>,
+    },
 }
 
 impl Step {
@@ -130,10 +152,34 @@ pub enum Verdict {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "_tag", rename_all = "lowercase")]
 pub enum Event {
-    Advanced { at: String, by: String, node: String, step: Step },
-    Classified { at: String, by: String, reading: String, said: String, verdict: Verdict, #[serde(default, skip_serializing_if = "Option::is_none")] session: Option<String> },
-    Needs { at: String, by: String, node: String, on: String },
-    DispositionSet { at: String, by: String, node: String, disposition: Disposition, reason: String },
+    Advanced {
+        at: String,
+        by: String,
+        node: String,
+        step: Step,
+    },
+    Classified {
+        at: String,
+        by: String,
+        reading: String,
+        said: String,
+        verdict: Verdict,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        session: Option<String>,
+    },
+    Needs {
+        at: String,
+        by: String,
+        node: String,
+        on: String,
+    },
+    DispositionSet {
+        at: String,
+        by: String,
+        node: String,
+        disposition: Disposition,
+        reason: String,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -187,23 +233,49 @@ pub const EDGES: [(&str, &str, &str, &str); 15] = [
 ];
 
 pub fn next_state(kind: Kind, from: &str, step: &str) -> Option<&'static str> {
-    EDGES.iter().find(|e| e.0 == kind.as_str() && e.1 == from && e.2 == step).map(|e| e.3)
+    EDGES
+        .iter()
+        .find(|e| e.0 == kind.as_str() && e.1 == from && e.2 == step)
+        .map(|e| e.3)
 }
 
 pub fn is_terminal(state: &str) -> bool {
-    matches!(state, "promoted" | "dropped" | "satisfied" | "rejected" | "recorded" | "learned" | "answered")
+    matches!(
+        state,
+        "promoted" | "dropped" | "satisfied" | "rejected" | "recorded" | "learned" | "answered"
+    )
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Refusal {
-    AlreadyClassified { said: String },
-    NodeExists { node: String },
-    NoSuchNode { node: String },
-    NoEdge { node: String, kind: Kind, from: String, step: String },
-    NoSuchRequirement { requirement: String },
-    Cycle { node: String, on: String },
-    InvalidId { value: String },
-    ParkedReasonMissing { node: String },
+    AlreadyClassified {
+        said: String,
+    },
+    NodeExists {
+        node: String,
+    },
+    NoSuchNode {
+        node: String,
+    },
+    NoEdge {
+        node: String,
+        kind: Kind,
+        from: String,
+        step: String,
+    },
+    NoSuchRequirement {
+        requirement: String,
+    },
+    Cycle {
+        node: String,
+        on: String,
+    },
+    InvalidId {
+        value: String,
+    },
+    ParkedReasonMissing {
+        node: String,
+    },
 }
 
 impl Refusal {
@@ -212,8 +284,16 @@ impl Refusal {
             Refusal::AlreadyClassified { said } => format!("said:{said} 已經分類過了"),
             Refusal::NodeExists { node } => format!("節點 {node} 已經存在"),
             Refusal::NoSuchNode { node } => format!("沒有節點 {node}"),
-            Refusal::NoEdge { node, kind, from, step } => {
-                format!("節點 {node}（{}）從 {from} 不能用步驟 {step}", kind.as_str())
+            Refusal::NoEdge {
+                node,
+                kind,
+                from,
+                step,
+            } => {
+                format!(
+                    "節點 {node}（{}）從 {from} 不能用步驟 {step}",
+                    kind.as_str()
+                )
             }
             Refusal::NoSuchRequirement { requirement } => {
                 format!("promoted 指向的 {requirement} 不是存在的 requirement 節點")
@@ -233,7 +313,10 @@ pub fn depends_on(state: &State, from: &str, target: &str, seen: &mut HashSet<St
         return false;
     }
     match state.nodes.get(from) {
-        Some(node) => node.needs.iter().any(|n| depends_on(state, n, target, seen)),
+        Some(node) => node
+            .needs
+            .iter()
+            .any(|n| depends_on(state, n, target, seen)),
         None => false,
     }
 }
@@ -242,9 +325,14 @@ pub fn decide(state: &State, event: &Event) -> Result<(), Refusal> {
     match event {
         Event::Advanced { node, step, .. } => {
             if !is_valid_node_id(node) {
-                return Err(Refusal::InvalidId { value: node.clone() });
+                return Err(Refusal::InvalidId {
+                    value: node.clone(),
+                });
             }
-            let found = state.nodes.get(node).ok_or_else(|| Refusal::NoSuchNode { node: node.clone() })?;
+            let found = state
+                .nodes
+                .get(node)
+                .ok_or_else(|| Refusal::NoSuchNode { node: node.clone() })?;
             if next_state(found.kind, &found.state, step.tag()).is_none() {
                 return Err(Refusal::NoEdge {
                     node: node.clone(),
@@ -256,7 +344,9 @@ pub fn decide(state: &State, event: &Event) -> Result<(), Refusal> {
             if let Step::Promoted { requirement } = step
                 && state.nodes.get(requirement).map(|n| n.kind) != Some(Kind::Requirement)
             {
-                return Err(Refusal::NoSuchRequirement { requirement: requirement.clone() });
+                return Err(Refusal::NoSuchRequirement {
+                    requirement: requirement.clone(),
+                });
             }
             Ok(())
         }
@@ -269,11 +359,19 @@ pub fn decide(state: &State, event: &Event) -> Result<(), Refusal> {
             }
             let mut seen = HashSet::new();
             if depends_on(state, on, node, &mut seen) {
-                return Err(Refusal::Cycle { node: node.clone(), on: on.clone() });
+                return Err(Refusal::Cycle {
+                    node: node.clone(),
+                    on: on.clone(),
+                });
             }
             Ok(())
         }
-        Event::DispositionSet { node, disposition, reason, .. } => {
+        Event::DispositionSet {
+            node,
+            disposition,
+            reason,
+            ..
+        } => {
             if !state.nodes.contains_key(node) {
                 return Err(Refusal::NoSuchNode { node: node.clone() });
             }
@@ -284,7 +382,9 @@ pub fn decide(state: &State, event: &Event) -> Result<(), Refusal> {
         }
         Event::Classified { said, verdict, .. } => {
             if !is_valid_said(said) {
-                return Err(Refusal::InvalidId { value: said.clone() });
+                return Err(Refusal::InvalidId {
+                    value: said.clone(),
+                });
             }
             if state.classified.contains_key(said) {
                 return Err(Refusal::AlreadyClassified { said: said.clone() });
@@ -295,7 +395,9 @@ pub fn decide(state: &State, event: &Event) -> Result<(), Refusal> {
                     match link {
                         Link::Joins { node } => {
                             if !is_valid_node_id(node) {
-                                return Err(Refusal::InvalidId { value: node.clone() });
+                                return Err(Refusal::InvalidId {
+                                    value: node.clone(),
+                                });
                             }
                             if !state.nodes.contains_key(node) && !opened.contains(node.as_str()) {
                                 return Err(Refusal::NoSuchNode { node: node.clone() });
@@ -303,7 +405,9 @@ pub fn decide(state: &State, event: &Event) -> Result<(), Refusal> {
                         }
                         Link::Opens { node, .. } => {
                             if !is_valid_node_id(node) {
-                                return Err(Refusal::InvalidId { value: node.clone() });
+                                return Err(Refusal::InvalidId {
+                                    value: node.clone(),
+                                });
                             }
                             if state.nodes.contains_key(node) || opened.contains(node.as_str()) {
                                 return Err(Refusal::NodeExists { node: node.clone() });
@@ -321,7 +425,10 @@ pub fn decide(state: &State, event: &Event) -> Result<(), Refusal> {
 pub fn evolve(state: &mut State, event: &Event) {
     match event {
         Event::Advanced { at, node, step, .. } => {
-            let to = state.nodes.get(node).and_then(|n| next_state(n.kind, &n.state.clone(), step.tag()));
+            let to = state
+                .nodes
+                .get(node)
+                .and_then(|n| next_state(n.kind, &n.state.clone(), step.tag()));
             if let (Some(found), Some(to)) = (state.nodes.get_mut(node), to) {
                 found.state = to.to_string();
                 found.changed = at.clone();
@@ -336,14 +443,30 @@ pub fn evolve(state: &mut State, event: &Event) {
                 found.changed = at.clone();
             }
         }
-        Event::DispositionSet { at, node, disposition, reason, .. } => {
+        Event::DispositionSet {
+            at,
+            node,
+            disposition,
+            reason,
+            ..
+        } => {
             if let Some(found) = state.nodes.get_mut(node) {
                 found.disposition = Some(*disposition);
-                found.disposition_reason = if reason.trim().is_empty() { None } else { Some(reason.clone()) };
+                found.disposition_reason = if reason.trim().is_empty() {
+                    None
+                } else {
+                    Some(reason.clone())
+                };
                 found.changed = at.clone();
             }
         }
-        Event::Classified { at, said, verdict, session, .. } => {
+        Event::Classified {
+            at,
+            said,
+            verdict,
+            session,
+            ..
+        } => {
             let mut linked = Vec::new();
             if let Verdict::Links { items } = verdict {
                 for link in items {
@@ -391,7 +514,10 @@ pub fn unshaped_nodes(state: &State, order: &str, nodes: &[String]) -> Option<St
         let Some(found) = state.nodes.get(node) else {
             return Some(node.clone());
         };
-        let has = found.history.iter().any(|s| matches!(s, Step::Ordered { order: o, .. } if o.starts_with(&prefix)));
+        let has = found
+            .history
+            .iter()
+            .any(|s| matches!(s, Step::Ordered { order: o, .. } if o.starts_with(&prefix)));
         if !has {
             return Some(node.clone());
         }
@@ -401,7 +527,11 @@ pub fn unshaped_nodes(state: &State, order: &str, nodes: &[String]) -> Option<St
 
 /// session 覆蓋計數：(帶 last_session 節點數, 節點總數)，供 doctor/覆蓋率量測（219 §4）。
 pub fn session_coverage(state: &State) -> (usize, usize) {
-    let with = state.nodes.values().filter(|n| n.last_session.is_some()).count();
+    let with = state
+        .nodes
+        .values()
+        .filter(|n| n.last_session.is_some())
+        .count();
     (with, state.nodes.len())
 }
 
@@ -434,7 +564,11 @@ pub struct Missing {
 const ARTIFACT_STEPS: &[(Kind, &str, &str)] = &[
     (Kind::Correction, "learned", "變成一個會失敗的檢查"),
     (Kind::Decision, "recorded", "寫進已定紀錄並寫明取代哪一條"),
-    (Kind::Requirement, "ordered", "變成任務：先 specified，再 ordered 到工單的段"),
+    (
+        Kind::Requirement,
+        "ordered",
+        "變成任務：先 specified，再 ordered 到工單的段",
+    ),
 ];
 
 fn artifact_done(kind: Kind, state: &str) -> Option<bool> {
@@ -447,22 +581,41 @@ fn artifact_done(kind: Kind, state: &str) -> Option<bool> {
 }
 
 pub fn missing(state: &State, spoken: &[String]) -> Missing {
-    let said: Vec<String> = spoken.iter().filter(|s| !state.classified.contains_key(s.as_str())).cloned().collect();
+    let said: Vec<String> = spoken
+        .iter()
+        .filter(|s| !state.classified.contains_key(s.as_str()))
+        .cloned()
+        .collect();
     let heard: HashSet<&str> = spoken.iter().map(|s| s.as_str()).collect();
     let mut loose = Vec::new();
     for node in state.nodes.values() {
-        let Some(done) = artifact_done(node.kind, &node.state) else { continue };
-        let Some(first) = node.said.first() else { continue };
+        let Some(done) = artifact_done(node.kind, &node.state) else {
+            continue;
+        };
+        let Some(first) = node.said.first() else {
+            continue;
+        };
         if heard.contains(first.as_str()) && !done {
-            let step = ARTIFACT_STEPS.iter().find(|a| a.0 == node.kind).map(|a| a.2).unwrap_or("");
-            loose.push(Unfinished { node: node.id.clone(), step: step.to_string() });
+            let step = ARTIFACT_STEPS
+                .iter()
+                .find(|a| a.0 == node.kind)
+                .map(|a| a.2)
+                .unwrap_or("");
+            loose.push(Unfinished {
+                node: node.id.clone(),
+                step: step.to_string(),
+            });
         }
     }
     Missing { said, loose }
 }
 
 pub fn open_nodes(state: &State) -> Vec<&Node> {
-    state.nodes.values().filter(|n| !is_terminal(&n.state)).collect()
+    state
+        .nodes
+        .values()
+        .filter(|n| !is_terminal(&n.state))
+        .collect()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -552,7 +705,17 @@ pub struct GateResult {
 }
 
 const VAGUE_WORDS: [&str; 11] = [
-    "適當", "盡量", "盡可能", "正常運作", "合理", "良好", "之類", "等等", "左右", "大概", "應該",
+    "適當",
+    "盡量",
+    "盡可能",
+    "正常運作",
+    "合理",
+    "良好",
+    "之類",
+    "等等",
+    "左右",
+    "大概",
+    "應該",
 ];
 
 fn vague_hits(where_: &str, text: &str, out: &mut Vec<String>) {
@@ -575,11 +738,16 @@ fn is_date_shape(value: &str) -> bool {
     b.len() == 10
         && b[4] == b'-'
         && b[7] == b'-'
-        && b.iter().enumerate().all(|(i, c)| i == 4 || i == 7 || c.is_ascii_digit())
+        && b.iter()
+            .enumerate()
+            .all(|(i, c)| i == 4 || i == 7 || c.is_ascii_digit())
 }
 
 fn settled(a: &Ambiguity) -> bool {
-    a.resolution.as_deref().map(|r| !r.trim().is_empty()).unwrap_or(false)
+    a.resolution
+        .as_deref()
+        .map(|r| !r.trim().is_empty())
+        .unwrap_or(false)
 }
 
 pub fn problems(spec: &IntentSpec) -> Vec<String> {
@@ -609,8 +777,22 @@ pub fn problems(spec: &IntentSpec) -> Vec<String> {
     if !is_date_shape(&spec.appetite) {
         issues.push(format!("appetite-not-a-date:{}", spec.appetite));
     }
-    duplicate_ids(&spec.guarantees.iter().map(|g| g.id.clone()).collect::<Vec<_>>(), &mut issues);
-    duplicate_ids(&spec.ambiguities.iter().map(|a| a.id.clone()).collect::<Vec<_>>(), &mut issues);
+    duplicate_ids(
+        &spec
+            .guarantees
+            .iter()
+            .map(|g| g.id.clone())
+            .collect::<Vec<_>>(),
+        &mut issues,
+    );
+    duplicate_ids(
+        &spec
+            .ambiguities
+            .iter()
+            .map(|a| a.id.clone())
+            .collect::<Vec<_>>(),
+        &mut issues,
+    );
     let said_set: HashSet<&str> = spec.said.iter().map(|s| s.as_str()).collect();
     for g in &spec.guarantees {
         if !said_set.contains(g.source.as_str()) {
@@ -620,7 +802,10 @@ pub fn problems(spec: &IntentSpec) -> Vec<String> {
             issues.push(format!("unfalsifiable:{}", g.id));
         }
         if g.checker == CheckerKind::Manual
-            && g.manual_why.as_deref().map(|w| w.trim().is_empty()).unwrap_or(true)
+            && g.manual_why
+                .as_deref()
+                .map(|w| w.trim().is_empty())
+                .unwrap_or(true)
         {
             issues.push(format!("manual-without-why:{}", g.id));
         }
@@ -634,7 +819,10 @@ pub fn problems(spec: &IntentSpec) -> Vec<String> {
     for a in &spec.ambiguities {
         if a.zone == Zone::Autonomous
             && !settled(a)
-            && a.assumption.as_deref().map(|x| x.trim().is_empty()).unwrap_or(true)
+            && a.assumption
+                .as_deref()
+                .map(|x| x.trim().is_empty())
+                .unwrap_or(true)
         {
             issues.push(format!("assumption-missing:{}", a.id));
         }
@@ -663,7 +851,12 @@ pub fn gate(spec: &IntentSpec) -> GateResult {
     } else {
         GateState::Ready
     };
-    GateResult { state, asks, assumptions, issues }
+    GateResult {
+        state,
+        asks,
+        assumptions,
+        issues,
+    }
 }
 
 fn canonical(value: &serde_json::Value) -> String {
@@ -673,7 +866,10 @@ fn canonical(value: &serde_json::Value) -> String {
         serde_json::Value::Number(n) => n.to_string(),
         serde_json::Value::String(s) => serde_json::to_string(s).unwrap_or_default(),
         serde_json::Value::Array(items) => {
-            format!("[{}]", items.iter().map(canonical).collect::<Vec<_>>().join(","))
+            format!(
+                "[{}]",
+                items.iter().map(canonical).collect::<Vec<_>>().join(",")
+            )
         }
         serde_json::Value::Object(map) => {
             let mut keys: Vec<&String> = map.keys().collect();
@@ -681,7 +877,11 @@ fn canonical(value: &serde_json::Value) -> String {
             format!(
                 "{{{}}}",
                 keys.iter()
-                    .map(|k| format!("{}:{}", serde_json::to_string(*k).unwrap_or_default(), canonical(&map[*k])))
+                    .map(|k| format!(
+                        "{}:{}",
+                        serde_json::to_string(*k).unwrap_or_default(),
+                        canonical(&map[*k])
+                    ))
                     .collect::<Vec<_>>()
                     .join(",")
             )
@@ -693,7 +893,10 @@ pub fn freeze(spec: &IntentSpec) -> (String, i64) {
     use sha2::{Digest, Sha256};
     let value = serde_json::to_value(spec).unwrap_or(serde_json::Value::Null);
     let digest = Sha256::digest(canonical(&value).as_bytes());
-    (digest.iter().map(|b| format!("{b:02x}")).collect(), spec.version)
+    (
+        digest.iter().map(|b| format!("{b:02x}")).collect(),
+        spec.version,
+    )
 }
 
 pub fn same_pin(a: &IntentSpec, b: &IntentSpec) -> (bool, Vec<String>) {
@@ -716,7 +919,11 @@ pub fn validate(spec: &IntentSpec) -> Result<(), String> {
         return Err("said must not be empty".to_string());
     }
     let said_ok = |s: &str| {
-        s.len() == 13 && s.starts_with("said:") && s[5..].chars().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+        s.len() == 13
+            && s.starts_with("said:")
+            && s[5..]
+                .chars()
+                .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
     };
     for s in &spec.said {
         if !said_ok(s) {
@@ -729,8 +936,16 @@ pub fn validate(spec: &IntentSpec) -> Result<(), String> {
         }
     }
     let slug_ok = !spec.id.is_empty()
-        && spec.id.chars().next().map(|c| c.is_ascii_lowercase() || c.is_ascii_digit()).unwrap_or(false)
-        && spec.id.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
+        && spec
+            .id
+            .chars()
+            .next()
+            .map(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+            .unwrap_or(false)
+        && spec
+            .id
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
     if !slug_ok {
         return Err(format!("bad intent id: {}", spec.id));
     }
@@ -753,27 +968,69 @@ mod tests {
             by: "plan".into(),
             reading: "r".into(),
             said: said.into(),
-            verdict: Verdict::Links { items: vec![Link::Opens { kind, node: node.into() }] },
+            verdict: Verdict::Links {
+                items: vec![Link::Opens {
+                    kind,
+                    node: node.into(),
+                }],
+            },
             session: None,
         }
     }
     fn advance(node: &str, step: Step) -> Event {
-        Event::Advanced { at: at(), by: "plan".into(), node: node.into(), step }
+        Event::Advanced {
+            at: at(),
+            by: "plan".into(),
+            node: node.into(),
+            step,
+        }
     }
 
     #[test]
     fn requirement_happy_path_and_illegal_edge() {
         let mut state = State::default();
-        apply(&mut state, &classify_open("aaaa0001", "req-one", Kind::Requirement)).unwrap();
+        apply(
+            &mut state,
+            &classify_open("aaaa0001", "req-one", Kind::Requirement),
+        )
+        .unwrap();
         let direct = advance("req-one", Step::Satisfied { evidence: vec![] });
-        assert!(matches!(decide(&state, &direct), Err(Refusal::NoEdge { .. })));
-        apply(&mut state, &advance("req-one", Step::Specified {
-            conditions: vec![Condition { id: "c1".into(), run: "cargo test".into() }],
-            prior: vec![],
-        })).unwrap();
-        apply(&mut state, &advance("req-one", Step::Ordered { order: "139:impl".into(), go: None, prototype: None })).unwrap();
+        assert!(matches!(
+            decide(&state, &direct),
+            Err(Refusal::NoEdge { .. })
+        ));
+        apply(
+            &mut state,
+            &advance(
+                "req-one",
+                Step::Specified {
+                    conditions: vec![Condition {
+                        id: "c1".into(),
+                        run: "cargo test".into(),
+                    }],
+                    prior: vec![],
+                },
+            ),
+        )
+        .unwrap();
+        apply(
+            &mut state,
+            &advance(
+                "req-one",
+                Step::Ordered {
+                    order: "139:impl".into(),
+                    go: None,
+                    prototype: None,
+                },
+            ),
+        )
+        .unwrap();
         assert_eq!(state.nodes["req-one"].state, "ordered");
-        apply(&mut state, &advance("req-one", Step::Satisfied { evidence: vec![] })).unwrap();
+        apply(
+            &mut state,
+            &advance("req-one", Step::Satisfied { evidence: vec![] }),
+        )
+        .unwrap();
         assert!(is_terminal(&state.nodes["req-one"].state));
     }
 
@@ -785,7 +1042,10 @@ mod tests {
             *session = Some("sess-x".into());
         }
         apply(&mut state, &ev).unwrap();
-        assert_eq!(state.nodes["sess-node"].last_session.as_deref(), Some("sess-x"));
+        assert_eq!(
+            state.nodes["sess-node"].last_session.as_deref(),
+            Some("sess-x")
+        );
         assert_eq!(session_coverage(&state), (1, 1));
         // 舊事件 JSON（無 session 欄）照樣解碼重播，last_session 維持 None。
         let legacy: Event = serde_json::from_str(r#"{"_tag":"classified","at":"2026-12-13T00:00:00.000Z","by":"plan","reading":"r","said":"aaaa0011","verdict":{"_tag":"links","items":[{"_tag":"opens","kind":"requirement","node":"legacy-node"}]}}"#).expect("legacy event decodes");
@@ -797,45 +1057,141 @@ mod tests {
     #[test]
     fn classify_refusals() {
         let mut state = State::default();
-        apply(&mut state, &classify_open("aaaa0001", "req-one", Kind::Requirement)).unwrap();
-        assert!(matches!(apply(&mut state, &classify_open("aaaa0001", "req-two", Kind::Requirement)), Err(Refusal::AlreadyClassified { .. })));
-        assert!(matches!(apply(&mut state, &classify_open("aaaa0002", "req-one", Kind::Idea)), Err(Refusal::NodeExists { .. })));
+        apply(
+            &mut state,
+            &classify_open("aaaa0001", "req-one", Kind::Requirement),
+        )
+        .unwrap();
+        assert!(matches!(
+            apply(
+                &mut state,
+                &classify_open("aaaa0001", "req-two", Kind::Requirement)
+            ),
+            Err(Refusal::AlreadyClassified { .. })
+        ));
+        assert!(matches!(
+            apply(
+                &mut state,
+                &classify_open("aaaa0002", "req-one", Kind::Idea)
+            ),
+            Err(Refusal::NodeExists { .. })
+        ));
         let join_missing = Event::Classified {
-            at: at(), by: "plan".into(), reading: "r".into(), said: "aaaa0003".into(),
-            verdict: Verdict::Links { items: vec![Link::Joins { node: "ghost-node".into() }] },
+            at: at(),
+            by: "plan".into(),
+            reading: "r".into(),
+            said: "aaaa0003".into(),
+            verdict: Verdict::Links {
+                items: vec![Link::Joins {
+                    node: "ghost-node".into(),
+                }],
+            },
             session: None,
         };
-        assert!(matches!(apply(&mut state, &join_missing), Err(Refusal::NoSuchNode { .. })));
-        assert!(matches!(apply(&mut state, &classify_open("ZZZ", "req-two", Kind::Idea)), Err(Refusal::InvalidId { .. })));
+        assert!(matches!(
+            apply(&mut state, &join_missing),
+            Err(Refusal::NoSuchNode { .. })
+        ));
+        assert!(matches!(
+            apply(&mut state, &classify_open("ZZZ", "req-two", Kind::Idea)),
+            Err(Refusal::InvalidId { .. })
+        ));
     }
 
     #[test]
     fn needs_cycle_and_promoted_target() {
         let mut state = State::default();
         apply(&mut state, &classify_open("aaaa0001", "node-a", Kind::Idea)).unwrap();
-        apply(&mut state, &classify_open("aaaa0002", "node-b", Kind::Requirement)).unwrap();
-        let needs = |node: &str, on: &str| Event::Needs { at: at(), by: "plan".into(), node: node.into(), on: on.into() };
+        apply(
+            &mut state,
+            &classify_open("aaaa0002", "node-b", Kind::Requirement),
+        )
+        .unwrap();
+        let needs = |node: &str, on: &str| Event::Needs {
+            at: at(),
+            by: "plan".into(),
+            node: node.into(),
+            on: on.into(),
+        };
         apply(&mut state, &needs("node-a", "node-b")).unwrap();
-        assert!(matches!(apply(&mut state, &needs("node-b", "node-a")), Err(Refusal::Cycle { .. })));
-        assert!(matches!(apply(&mut state, &needs("node-a", "node-a")), Err(Refusal::Cycle { .. })));
-        apply(&mut state, &advance("node-a", Step::Researched { sources: vec![] })).unwrap();
-        apply(&mut state, &advance("node-a", Step::Refined { statement: "s".into() })).unwrap();
-        let bad_promote = advance("node-a", Step::Promoted { requirement: "node-a".into() });
-        assert!(matches!(decide(&state, &bad_promote), Err(Refusal::NoSuchRequirement { .. })));
-        apply(&mut state, &advance("node-a", Step::Promoted { requirement: "node-b".into() })).unwrap();
+        assert!(matches!(
+            apply(&mut state, &needs("node-b", "node-a")),
+            Err(Refusal::Cycle { .. })
+        ));
+        assert!(matches!(
+            apply(&mut state, &needs("node-a", "node-a")),
+            Err(Refusal::Cycle { .. })
+        ));
+        apply(
+            &mut state,
+            &advance("node-a", Step::Researched { sources: vec![] }),
+        )
+        .unwrap();
+        apply(
+            &mut state,
+            &advance(
+                "node-a",
+                Step::Refined {
+                    statement: "s".into(),
+                },
+            ),
+        )
+        .unwrap();
+        let bad_promote = advance(
+            "node-a",
+            Step::Promoted {
+                requirement: "node-a".into(),
+            },
+        );
+        assert!(matches!(
+            decide(&state, &bad_promote),
+            Err(Refusal::NoSuchRequirement { .. })
+        ));
+        apply(
+            &mut state,
+            &advance(
+                "node-a",
+                Step::Promoted {
+                    requirement: "node-b".into(),
+                },
+            ),
+        )
+        .unwrap();
         assert_eq!(state.nodes["node-a"].state, "promoted");
     }
 
     #[test]
     fn missing_reports_unclassified_and_unfinished() {
         let mut state = State::default();
-        apply(&mut state, &classify_open("aaaa0001", "req-one", Kind::Requirement)).unwrap();
-        apply(&mut state, &classify_open("aaaa0002", "fix-one", Kind::Correction)).unwrap();
-        let spoken = vec!["aaaa0001".to_string(), "aaaa0002".to_string(), "aaaa0009".to_string()];
+        apply(
+            &mut state,
+            &classify_open("aaaa0001", "req-one", Kind::Requirement),
+        )
+        .unwrap();
+        apply(
+            &mut state,
+            &classify_open("aaaa0002", "fix-one", Kind::Correction),
+        )
+        .unwrap();
+        let spoken = vec![
+            "aaaa0001".to_string(),
+            "aaaa0002".to_string(),
+            "aaaa0009".to_string(),
+        ];
         let m = missing(&state, &spoken);
         assert_eq!(m.said, vec!["aaaa0009".to_string()]);
         assert_eq!(m.loose.len(), 2);
-        apply(&mut state, &advance("fix-one", Step::Learned { check: "tests/x.rs".into(), rule: "r".into() })).unwrap();
+        apply(
+            &mut state,
+            &advance(
+                "fix-one",
+                Step::Learned {
+                    check: "tests/x.rs".into(),
+                    rule: "r".into(),
+                },
+            ),
+        )
+        .unwrap();
         let m2 = missing(&state, &spoken);
         assert_eq!(m2.loose.len(), 1);
         assert_eq!(m2.loose[0].node, "req-one");
@@ -843,19 +1199,50 @@ mod tests {
 
     #[test]
     fn artifact_done_decision_recorded_equality_both_ways() {
-        assert_eq!(artifact_done(Kind::Decision, "recorded"), Some(true), "decision 已 recorded 視為完成");
-        assert_eq!(artifact_done(Kind::Decision, "open"), Some(false), "decision 未 recorded 不得視為完成");
-        assert_eq!(artifact_done(Kind::Decision, "learned"), Some(false), "decision 在其他狀態不得視為完成");
+        assert_eq!(
+            artifact_done(Kind::Decision, "recorded"),
+            Some(true),
+            "decision 已 recorded 視為完成"
+        );
+        assert_eq!(
+            artifact_done(Kind::Decision, "open"),
+            Some(false),
+            "decision 未 recorded 不得視為完成"
+        );
+        assert_eq!(
+            artifact_done(Kind::Decision, "learned"),
+            Some(false),
+            "decision 在其他狀態不得視為完成"
+        );
         let mut state = State::default();
-        apply(&mut state, &classify_open("aaaa0010", "dec-one", Kind::Decision)).unwrap();
+        apply(
+            &mut state,
+            &classify_open("aaaa0010", "dec-one", Kind::Decision),
+        )
+        .unwrap();
         let spoken = vec!["aaaa0010".to_string()];
         let m = missing(&state, &spoken);
         assert_eq!(m.loose.len(), 1, "open 的 decision 被聽見後應列入未完成");
         assert_eq!(m.loose[0].node, "dec-one");
-        apply(&mut state, &advance("dec-one", Step::Recorded { where_ref: Reference::File { path: "docs/dec.md".into() } })).unwrap();
+        apply(
+            &mut state,
+            &advance(
+                "dec-one",
+                Step::Recorded {
+                    where_ref: Reference::File {
+                        path: "docs/dec.md".into(),
+                    },
+                },
+            ),
+        )
+        .unwrap();
         assert_eq!(state.nodes["dec-one"].state, "recorded");
         let m2 = missing(&state, &spoken);
-        assert!(m2.loose.is_empty(), "recorded 的 decision 不得再列入未完成，got {:?}", m2.loose);
+        assert!(
+            m2.loose.is_empty(),
+            "recorded 的 decision 不得再列入未完成，got {:?}",
+            m2.loose
+        );
     }
 
     #[test]
@@ -901,7 +1288,10 @@ mod tests {
         assert!(result.issues.is_empty());
         let (hash, version) = freeze(&spec);
         assert_eq!(hash.len(), 64);
-        assert!(hash.chars().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()));
+        assert!(
+            hash.chars()
+                .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+        );
         assert_eq!(version, 1);
         assert_eq!(freeze(&spec).0, hash, "freeze is reproducible");
         assert_eq!(same_pin(&spec, &spec), (true, vec![]));
@@ -909,7 +1299,10 @@ mod tests {
         changed.guarantees[0].statement = "已核準的不可逆效果才執行".into();
         let (ok, reasons) = same_pin(&spec, &changed);
         assert!(!ok);
-        assert!(reasons.iter().any(|r| r == "content-changed"), "{reasons:?}");
+        assert!(
+            reasons.iter().any(|r| r == "content-changed"),
+            "{reasons:?}"
+        );
     }
 
     #[test]
@@ -946,7 +1339,11 @@ mod tests {
         spec.ambiguities[0].assumption = None;
         let silent = gate(&spec);
         assert_eq!(silent.state, GateState::Blocked);
-        assert!(silent.issues.contains(&"assumption-missing:a-runner".to_string()));
+        assert!(
+            silent
+                .issues
+                .contains(&"assumption-missing:a-runner".to_string())
+        );
     }
 
     #[test]
@@ -960,7 +1357,10 @@ mod tests {
             source: "said:23b1ab91".into(),
             statement: "回應時間大概不超過一秒".into(),
         }];
-        assert_eq!(gate(&vague).issues, vec!["vague:guarantee:g-slow".to_string()]);
+        assert_eq!(
+            gate(&vague).issues,
+            vec!["vague:guarantee:g-slow".to_string()]
+        );
 
         let mut silent = base_spec();
         silent.ambiguities = vec![Ambiguity {
@@ -970,15 +1370,24 @@ mod tests {
             resolution: None,
             zone: Zone::Autonomous,
         }];
-        assert_eq!(gate(&silent).issues, vec!["assumption-missing:a-runner".to_string()]);
+        assert_eq!(
+            gate(&silent).issues,
+            vec!["assumption-missing:a-runner".to_string()]
+        );
 
         let mut overlap = base_spec();
         overlap.out_of_scope = vec!["意圖規格與關卡".into()];
-        assert_eq!(gate(&overlap).issues, vec!["scope-overlap:意圖規格與關卡".to_string()]);
+        assert_eq!(
+            gate(&overlap).issues,
+            vec!["scope-overlap:意圖規格與關卡".to_string()]
+        );
 
         let mut orphan = base_spec();
         orphan.guarantees[0].source = "said:4823a59d".into();
-        assert_eq!(gate(&orphan).issues, vec!["guarantee-source-not-in-said:g-ready".to_string()]);
+        assert_eq!(
+            gate(&orphan).issues,
+            vec!["guarantee-source-not-in-said:g-ready".to_string()]
+        );
     }
 
     #[test]
@@ -998,7 +1407,13 @@ mod tests {
         };
         for _ in 0..500 {
             let mut spec = base_spec();
-            let zone = |r: f64| if r < 0.5 { Zone::Autonomous } else { Zone::Explicit };
+            let zone = |r: f64| {
+                if r < 0.5 {
+                    Zone::Autonomous
+                } else {
+                    Zone::Explicit
+                }
+            };
             let mut a1 = Ambiguity {
                 assumption: None,
                 id: "a-one".into(),
@@ -1027,9 +1442,15 @@ mod tests {
                 spec.guarantees = vec![];
             }
             let result = gate(&spec);
-            assert!(matches!(result.state, GateState::Ready | GateState::Defer | GateState::Blocked));
+            assert!(matches!(
+                result.state,
+                GateState::Ready | GateState::Defer | GateState::Blocked
+            ));
             for ask in &result.asks {
-                assert_eq!(spec.ambiguities.iter().find(|a| &a.id == ask).unwrap().zone, Zone::Explicit);
+                assert_eq!(
+                    spec.ambiguities.iter().find(|a| &a.id == ask).unwrap().zone,
+                    Zone::Explicit
+                );
             }
             if result.state == GateState::Ready {
                 assert!(result.asks.is_empty() && result.issues.is_empty());

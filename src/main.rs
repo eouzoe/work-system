@@ -1,7 +1,9 @@
 use std::collections::HashSet;
-use work_system_rust::engine::{Command, CommitCmd, Engine, HandInCmd, Job, OfferCmd, PlanCmd, TakeCmd, WireInput};
+use work_system_rust::engine::{
+    Command, CommitCmd, Engine, HandInCmd, Job, OfferCmd, PlanCmd, TakeCmd, WireInput,
+};
 use work_system_rust::model::Task;
-use work_system_rust::transitions::{legal_from, TaskState, TRANSITIONS};
+use work_system_rust::transitions::{TRANSITIONS, TaskState, legal_from};
 
 fn dump_transitions() {
     for t in TRANSITIONS {
@@ -19,8 +21,20 @@ fn fold_fuzz(seed: u64, runs: u64) {
         state
     };
     let kinds = [
-        "OfferStage", "TakeStage", "CommitChange", "HandIn", "AcceptStage", "MergeStage", "ArchiveStage",
-        "RejectStage", "FailMerge", "RepairStage", "ReleaseStage", "ExpireStage", "RetractStage", "PlanStage",
+        "OfferStage",
+        "TakeStage",
+        "CommitChange",
+        "HandIn",
+        "AcceptStage",
+        "MergeStage",
+        "ArchiveStage",
+        "RejectStage",
+        "FailMerge",
+        "RepairStage",
+        "ReleaseStage",
+        "ExpireStage",
+        "RetractStage",
+        "PlanStage",
     ];
     let mut ok_count = 0u64;
     let mut refused = 0u64;
@@ -32,7 +46,11 @@ fn fold_fuzz(seed: u64, runs: u64) {
         let stage = format!("s{}", rnd() % 5);
         let _ = engine.send(Job {
             command_id: "plan".into(),
-            command: Command::Plan(PlanCmd { stage: stage.clone(), run: "cargo test".into(), ..Default::default() }),
+            command: Command::Plan(PlanCmd {
+                stage: stage.clone(),
+                run: "cargo test".into(),
+                ..Default::default()
+            }),
             order: order.clone(),
         });
         for step in 0..40 {
@@ -110,7 +128,10 @@ fn route_batch(file: &str) {
                 std::process::exit(2);
             }
         };
-        println!("{}", work_system_rust::router::route_anomaly(&input).as_str());
+        println!(
+            "{}",
+            work_system_rust::router::route_anomaly(&input).as_str()
+        );
     }
 }
 
@@ -184,11 +205,65 @@ fn bench1000(base: &str) {
         let stage = format!("s{i}");
         let session = "bench".to_string();
         let jobs = [
-            Job { command_id: format!("p{i}"), command: Command::Plan(PlanCmd { stage: stage.clone(), line: "feature".into(), run: "cargo test".into(), outcome: "bench".into(), ..Default::default() }), order: "900".into() },
-            Job { command_id: format!("o{i}"), command: Command::Offer(OfferCmd { stage: stage.clone(), session: session.clone(), intent: None , pubkey: String::new(), sig: String::new()}), order: "900".into() },
-            Job { command_id: format!("t{i}"), command: Command::Take(TakeCmd { role: String::new(), stage: stage.clone(), session: session.clone(), attempt: 1 , pubkey: String::new(), sig: String::new()}), order: "900".into() },
-            Job { command_id: format!("c{i}"), command: Command::Commit(CommitCmd { stage: stage.clone(), session: session.clone(), attempt: 1, change: "change-1".into() , pubkey: String::new(), sig: String::new()}), order: "900".into() },
-            Job { command_id: format!("h{i}"), command: Command::HandIn(HandInCmd { stage: stage.clone(), session: session.clone(), attempt: 1, changes: vec![engine.mint_proven("change-1".into())] , pubkey: String::new(), sig: String::new()}), order: "900".into() },
+            Job {
+                command_id: format!("p{i}"),
+                command: Command::Plan(PlanCmd {
+                    stage: stage.clone(),
+                    line: "feature".into(),
+                    run: "cargo test".into(),
+                    outcome: "bench".into(),
+                    ..Default::default()
+                }),
+                order: "900".into(),
+            },
+            Job {
+                command_id: format!("o{i}"),
+                command: Command::Offer(OfferCmd {
+                    stage: stage.clone(),
+                    session: session.clone(),
+                    intent: None,
+                    pubkey: String::new(),
+                    sig: String::new(),
+                }),
+                order: "900".into(),
+            },
+            Job {
+                command_id: format!("t{i}"),
+                command: Command::Take(TakeCmd {
+                    role: String::new(),
+                    stage: stage.clone(),
+                    session: session.clone(),
+                    attempt: 1,
+                    pubkey: String::new(),
+                    sig: String::new(),
+                    workspace: None,
+                }),
+                order: "900".into(),
+            },
+            Job {
+                command_id: format!("c{i}"),
+                command: Command::Commit(CommitCmd {
+                    stage: stage.clone(),
+                    session: session.clone(),
+                    attempt: 1,
+                    change: "change-1".into(),
+                    pubkey: String::new(),
+                    sig: String::new(),
+                }),
+                order: "900".into(),
+            },
+            Job {
+                command_id: format!("h{i}"),
+                command: Command::HandIn(HandInCmd {
+                    stage: stage.clone(),
+                    session: session.clone(),
+                    attempt: 1,
+                    changes: vec![engine.mint_proven("change-1".into())],
+                    pubkey: String::new(),
+                    sig: String::new(),
+                }),
+                order: "900".into(),
+            },
         ];
         for job in jobs {
             let t0 = Instant::now();
@@ -211,7 +286,13 @@ fn bench1000(base: &str) {
     let jobs2: Vec<Job> = (0..1000)
         .map(|i| Job {
             command_id: format!("p{i}"),
-            command: Command::Plan(PlanCmd { stage: format!("s{i}"), line: "feature".into(), run: "cargo test".into(), outcome: "bench".into(), ..Default::default() }),
+            command: Command::Plan(PlanCmd {
+                stage: format!("s{i}"),
+                line: "feature".into(),
+                run: "cargo test".into(),
+                outcome: "bench".into(),
+                ..Default::default()
+            }),
             order: "900".into(),
         })
         .collect();
@@ -228,7 +309,13 @@ fn bench1000(base: &str) {
         let jobs: Vec<Job> = (0..total)
             .map(|i| Job {
                 command_id: format!("p{i}"),
-                command: Command::Plan(PlanCmd { stage: format!("s{i}"), line: "feature".into(), run: "cargo test".into(), outcome: "bench".into(), ..Default::default() }),
+                command: Command::Plan(PlanCmd {
+                    stage: format!("s{i}"),
+                    line: "feature".into(),
+                    run: "cargo test".into(),
+                    outcome: "bench".into(),
+                    ..Default::default()
+                }),
                 order: "900".into(),
             })
             .collect();
@@ -253,7 +340,7 @@ fn bench1000(base: &str) {
 
 fn fold_only() {
     use std::time::Instant;
-    use work_system_rust::model::{offer, Task};
+    use work_system_rust::model::{Task, offer};
     use work_system_rust::transitions::TaskState;
     let mut base = Task::new("s1");
     base.state = TaskState::Ready;
@@ -295,12 +382,14 @@ fn mmaplog_bench(dir: &str) {
     let mut log = work_system_rust::mmaplog::MmapLog::open(std::path::Path::new(dir)).unwrap();
     let t0 = Instant::now();
     for i in 0..n {
-        log.append_with_rotate(format!("record-{i}").as_bytes()).unwrap();
+        log.append_with_rotate(format!("record-{i}").as_bytes())
+            .unwrap();
     }
     let append_ns = t0.elapsed().as_nanos() / n;
     let t1 = Instant::now();
     for i in 0..n {
-        log.append_with_rotate(format!("record-{i}").as_bytes()).unwrap();
+        log.append_with_rotate(format!("record-{i}").as_bytes())
+            .unwrap();
         if i % 1000 == 999 {
             log.sync_key().unwrap();
         }
@@ -315,7 +404,11 @@ fn mmaplog_bench(dir: &str) {
 use clap::{Parser, Subcommand};
 
 #[derive(Parser)]
-#[command(name = "work-system-rust", version, about = "Work system kernel (no subcommand: MCP stdio server)")]
+#[command(
+    name = "work-system-rust",
+    version,
+    about = "Work system kernel (no subcommand: MCP stdio server)"
+)]
 struct Cli {
     #[command(subcommand)]
     cmd: Option<Sub>,
@@ -323,21 +416,50 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Sub {
-    Doctor { root: String },
-    Contract { path: String },
-    ShipMaterialize { repo: String, msg: Option<String> },
+    Doctor {
+        root: String,
+    },
+    Contract {
+        path: String,
+    },
+    ShipMaterialize {
+        repo: String,
+        msg: Option<String>,
+    },
     DumpTransitions,
-    ReplayJournal { dir: String, order: String },
-    JournalMigrate { dir: String },
-    RouteBatch { file: String },
-    Bench1000 { dir: Option<String> },
-    FoldFuzz { seed: Option<u64>, runs: Option<u64> },
+    ReplayJournal {
+        dir: String,
+        order: String,
+    },
+    JournalMigrate {
+        dir: String,
+    },
+    RouteBatch {
+        file: String,
+    },
+    Bench1000 {
+        dir: Option<String>,
+    },
+    FoldFuzz {
+        seed: Option<u64>,
+        runs: Option<u64>,
+    },
     FoldOnly,
-    MmaplogChild { path: String },
-    MmaplogBench { dir: Option<String> },
-    SnapshotManifest { root: String },
-    Perflong { dir: Option<String> },
-    ReadyLines { dir: String },
+    MmaplogChild {
+        path: String,
+    },
+    MmaplogBench {
+        dir: Option<String>,
+    },
+    SnapshotManifest {
+        root: String,
+    },
+    Perflong {
+        dir: Option<String>,
+    },
+    ReadyLines {
+        dir: String,
+    },
 }
 
 fn perflong(dir: &str) {
@@ -348,21 +470,41 @@ fn perflong(dir: &str) {
     engine
         .send(Job {
             command_id: "p".into(),
-            command: Command::Plan(PlanCmd { stage: "long".into(), line: "feature".into(), run: "cargo test".into(), outcome: "perf".into(), ..Default::default() }),
+            command: Command::Plan(PlanCmd {
+                stage: "long".into(),
+                line: "feature".into(),
+                run: "cargo test".into(),
+                outcome: "perf".into(),
+                ..Default::default()
+            }),
             order: "perf".into(),
         })
         .unwrap();
     engine
         .send(Job {
             command_id: "o".into(),
-            command: Command::Offer(OfferCmd { stage: "long".into(), session: "bench".into(), intent: None , pubkey: String::new(), sig: String::new()}),
+            command: Command::Offer(OfferCmd {
+                stage: "long".into(),
+                session: "bench".into(),
+                intent: None,
+                pubkey: String::new(),
+                sig: String::new(),
+            }),
             order: "perf".into(),
         })
         .unwrap();
     engine
         .send(Job {
             command_id: "t".into(),
-            command: Command::Take(TakeCmd { role: String::new(), stage: "long".into(), session: "bench".into(), attempt: 1 , pubkey: String::new(), sig: String::new()}),
+            command: Command::Take(TakeCmd {
+                role: String::new(),
+                stage: "long".into(),
+                session: "bench".into(),
+                attempt: 1,
+                pubkey: String::new(),
+                sig: String::new(),
+                workspace: None,
+            }),
             order: "perf".into(),
         })
         .unwrap();
@@ -374,7 +516,9 @@ fn perflong(dir: &str) {
                 session: "bench".into(),
                 attempt: 1,
                 change: format!("change-{i}"),
-            pubkey: String::new(), sig: String::new()}),
+                pubkey: String::new(),
+                sig: String::new(),
+            }),
             order: "perf".into(),
         })
         .collect();
@@ -386,7 +530,14 @@ fn perflong(dir: &str) {
     engine
         .send(Job {
             command_id: "h".into(),
-            command: Command::HandIn(HandInCmd { stage: "long".into(), session: "bench".into(), attempt: 1, changes: vec![engine.mint_proven("change-999".into())] , pubkey: String::new(), sig: String::new()}),
+            command: Command::HandIn(HandInCmd {
+                stage: "long".into(),
+                session: "bench".into(),
+                attempt: 1,
+                changes: vec![engine.mint_proven("change-999".into())],
+                pubkey: String::new(),
+                sig: String::new(),
+            }),
             order: "perf".into(),
         })
         .unwrap();
@@ -402,7 +553,11 @@ fn perflong(dir: &str) {
                 line: "feature".into(),
                 run: "cargo test".into(),
                 outcome: "chain".into(),
-                needs: if i == 0 { vec![] } else { vec![format!("s{}", i - 1)] },
+                needs: if i == 0 {
+                    vec![]
+                } else {
+                    vec![format!("s{}", i - 1)]
+                },
                 ..Default::default()
             }),
             order: "chain".into(),
@@ -429,7 +584,11 @@ fn main() {
     let cli = Cli::parse();
     let code = match cli.cmd {
         None => {
-            let rt = tokio::runtime::Builder::new_multi_thread().enable_io().enable_time().build().expect("tokio runtime");
+            let rt = tokio::runtime::Builder::new_multi_thread()
+                .enable_io()
+                .enable_time()
+                .build()
+                .expect("tokio runtime");
             match rt.block_on(work_system_rust::mcp::serve_stdio()) {
                 Ok(()) => 0,
                 Err(e) => {
@@ -448,7 +607,13 @@ fn main() {
                         let effective = engine
                             .board(order)
                             .get(stage)
-                            .map(|t| work_system_rust::orderdef::effective_priority(t.priority, t.ready_since_seq, seq))
+                            .map(|t| {
+                                work_system_rust::orderdef::effective_priority(
+                                    t.priority,
+                                    t.ready_since_seq,
+                                    seq,
+                                )
+                            })
                             .unwrap_or_default();
                         println!("{line} priority={}", effective.as_str());
                     }
@@ -507,7 +672,11 @@ fn main() {
         Some(Sub::SnapshotManifest { root }) => {
             let root_path = std::path::Path::new(&root);
             let blobs = root_path.join(".wsrust/blobs");
-            match work_system_rust::snapshot::scan(root_path, &std::collections::BTreeMap::new(), &blobs) {
+            match work_system_rust::snapshot::scan(
+                root_path,
+                &std::collections::BTreeMap::new(),
+                &blobs,
+            ) {
                 Ok(outcome) => {
                     for (path, entry) in &outcome.manifest {
                         println!("{} {}", path, entry.hash.as_deref().unwrap_or("-"));
@@ -526,7 +695,9 @@ fn main() {
         }
         Some(Sub::Doctor { root }) => doctor(&root),
         Some(Sub::Contract { path }) => contract(&path),
-        Some(Sub::ShipMaterialize { repo, msg }) => ship_materialize(&repo, msg.as_deref().unwrap_or("handin materialize")),
+        Some(Sub::ShipMaterialize { repo, msg }) => {
+            ship_materialize(&repo, msg.as_deref().unwrap_or("handin materialize"))
+        }
     };
     std::process::exit(code);
 }

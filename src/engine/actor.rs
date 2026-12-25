@@ -10,7 +10,6 @@ pub(crate) const QUEUE_CAPACITY: usize = 1024;
 /// 讀取面（call_blocking）佇列滿時的等待上限（165）：逾時回 QueueFull，不再無界忙等。
 pub(crate) const CALL_BLOCKING_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
-
 #[allow(clippy::large_enum_variant)]
 pub(crate) enum SendOutcome {
     Sent,
@@ -18,7 +17,9 @@ pub(crate) enum SendOutcome {
     Disconnected,
 }
 
-pub(crate) fn classify_send(result: Result<(), std::sync::mpsc::TrySendError<Envelope>>) -> SendOutcome {
+pub(crate) fn classify_send(
+    result: Result<(), std::sync::mpsc::TrySendError<Envelope>>,
+) -> SendOutcome {
     match result {
         Ok(()) => SendOutcome::Sent,
         Err(std::sync::mpsc::TrySendError::Full(envelope)) => SendOutcome::Full(envelope),
@@ -48,11 +49,25 @@ fn envelope_priority(core: &Engine, env: &Envelope) -> (String, u8) {
             _ => None,
         }
     }
-    let (order, stage, declared): (String, Option<String>, Option<crate::orderdef::PriorityClass>) = match env {
-        Envelope::Job(job, _) => (job.order.clone(), Some(job.command.stage().to_string()), declared_priority(&job.command)),
+    let (order, stage, declared): (
+        String,
+        Option<String>,
+        Option<crate::orderdef::PriorityClass>,
+    ) = match env {
+        Envelope::Job(job, _) => (
+            job.order.clone(),
+            Some(job.command.stage().to_string()),
+            declared_priority(&job.command),
+        ),
         Envelope::Batch(jobs, _) => jobs
             .first()
-            .map(|j| (j.order.clone(), Some(j.command.stage().to_string()), declared_priority(&j.command)))
+            .map(|j| {
+                (
+                    j.order.clone(),
+                    Some(j.command.stage().to_string()),
+                    declared_priority(&j.command),
+                )
+            })
             .unwrap_or_default(),
         Envelope::Board(order, _) => (order.clone(), None, None),
         Envelope::ProofDone { order, stage, .. } => (order.clone(), Some(stage.clone()), None),
@@ -125,8 +140,10 @@ impl EngineHandle {
                     core.drain_window_ms = drain_window.as_millis() as u64;
                     core.queue_peak = core.queue_peak.max(batch.len());
                     // 批內排序：(有效優先級, 同訂單首見序, 到達序)；同訂單同優先級保持到達序不倒置。
-                    let mut first_seen: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
-                    let mut keyed: Vec<(u8, usize, usize, Envelope)> = Vec::with_capacity(batch.len());
+                    let mut first_seen: std::collections::HashMap<String, usize> =
+                        std::collections::HashMap::new();
+                    let mut keyed: Vec<(u8, usize, usize, Envelope)> =
+                        Vec::with_capacity(batch.len());
                     for (idx, env) in batch.into_iter().enumerate() {
                         let (order_key, prio) = envelope_priority(&core, &env);
                         let first_idx = *first_seen.entry(order_key).or_insert(idx);
@@ -166,13 +183,27 @@ impl EngineHandle {
                                     Envelope::Checkpoint(reply) => {
                                         let _ = reply.send(core.checkpoint());
                                     }
-                                    Envelope::DoneStage { order, stage, reply } => {
+                                    Envelope::DoneStage {
+                                        order,
+                                        stage,
+                                        reply,
+                                    } => {
                                         let _ = reply.send(core.done_stage(&order, &stage));
                                     }
-                                    Envelope::Settle { order, stage, session, reply } => {
-                                        let _ = reply.send(core.settle_as(&order, &stage, &session));
+                                    Envelope::Settle {
+                                        order,
+                                        stage,
+                                        session,
+                                        reply,
+                                    } => {
+                                        let _ =
+                                            reply.send(core.settle_as(&order, &stage, &session));
                                     }
-                                    Envelope::SettleAll { order, stage, reply } => {
+                                    Envelope::SettleAll {
+                                        order,
+                                        stage,
+                                        reply,
+                                    } => {
                                         let _ = reply.send(core.settle_all(&order, &stage));
                                     }
                                     Envelope::ReleaseStage {
@@ -182,16 +213,30 @@ impl EngineHandle {
                                         reason,
                                         reply,
                                     } => {
-                                        let _ = reply.send(core.release_stage(&order, &stage, &session, &reason));
+                                        let _ = reply.send(
+                                            core.release_stage(&order, &stage, &session, &reason),
+                                        );
                                     }
-                                    Envelope::ProveAndDone { order, stage, reply } => {
+                                    Envelope::ProveAndDone {
+                                        order,
+                                        stage,
+                                        reply,
+                                    } => {
                                         let _ = reply.send(core.prove_and_done(&order, &stage));
                                     }
                                     Envelope::ReadyLines { line, reply } => {
                                         let _ = reply.send(core.ready_lines(&line));
                                     }
-                                    Envelope::ProveStep { order, stage, reply } => {
-                                        let _ = reply.send(core.begin_prove(&order, &stage, feedback.clone()));
+                                    Envelope::ProveStep {
+                                        order,
+                                        stage,
+                                        reply,
+                                    } => {
+                                        let _ = reply.send(core.begin_prove(
+                                            &order,
+                                            &stage,
+                                            feedback.clone(),
+                                        ));
                                     }
                                     Envelope::ProofDone {
                                         order,
@@ -203,15 +248,34 @@ impl EngineHandle {
                                         failure,
                                         failure_reason,
                                     } => {
-                                        core.on_proof_done(&order, &stage, &session, attempt, ProofOutcome { passed, quality, failure, failure_reason });
+                                        core.on_proof_done(
+                                            &order,
+                                            &stage,
+                                            &session,
+                                            attempt,
+                                            ProofOutcome {
+                                                passed,
+                                                quality,
+                                                failure,
+                                                failure_reason,
+                                            },
+                                        );
                                     }
-                                    Envelope::NextStep { order, stage, reply } => {
+                                    Envelope::NextStep {
+                                        order,
+                                        stage,
+                                        reply,
+                                    } => {
                                         let _ = reply.send(core.next_step(&order, &stage));
                                     }
                                     Envelope::IntentState(reply) => {
                                         let _ = reply.send(core.intent_state());
                                     }
-                                    Envelope::RegisterSigner { session, seed, reply } => {
+                                    Envelope::RegisterSigner {
+                                        session,
+                                        seed,
+                                        reply,
+                                    } => {
                                         core.register_session_signer(&session, seed);
                                         let _ = reply.send(());
                                     }
@@ -221,7 +285,9 @@ impl EngineHandle {
                                     Envelope::SetProveTimeout(timeout) => {
                                         core.set_prove_timeout(timeout);
                                     }
-                                    Envelope::Job(..) | Envelope::Batch(..) | Envelope::Close(_) => unreachable!("handled above"),
+                                    Envelope::Job(..)
+                                    | Envelope::Batch(..)
+                                    | Envelope::Close(_) => unreachable!("handled above"),
                                 }
                             }
                         }
@@ -236,20 +302,33 @@ impl EngineHandle {
         })
     }
 
-    fn call<T>(&self, make: impl FnOnce(std::sync::mpsc::Sender<T>) -> Envelope) -> Result<T, KernelError> {
+    fn call<T>(
+        &self,
+        make: impl FnOnce(std::sync::mpsc::Sender<T>) -> Envelope,
+    ) -> Result<T, KernelError> {
         let (tx, rx) = std::sync::mpsc::channel();
         match classify_send(self.sender.try_send(make(tx))) {
             SendOutcome::Sent => {}
-            SendOutcome::Full(_) => return Err(KernelError::QueueFull(IoFailure::message("engine mailbox is full".to_string()))),
+            SendOutcome::Full(_) => {
+                return Err(KernelError::QueueFull(IoFailure::message(
+                    "engine mailbox is full".to_string(),
+                )));
+            }
             SendOutcome::Disconnected => {
-                return Err(KernelError::Broken(IoFailure::message("engine actor stopped".to_string())));
+                return Err(KernelError::Broken(IoFailure::message(
+                    "engine actor stopped".to_string(),
+                )));
             }
         }
-        rx.recv()
-            .map_err(|_| KernelError::Broken(IoFailure::message("engine actor stopped".to_string())))
+        rx.recv().map_err(|_| {
+            KernelError::Broken(IoFailure::message("engine actor stopped".to_string()))
+        })
     }
 
-    fn call_blocking<T>(&self, make: impl FnOnce(std::sync::mpsc::Sender<T>) -> Envelope) -> Result<T, KernelError> {
+    fn call_blocking<T>(
+        &self,
+        make: impl FnOnce(std::sync::mpsc::Sender<T>) -> Envelope,
+    ) -> Result<T, KernelError> {
         self.call_blocking_with_timeout(make, CALL_BLOCKING_TIMEOUT)
     }
 
@@ -275,12 +354,15 @@ impl EngineHandle {
                     std::thread::sleep((deadline - now).min(std::time::Duration::from_millis(1)));
                 }
                 SendOutcome::Disconnected => {
-                    return Err(KernelError::Broken(IoFailure::message("engine actor stopped".to_string())));
+                    return Err(KernelError::Broken(IoFailure::message(
+                        "engine actor stopped".to_string(),
+                    )));
                 }
             }
         }
-        rx.recv()
-            .map_err(|_| KernelError::Broken(IoFailure::message("engine actor stopped".to_string())))
+        rx.recv().map_err(|_| {
+            KernelError::Broken(IoFailure::message("engine actor stopped".to_string()))
+        })
     }
 
     pub fn send(&self, job: Job) -> Result<Option<String>, KernelError> {
@@ -290,7 +372,9 @@ impl EngineHandle {
     pub fn apply_intent(&self, event: crate::intent::Event) -> Result<Option<String>, KernelError> {
         self.send(Job {
             command_id: Engine::next_command_id(),
-            command: Command::Intent(IntentCmd { event: Box::new(event) }),
+            command: Command::Intent(IntentCmd {
+                event: Box::new(event),
+            }),
             order: String::new(),
         })
     }
@@ -299,7 +383,11 @@ impl EngineHandle {
         self.call_blocking(Envelope::IntentState)
     }
 
-    pub fn register_session_signer(&self, session: &str, seed: [u8; 32]) -> Result<(), KernelError> {
+    pub fn register_session_signer(
+        &self,
+        session: &str,
+        seed: [u8; 32],
+    ) -> Result<(), KernelError> {
         self.call(|tx| Envelope::RegisterSigner {
             session: session.to_string(),
             seed,
@@ -322,11 +410,17 @@ impl EngineHandle {
         }
     }
 
-    pub fn board(&self, order: &str) -> Result<std::sync::Arc<BTreeMap<String, Task>>, KernelError> {
+    pub fn board(
+        &self,
+        order: &str,
+    ) -> Result<std::sync::Arc<BTreeMap<String, Task>>, KernelError> {
         self.call_blocking(|tx| Envelope::Board(order.to_string(), tx))
     }
 
-    pub fn order_spec(&self, order: &str) -> Result<Option<crate::orderdef::OrderSpec>, KernelError> {
+    pub fn order_spec(
+        &self,
+        order: &str,
+    ) -> Result<Option<crate::orderdef::OrderSpec>, KernelError> {
         self.call_blocking(|tx| Envelope::OrderSpec(order.to_string(), tx))
     }
 
@@ -354,7 +448,12 @@ impl EngineHandle {
         self.settle_as(order, stage, "")
     }
 
-    pub fn settle_as(&self, order: &str, stage: &str, session: &str) -> Result<Option<String>, KernelError> {
+    pub fn settle_as(
+        &self,
+        order: &str,
+        stage: &str,
+        session: &str,
+    ) -> Result<Option<String>, KernelError> {
         self.call(|tx| Envelope::Settle {
             order: order.to_string(),
             stage: stage.to_string(),
@@ -371,7 +470,13 @@ impl EngineHandle {
         })?
     }
 
-    pub fn release_stage(&self, order: &str, stage: &str, session: &str, reason: &str) -> Result<Option<String>, KernelError> {
+    pub fn release_stage(
+        &self,
+        order: &str,
+        stage: &str,
+        session: &str,
+        reason: &str,
+    ) -> Result<Option<String>, KernelError> {
         self.call(|tx| Envelope::ReleaseStage {
             order: order.to_string(),
             stage: stage.to_string(),
@@ -399,8 +504,12 @@ impl EngineHandle {
     pub fn set_prove_timeout(&self, timeout: std::time::Duration) -> Result<(), KernelError> {
         match classify_send(self.sender.try_send(Envelope::SetProveTimeout(timeout))) {
             SendOutcome::Sent => Ok(()),
-            SendOutcome::Full(_) => Err(KernelError::QueueFull(IoFailure::message("engine mailbox is full".to_string()))),
-            SendOutcome::Disconnected => Err(KernelError::Broken(IoFailure::message("engine actor stopped".to_string()))),
+            SendOutcome::Full(_) => Err(KernelError::QueueFull(IoFailure::message(
+                "engine mailbox is full".to_string(),
+            ))),
+            SendOutcome::Disconnected => Err(KernelError::Broken(IoFailure::message(
+                "engine actor stopped".to_string(),
+            ))),
         }
     }
 
@@ -436,18 +545,27 @@ mod tests {
     fn disconnected_handle() -> EngineHandle {
         let (tx, rx) = std::sync::mpsc::sync_channel::<Envelope>(4);
         drop(rx);
-        EngineHandle { sender: tx, join: None }
+        EngineHandle {
+            sender: tx,
+            join: None,
+        }
     }
 
     #[test]
     fn read_path_returns_err_when_actor_gone_not_panic() {
         let h = disconnected_handle();
-        assert!(matches!(h.board("900"), Err(KernelError::Broken(_))), "board must return Err, not panic");
+        assert!(
+            matches!(h.board("900"), Err(KernelError::Broken(_))),
+            "board must return Err, not panic"
+        );
         assert!(matches!(h.stats(), Err(KernelError::Broken(_))));
         assert!(matches!(h.order_ids(), Err(KernelError::Broken(_))));
         assert!(matches!(h.ready_lines(""), Err(KernelError::Broken(_))));
         assert!(matches!(h.intent_state(), Err(KernelError::Broken(_))));
-        assert!(matches!(h.next_step("900", "s1"), Err(KernelError::Broken(_))));
+        assert!(matches!(
+            h.next_step("900", "s1"),
+            Err(KernelError::Broken(_))
+        ));
     }
 
     #[test]
@@ -455,12 +573,21 @@ mod tests {
         let (tx, rx) = std::sync::mpsc::sync_channel::<Envelope>(1);
         let (rtx, _rrx) = std::sync::mpsc::channel();
         tx.try_send(Envelope::Stats(rtx)).unwrap();
-        let h = EngineHandle { sender: tx, join: None };
+        let h = EngineHandle {
+            sender: tx,
+            join: None,
+        };
         let started = std::time::Instant::now();
         let r = h.call_blocking_with_timeout(Envelope::Stats, std::time::Duration::from_millis(60));
         let elapsed = started.elapsed();
-        assert!(matches!(r, Err(KernelError::QueueFull(_))), "full queue must yield QueueFull: {r:?}");
-        assert!(elapsed < std::time::Duration::from_secs(2), "wait must be bounded, took {elapsed:?}");
+        assert!(
+            matches!(r, Err(KernelError::QueueFull(_))),
+            "full queue must yield QueueFull: {r:?}"
+        );
+        assert!(
+            elapsed < std::time::Duration::from_secs(2),
+            "wait must be bounded, took {elapsed:?}"
+        );
         drop(rx);
     }
 
@@ -471,7 +598,10 @@ mod tests {
         let h = EngineHandle::open_no_sync(&dir, 1_000_000_000).unwrap();
         assert!(h.board("900").map(|b| b.is_empty()).unwrap_or(false));
         assert!(h.stats().is_ok());
-        assert!(h.order_ids().unwrap().contains(&"900".to_string()), "seeded order visible via Result read path");
+        assert!(
+            h.order_ids().unwrap().contains(&"900".to_string()),
+            "seeded order visible via Result read path"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

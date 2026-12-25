@@ -23,8 +23,8 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use work_system_rust::engine::{
-    apply_command_signature, AcceptCmd, Command, CommitCmd, Engine, HandInCmd, OfferCmd, PlanCmd,
-    TakeCmd,
+    AcceptCmd, Command, CommitCmd, Engine, HandInCmd, OfferCmd, PlanCmd, TakeCmd,
+    apply_command_signature,
 };
 use work_system_rust::journal::{Journal, MemoryJournal};
 use work_system_rust::model::Task;
@@ -201,12 +201,15 @@ fn issue(
             pubkey: String::new(),
             sig: String::new(),
         }),
-        Step::Take => Command::Take(TakeCmd { role: String::new(),
+        Step::Take => Command::Take(TakeCmd {
+            role: String::new(),
             stage: stage.clone(),
             session: SESSION.into(),
             attempt: 1,
             pubkey: String::new(),
             sig: String::new(),
+
+            workspace: None,
         }),
         Step::Commit => Command::Commit(CommitCmd {
             stage: stage.clone(),
@@ -312,8 +315,7 @@ fn run_seed(seed: u64) -> (Vec<String>, Vec<String>) {
 
     // snaps[0] = 初始（未跑任何步）；snaps[i+1] = 第 i 步之後。
     let mut journal_snaps: Vec<Vec<u8>> = vec![snapshot_journal(&crash_dir)];
-    let mut oracle_snaps: Vec<OracleSnap> =
-        vec![board_keys(&oracle.board(ORDER))];
+    let mut oracle_snaps: Vec<OracleSnap> = vec![board_keys(&oracle.board(ORDER))];
 
     for (i, step) in STEPS.iter().enumerate() {
         if i > fault_idx {

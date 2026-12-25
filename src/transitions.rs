@@ -42,25 +42,83 @@ impl TaskState {
             _ => return None,
         })
     }
-    pub fn is_settled(&self) -> bool { matches!(self, TaskState::Done | TaskState::Archived) }
+    pub fn is_settled(&self) -> bool {
+        matches!(self, TaskState::Done | TaskState::Archived)
+    }
 }
 
-pub struct TransitionDef { pub command: &'static str, pub event: &'static str, pub from: &'static [TaskState] }
+pub struct TransitionDef {
+    pub command: &'static str,
+    pub event: &'static str,
+    pub from: &'static [TaskState],
+}
 
 pub const TRANSITIONS: &[TransitionDef] = &[
-    TransitionDef { command: "OfferStage", event: "offer", from: &[TaskState::Ready] },
-    TransitionDef { command: "TakeStage", event: "take", from: &[TaskState::Offered] },
-    TransitionDef { command: "CommitChange", event: "commit", from: &[TaskState::Taken] },
-    TransitionDef { command: "HandIn", event: "done", from: &[TaskState::Taken] },
-    TransitionDef { command: "AcceptStage", event: "accept", from: &[TaskState::HandedIn] },
-    TransitionDef { command: "MergeStage", event: "merge", from: &[TaskState::Merging] },
-    TransitionDef { command: "ArchiveStage", event: "archive", from: &[TaskState::Done] },
-    TransitionDef { command: "RejectStage", event: "reject", from: &[TaskState::HandedIn] },
-    TransitionDef { command: "FailMerge", event: "merge-fail", from: &[TaskState::Merging] },
-    TransitionDef { command: "RepairStage", event: "repair", from: &[TaskState::Escalated] },
-    TransitionDef { command: "ReleaseStage", event: "release", from: &[TaskState::Taken, TaskState::Offered] },
-    TransitionDef { command: "ExpireStage", event: "expire", from: &[TaskState::Offered, TaskState::Taken] },
-    TransitionDef { command: "RetractStage", event: "retract", from: &[TaskState::Blocked, TaskState::Ready] },
+    TransitionDef {
+        command: "OfferStage",
+        event: "offer",
+        from: &[TaskState::Ready],
+    },
+    TransitionDef {
+        command: "TakeStage",
+        event: "take",
+        from: &[TaskState::Offered],
+    },
+    TransitionDef {
+        command: "CommitChange",
+        event: "commit",
+        from: &[TaskState::Taken],
+    },
+    TransitionDef {
+        command: "HandIn",
+        event: "done",
+        from: &[TaskState::Taken],
+    },
+    TransitionDef {
+        command: "AcceptStage",
+        event: "accept",
+        from: &[TaskState::HandedIn],
+    },
+    TransitionDef {
+        command: "MergeStage",
+        event: "merge",
+        from: &[TaskState::Merging],
+    },
+    TransitionDef {
+        command: "ArchiveStage",
+        event: "archive",
+        from: &[TaskState::Done],
+    },
+    TransitionDef {
+        command: "RejectStage",
+        event: "reject",
+        from: &[TaskState::HandedIn],
+    },
+    TransitionDef {
+        command: "FailMerge",
+        event: "merge-fail",
+        from: &[TaskState::Merging],
+    },
+    TransitionDef {
+        command: "RepairStage",
+        event: "repair",
+        from: &[TaskState::Escalated],
+    },
+    TransitionDef {
+        command: "ReleaseStage",
+        event: "release",
+        from: &[TaskState::Taken, TaskState::Offered],
+    },
+    TransitionDef {
+        command: "ExpireStage",
+        event: "expire",
+        from: &[TaskState::Offered, TaskState::Taken],
+    },
+    TransitionDef {
+        command: "RetractStage",
+        event: "retract",
+        from: &[TaskState::Blocked, TaskState::Ready],
+    },
 ];
 
 pub const TASK_STATES: &[TaskState] = &[
@@ -76,5 +134,9 @@ pub const TASK_STATES: &[TaskState] = &[
 ];
 
 pub fn legal_from(command: &str) -> &'static [TaskState] {
-    TRANSITIONS.iter().find(|t| t.command == command).map(|t| t.from).unwrap_or(&[])
+    TRANSITIONS
+        .iter()
+        .find(|t| t.command == command)
+        .map(|t| t.from)
+        .unwrap_or(&[])
 }

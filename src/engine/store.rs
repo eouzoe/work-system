@@ -62,6 +62,9 @@ pub(crate) struct SavedBaseline {
     // 建立該基線的 journal seq（0 = 舊檢查點無此欄，序列化跳過以維持舊檢查點摘要相容）。
     #[serde(default, skip_serializing_if = "is_zero_u64")]
     pub(crate) seq: u64,
+    // 該段工作根（缺省 = 舊檢查點相容欄位，序列化跳過）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) root: Option<String>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -97,7 +100,11 @@ pub(crate) struct JournalLine {
     pub(crate) digest: String,
     #[serde(default)]
     pub(crate) payload: Option<CapabilityPayload>,
-    #[serde(default, rename = "intentEvent", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        rename = "intentEvent",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub(crate) intent_event: Option<crate::intent::Event>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) quality: Option<crate::orderdef::Quality>,
@@ -128,7 +135,14 @@ pub fn seq_next(current: u64) -> u64 {
 
 pub fn seq_advance(current: u64, record_seq: u64, checkpoint_seq: u64) -> (bool, u64) {
     let skip = record_seq <= checkpoint_seq;
-    (skip, if skip { current } else { current.max(record_seq) })
+    (
+        skip,
+        if skip {
+            current
+        } else {
+            current.max(record_seq)
+        },
+    )
 }
 
 pub(crate) fn record_hash(line: &JournalLine) -> String {
@@ -225,7 +239,11 @@ fn legacy_checkpoint_digest_ok(raw: &str, stored_digest: &str) -> bool {
 }
 
 impl Engine {
-    pub(crate) fn absolutize_engine_dir_with(dir: &Path, cwd: Option<&Path>, exe_dir: Option<&Path>) -> PathBuf {
+    pub(crate) fn absolutize_engine_dir_with(
+        dir: &Path,
+        cwd: Option<&Path>,
+        exe_dir: Option<&Path>,
+    ) -> PathBuf {
         if dir.is_absolute() {
             return dir.to_path_buf();
         }
@@ -239,15 +257,28 @@ impl Engine {
     }
 
     pub(crate) fn absolutized_engine_dir(dir: &Path) -> PathBuf {
-        let exe_dir = std::env::current_exe().ok().and_then(|p| p.parent().map(|x| x.to_path_buf()));
-        Self::absolutize_engine_dir_with(dir, std::env::current_dir().ok().as_deref(), exe_dir.as_deref())
+        let exe_dir = std::env::current_exe()
+            .ok()
+            .and_then(|p| p.parent().map(|x| x.to_path_buf()));
+        Self::absolutize_engine_dir_with(
+            dir,
+            std::env::current_dir().ok().as_deref(),
+            exe_dir.as_deref(),
+        )
     }
 
-    pub(crate) fn open_inner(dir: &Path, checkpoint_every: u64, workspace_root: Option<PathBuf>) -> Result<Engine, KernelError> {
+    pub(crate) fn open_inner(
+        dir: &Path,
+        checkpoint_every: u64,
+        workspace_root: Option<PathBuf>,
+    ) -> Result<Engine, KernelError> {
         let dir_buf = Self::absolutized_engine_dir(dir);
         std::fs::create_dir_all(&dir_buf)?;
         let has_segments = std::fs::read_dir(&dir_buf)
-            .map(|rd| rd.flatten().any(|e| e.file_name().to_string_lossy().starts_with("seg-")))
+            .map(|rd| {
+                rd.flatten()
+                    .any(|e| e.file_name().to_string_lossy().starts_with("seg-"))
+            })
             .unwrap_or(false);
         let journal_path = dir_buf.join("journal.log");
         let journal: Option<Box<dyn crate::journal::Journal>> = if has_segments {
@@ -259,11 +290,20 @@ impl Engine {
     }
 
     /// 以注入的 journal 開引擎（DST 接縫，162 crash seam）：recovery 與寫入皆走該 journal。
-    pub fn open_with_journal(dir: &Path, checkpoint_every: u64, journal: Box<dyn crate::journal::Journal>) -> Result<Engine, KernelError> {
+    pub fn open_with_journal(
+        dir: &Path,
+        checkpoint_every: u64,
+        journal: Box<dyn crate::journal::Journal>,
+    ) -> Result<Engine, KernelError> {
         Self::open_inner_with_journal(dir, checkpoint_every, None, Some(journal))
     }
 
-    pub(crate) fn open_inner_with_journal(dir: &Path, checkpoint_every: u64, workspace_root: Option<PathBuf>, journal: Option<Box<dyn crate::journal::Journal>>) -> Result<Engine, KernelError> {
+    pub(crate) fn open_inner_with_journal(
+        dir: &Path,
+        checkpoint_every: u64,
+        workspace_root: Option<PathBuf>,
+        journal: Option<Box<dyn crate::journal::Journal>>,
+    ) -> Result<Engine, KernelError> {
         let dir_buf = Self::absolutized_engine_dir(dir);
         let dir: &Path = &dir_buf;
         std::fs::create_dir_all(dir)?;
@@ -276,6 +316,7 @@ impl Engine {
         let mut engine = Engine {
             baselines: HashMap::new(),
             baseline_seqs: HashMap::new(),
+            baseline_roots: HashMap::new(),
             gate_debts: Vec::new(),
             jobs_done: 0,
             queue_peak: 0,
@@ -304,8 +345,14 @@ impl Engine {
             epoch: 0,
             prove_error: None,
             workspace: workspace_root.unwrap_or_else(|| {
-                if dir.file_name().map(|n| n == ".work-system-rust").unwrap_or(false) {
-                    dir.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| dir.to_path_buf())
+                if dir
+                    .file_name()
+                    .map(|n| n == ".work-system-rust")
+                    .unwrap_or(false)
+                {
+                    dir.parent()
+                        .map(|p| p.to_path_buf())
+                        .unwrap_or_else(|| dir.to_path_buf())
                 } else {
                     dir.to_path_buf()
                 }
@@ -321,13 +368,21 @@ impl Engine {
     pub fn open_readonly(dir: &Path) -> Result<Engine, KernelError> {
         let dir_buf = Self::absolutized_engine_dir(dir);
         if !dir_buf.exists() {
-            return Err(KernelError::Io(IoFailure::message(format!("engine dir not found: {}", dir_buf.display()))));
+            return Err(KernelError::Io(IoFailure::message(format!(
+                "engine dir not found: {}",
+                dir_buf.display()
+            ))));
         }
         let secret_path = dir_buf.join("secret");
-        let secret_bytes = if secret_path.exists() { read_secret_file(&secret_path)? } else { Vec::new() };
+        let secret_bytes = if secret_path.exists() {
+            read_secret_file(&secret_path)?
+        } else {
+            Vec::new()
+        };
         let mut engine = Engine {
             baselines: HashMap::new(),
             baseline_seqs: HashMap::new(),
+            baseline_roots: HashMap::new(),
             gate_debts: Vec::new(),
             jobs_done: 0,
             queue_peak: 0,
@@ -355,8 +410,15 @@ impl Engine {
             sync_key_nodes: false,
             epoch: 0,
             prove_error: None,
-            workspace: if dir_buf.file_name().map(|n| n == ".work-system-rust").unwrap_or(false) {
-                dir_buf.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| dir_buf.clone())
+            workspace: if dir_buf
+                .file_name()
+                .map(|n| n == ".work-system-rust")
+                .unwrap_or(false)
+            {
+                dir_buf
+                    .parent()
+                    .map(|p| p.to_path_buf())
+                    .unwrap_or_else(|| dir_buf.clone())
             } else {
                 dir_buf.clone()
             },
@@ -399,7 +461,11 @@ impl Engine {
             .unwrap_or(0)
     }
 
-    pub(crate) fn replay_journal(&mut self, text: &str, checkpoint_seq: u64) -> Result<(), KernelError> {
+    pub(crate) fn replay_journal(
+        &mut self,
+        text: &str,
+        checkpoint_seq: u64,
+    ) -> Result<(), KernelError> {
         let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
         for (i, raw) in lines.iter().enumerate() {
             let value: serde_json::Value = match serde_json::from_str(raw) {
@@ -408,7 +474,10 @@ impl Engine {
                     if i + 1 == lines.len() {
                         break;
                     }
-                    return Err(KernelError::JournalCorrupt { line: i + 1, detail: "unparseable record".to_string() });
+                    return Err(KernelError::JournalCorrupt {
+                        line: i + 1,
+                        detail: "unparseable record".to_string(),
+                    });
                 }
             };
             let version = value.get("v").and_then(|v| v.as_u64()).unwrap_or(1);
@@ -420,31 +489,91 @@ impl Engine {
                 }
                 self.seq = next;
                 let typ = value.get("type").and_then(|v| v.as_str()).unwrap_or("");
-                let order = value.get("order").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                let order = value
+                    .get("order")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
                 if typ == "credential" {
-                    let payload: CapabilityPayload = serde_json::from_value(value.get("payload").cloned().unwrap_or(serde_json::Value::Null))
-                        .map_err(|e| KernelError::JournalCorrupt { line: i + 1, detail: format!("v1 credential corrupt: {e}") })?;
-                    let stage = value.get("stage").and_then(|v| v.as_str()).unwrap_or("").to_string();
-                    let digest = value.get("digest").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                    let payload: CapabilityPayload = serde_json::from_value(
+                        value
+                            .get("payload")
+                            .cloned()
+                            .unwrap_or(serde_json::Value::Null),
+                    )
+                    .map_err(|e| KernelError::JournalCorrupt {
+                        line: i + 1,
+                        detail: format!("v1 credential corrupt: {e}"),
+                    })?;
+                    let stage = value
+                        .get("stage")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string();
+                    let digest = value
+                        .get("digest")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string();
                     let key = format!("{}:{}", order, stage);
-                    self.capabilities.insert(key, Capability { consumed: HashSet::new(), digest, payload, deadline: None });
+                    self.capabilities.insert(
+                        key,
+                        Capability {
+                            consumed: HashSet::new(),
+                            digest,
+                            payload,
+                            deadline: None,
+                        },
+                    );
                 } else if typ == "baseline_replaced" {
-                    let stage = value.get("stage").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                    let stage = value
+                        .get("stage")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string();
                     self.baselines.remove(&(order.clone(), stage.clone()));
-                    self.baseline_seqs.remove(&(order, stage));
+                    self.baseline_seqs.remove(&(order.clone(), stage.clone()));
+                    self.baseline_roots.remove(&(order, stage));
                 } else {
-                    let kind = value.get("kind").and_then(|v| v.as_str()).unwrap_or("").to_string();
-                    let command_id = value.get("commandId").and_then(|v| v.as_str()).unwrap_or("").to_string();
-                    let at = value.get("at").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                    let kind = value
+                        .get("kind")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string();
+                    let command_id = value
+                        .get("commandId")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string();
+                    let at = value
+                        .get("at")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string();
                     let input: WireInput = value
                         .get("input")
                         .map(|v| serde_json::from_value(v.clone()).unwrap_or_default())
                         .unwrap_or_default();
-                    let command = Command::from_kind_str(&kind, input.clone())
-                        .ok_or_else(|| KernelError::Refusal(Refusal::UnknownCommand { kind: kind.clone() }))?;
-                    let plan_saids: Option<Vec<String>> = if let Command::Plan(pc) = &command { Some(pc.said.clone()) } else { None };
-                    let pre_ready = self.orders.get(&order).and_then(|s| s.stages.get(command.stage())).map(|t| t.state);
-                    if matches!(command, Command::MemberRegistered(_) | Command::MemberRevoked(_) | Command::MemberRoleAssigned(_)) {
+                    let command =
+                        Command::from_kind_str(&kind, input.clone()).ok_or_else(|| {
+                            KernelError::Refusal(Refusal::UnknownCommand { kind: kind.clone() })
+                        })?;
+                    let plan_saids: Option<Vec<String>> = if let Command::Plan(pc) = &command {
+                        Some(pc.said.clone())
+                    } else {
+                        None
+                    };
+                    let pre_ready = self
+                        .orders
+                        .get(&order)
+                        .and_then(|s| s.stages.get(command.stage()))
+                        .map(|t| t.state);
+                    if matches!(
+                        command,
+                        Command::MemberRegistered(_)
+                            | Command::MemberRevoked(_)
+                            | Command::MemberRoleAssigned(_)
+                    ) {
                         self.apply_roster(&command);
                     } else if let Command::OrderDeclared(c) = &command {
                         let state = self.order_state(&order);
@@ -452,9 +581,16 @@ impl Engine {
                         state.version += 1;
                     } else {
                         let state = self.order_state(&order);
-                        Self::apply_fold(state, &command, &at, seq).map_err(KernelError::Refusal)?;
+                        Self::apply_fold(state, &command, &at, seq)
+                            .map_err(KernelError::Refusal)?;
                         state.version += 1;
-                        state.dedup.insert(command_id, DedupEntry { outcome: None, stage: Some(command.stage().to_string()) });
+                        state.dedup.insert(
+                            command_id,
+                            DedupEntry {
+                                outcome: None,
+                                stage: Some(command.stage().to_string()),
+                            },
+                        );
                     }
                     if let Some(saids) = plan_saids {
                         self.mark_said_ordered(&saids);
@@ -470,7 +606,10 @@ impl Engine {
                         let boost_stage = command.stage().to_string();
                         self.apply_p0_quota(&order.clone(), &boost_stage);
                     }
-                    if matches!(kind.as_str(), "ArchiveStage" | "ReleaseStage" | "ExpireStage") {
+                    if matches!(
+                        kind.as_str(),
+                        "ArchiveStage" | "ReleaseStage" | "ExpireStage"
+                    ) {
                         self.promote_pending_p0();
                     }
                     if matches!(command, Command::Take(_)) {
@@ -485,7 +624,9 @@ impl Engine {
                     }
                     if kind == "ReleaseStage" {
                         self.baselines.remove(&(order.clone(), input.stage.clone()));
-                        self.baseline_seqs.remove(&(order, input.stage.clone()));
+                        self.baseline_seqs
+                            .remove(&(order.clone(), input.stage.clone()));
+                        self.baseline_roots.remove(&(order, input.stage.clone()));
                     }
                 }
                 continue;
@@ -493,61 +634,115 @@ impl Engine {
             if version != 2 && version != 3 {
                 return Err(KernelError::UnsupportedVersion { version });
             }
-            let record: JournalLine = serde_json::from_value(value).map_err(|e| KernelError::JournalCorrupt { line: i + 1, detail: e.to_string() })?;
+            let record: JournalLine =
+                serde_json::from_value(value).map_err(|e| KernelError::JournalCorrupt {
+                    line: i + 1,
+                    detail: e.to_string(),
+                })?;
             let (skip, next) = seq_advance(self.seq, record.seq, checkpoint_seq);
             if skip {
                 continue;
             }
             if record.v >= 3 && !epoch_in_ring(self.epoch, record.epoch) {
-                return Err(KernelError::UnverifiableEpoch { epoch: record.epoch });
+                return Err(KernelError::UnverifiableEpoch {
+                    epoch: record.epoch,
+                });
             }
-            if record.prev != self.last_hash || !verify_line_hash(&self.secret_bytes, raw, &record) {
-                return Err(KernelError::HashChainBroken { seq: record.seq, version: u64::from(record.v) });
+            if record.prev != self.last_hash || !verify_line_hash(&self.secret_bytes, raw, &record)
+            {
+                return Err(KernelError::HashChainBroken {
+                    seq: record.seq,
+                    version: u64::from(record.v),
+                });
             }
             self.last_hash = record.hash.clone();
             self.seq = next;
             if record.typ == "sealed_commit" {
                 self.sealed.insert(
-                    (record.order.clone(), record.stage.clone(), record.kind.clone()),
-                    crate::orderdef::SealedCommit { id: record.kind.clone(), commitment: record.digest.clone(), judge_fp: record.command_id.clone(), executed: false },
+                    (
+                        record.order.clone(),
+                        record.stage.clone(),
+                        record.kind.clone(),
+                    ),
+                    crate::orderdef::SealedCommit {
+                        id: record.kind.clone(),
+                        commitment: record.digest.clone(),
+                        judge_fp: record.command_id.clone(),
+                        executed: false,
+                    },
                 );
             } else if record.typ == "session_registered" {
                 if !record.order.is_empty() && !record.digest.is_empty() {
-                    self.sessions.insert(record.order.clone(), record.digest.clone());
+                    self.sessions
+                        .insert(record.order.clone(), record.digest.clone());
                 }
             } else if record.typ == "intent" {
-                let event = record.intent_event.clone().ok_or_else(|| {
-                    KernelError::JournalCorrupt { line: i + 1, detail: "intent record without event".to_string() }
-                })?;
-                crate::intent::apply(&mut self.intent, &event).map_err(|r| KernelError::JournalCorrupt {
-                    line: i + 1,
-                    detail: format!("intent replay refused: {}", r.render()),
+                let event =
+                    record
+                        .intent_event
+                        .clone()
+                        .ok_or_else(|| KernelError::JournalCorrupt {
+                            line: i + 1,
+                            detail: "intent record without event".to_string(),
+                        })?;
+                crate::intent::apply(&mut self.intent, &event).map_err(|r| {
+                    KernelError::JournalCorrupt {
+                        line: i + 1,
+                        detail: format!("intent replay refused: {}", r.render()),
+                    }
                 })?;
             } else if record.typ == "roster" {
                 let input = record.input.clone().unwrap_or_default();
-                let command = Command::from_kind_str(&record.kind, input)
-                    .ok_or_else(|| KernelError::JournalCorrupt { line: i + 1, detail: format!("roster replay unknown kind: {}", record.kind) })?;
+                let command = Command::from_kind_str(&record.kind, input).ok_or_else(|| {
+                    KernelError::JournalCorrupt {
+                        line: i + 1,
+                        detail: format!("roster replay unknown kind: {}", record.kind),
+                    }
+                })?;
                 self.apply_roster(&command);
             } else if record.typ == "order_declared" {
-                let spec = record.input.clone().and_then(|w| w.spec).ok_or_else(|| KernelError::JournalCorrupt { line: i + 1, detail: "order_declared record without spec".to_string() })?;
+                let spec = record.input.clone().and_then(|w| w.spec).ok_or_else(|| {
+                    KernelError::JournalCorrupt {
+                        line: i + 1,
+                        detail: "order_declared record without spec".to_string(),
+                    }
+                })?;
                 let state = self.order_state(&record.order);
                 state.spec = Some(spec);
                 state.version += 1;
             } else if record.typ == "quality" {
-                let quality = record.quality.clone().ok_or_else(|| {
-                    KernelError::JournalCorrupt { line: i + 1, detail: "quality record without quality".to_string() }
-                })?;
-                if !quality.sig.is_empty() && !self.quality_sig_valid(&record.order, &record.stage, record.seq, &quality) {
-                    return Err(KernelError::JournalCorrupt { line: i + 1, detail: "quality signature mismatch".to_string() });
+                let quality =
+                    record
+                        .quality
+                        .clone()
+                        .ok_or_else(|| KernelError::JournalCorrupt {
+                            line: i + 1,
+                            detail: "quality record without quality".to_string(),
+                        })?;
+                if !quality.sig.is_empty()
+                    && !self.quality_sig_valid(&record.order, &record.stage, record.seq, &quality)
+                {
+                    return Err(KernelError::JournalCorrupt {
+                        line: i + 1,
+                        detail: "quality signature mismatch".to_string(),
+                    });
                 }
-                let sealed_done: Vec<String> = quality.evidence.iter().filter(|(_, stamp)| stamp.origin == "sealed").map(|(id, _)| id.clone()).collect();
+                let sealed_done: Vec<String> = quality
+                    .evidence
+                    .iter()
+                    .filter(|(_, stamp)| stamp.origin == "sealed")
+                    .map(|(id, _)| id.clone())
+                    .collect();
                 let state = self.order_state(&record.order);
                 if let Some(task) = state.stages.get_mut(&record.stage) {
                     let mut registry = task.metric_dirs.clone();
                     registry.extend(quality.metric_dirs.iter().map(|(k, v)| (k.clone(), *v)));
                     let dirs = Self::ratchet_dirs(&task.conditions, &registry, None);
                     let mut joined = crate::orderdef::Quality::default();
-                    for base in [&task.best_quality, &task.prev_quality, &task.quality].into_iter().flatten() {
+                    for base in [&task.best_quality, &task.prev_quality, &task.quality]
+                        .into_iter()
+                        .flatten()
+                    {
                         joined = crate::orderdef::ratchet_join(&joined, base, &dirs);
                     }
                     joined = crate::orderdef::ratchet_join(&joined, &quality, &dirs);
@@ -558,7 +753,11 @@ impl Engine {
                 }
                 state.version += 1;
                 for sealed_id in sealed_done {
-                    if let Some(commit) = self.sealed.get_mut(&(record.order.clone(), record.stage.clone(), sealed_id)) {
+                    if let Some(commit) = self.sealed.get_mut(&(
+                        record.order.clone(),
+                        record.stage.clone(),
+                        sealed_id,
+                    )) {
                         commit.executed = true;
                     }
                 }
@@ -578,26 +777,63 @@ impl Engine {
                     debt.settled = true;
                 }
             } else if record.typ == "baseline_replaced" {
-                self.baselines.remove(&(record.order.clone(), record.stage.clone()));
-                self.baseline_seqs.remove(&(record.order.clone(), record.stage.clone()));
+                self.baselines
+                    .remove(&(record.order.clone(), record.stage.clone()));
+                self.baseline_seqs
+                    .remove(&(record.order.clone(), record.stage.clone()));
+                self.baseline_roots
+                    .remove(&(record.order.clone(), record.stage.clone()));
             } else if record.typ == "credential" {
-                let payload = record.payload.ok_or_else(|| KernelError::JournalCorrupt { line: i + 1, detail: "credential without payload".to_string() })?;
+                let payload = record.payload.ok_or_else(|| KernelError::JournalCorrupt {
+                    line: i + 1,
+                    detail: "credential without payload".to_string(),
+                })?;
                 if payload.v == 2 && !self.credential_sig_valid(&payload, &record.digest) {
-                    return Err(KernelError::JournalCorrupt { line: i + 1, detail: "credential signature mismatch".to_string() });
+                    return Err(KernelError::JournalCorrupt {
+                        line: i + 1,
+                        detail: "credential signature mismatch".to_string(),
+                    });
                 }
                 let key = format!("{}:{}", record.order, record.stage);
-                self.capabilities.insert(key, Capability { consumed: HashSet::new(), digest: record.digest.clone(), payload, deadline: None });
+                self.capabilities.insert(
+                    key,
+                    Capability {
+                        consumed: HashSet::new(),
+                        digest: record.digest.clone(),
+                        payload,
+                        deadline: None,
+                    },
+                );
             } else {
                 let input = record.input.clone().unwrap_or_default();
-                let command = Command::from_kind_str(&record.kind, input.clone())
-                    .ok_or_else(|| KernelError::Refusal(Refusal::UnknownCommand { kind: record.kind.clone() }))?;
-                let plan_saids: Option<Vec<String>> = if let Command::Plan(pc) = &command { Some(pc.said.clone()) } else { None };
-                let pre_ready = self.orders.get(&record.order).and_then(|s| s.stages.get(command.stage())).map(|t| t.state);
+                let command =
+                    Command::from_kind_str(&record.kind, input.clone()).ok_or_else(|| {
+                        KernelError::Refusal(Refusal::UnknownCommand {
+                            kind: record.kind.clone(),
+                        })
+                    })?;
+                let plan_saids: Option<Vec<String>> = if let Command::Plan(pc) = &command {
+                    Some(pc.said.clone())
+                } else {
+                    None
+                };
+                let pre_ready = self
+                    .orders
+                    .get(&record.order)
+                    .and_then(|s| s.stages.get(command.stage()))
+                    .map(|t| t.state);
                 let state = self.order_state(&record.order);
-                Self::apply_fold(state, &command, &record.at, record.seq).map_err(KernelError::Refusal)?;
+                Self::apply_fold(state, &command, &record.at, record.seq)
+                    .map_err(KernelError::Refusal)?;
                 state.version += 1;
                 let replay_stage = command.stage().to_string();
-                state.dedup.insert(record.command_id.clone(), DedupEntry { outcome: None, stage: Some(replay_stage) });
+                state.dedup.insert(
+                    record.command_id.clone(),
+                    DedupEntry {
+                        outcome: None,
+                        stage: Some(replay_stage),
+                    },
+                );
                 if let Some(saids) = plan_saids {
                     self.mark_said_ordered(&saids);
                 }
@@ -613,7 +849,10 @@ impl Engine {
                     let boost_order = record.order.clone();
                     self.apply_p0_quota(&boost_order, &boost_stage);
                 }
-                if matches!(record.kind.as_str(), "ArchiveStage" | "ReleaseStage" | "ExpireStage") {
+                if matches!(
+                    record.kind.as_str(),
+                    "ArchiveStage" | "ReleaseStage" | "ExpireStage"
+                ) {
                     self.promote_pending_p0();
                 }
                 if matches!(command, Command::Take(_)) {
@@ -621,15 +860,23 @@ impl Engine {
                     let take_order = record.order.clone();
                     self.register_lane_conflict(&take_order, &take_stage);
                 }
-                if matches!(record.kind.as_str(), "CommitChange" | "HandIn" | "ReleaseStage") {
+                if matches!(
+                    record.kind.as_str(),
+                    "CommitChange" | "HandIn" | "ReleaseStage"
+                ) {
                     let key = format!("{}:{}", record.order, input.stage);
                     if let Some(cap) = self.capabilities.get_mut(&key) {
-                        cap.consumed.insert(format!("{}:{}", record.kind, input.change));
+                        cap.consumed
+                            .insert(format!("{}:{}", record.kind, input.change));
                     }
                 }
                 if record.kind == "ReleaseStage" {
-                    self.baselines.remove(&(record.order.clone(), input.stage.clone()));
-                    self.baseline_seqs.remove(&(record.order.clone(), input.stage.clone()));
+                    self.baselines
+                        .remove(&(record.order.clone(), input.stage.clone()));
+                    self.baseline_seqs
+                        .remove(&(record.order.clone(), input.stage.clone()));
+                    self.baseline_roots
+                        .remove(&(record.order.clone(), input.stage.clone()));
                 }
             }
         }
@@ -647,16 +894,38 @@ impl Engine {
         let cp_path = self.dir.join("checkpoint.json");
         if cp_path.exists() {
             let text = std::fs::read_to_string(&cp_path)?;
-            let peek: serde_json::Value = serde_json::from_str(&text).map_err(|e| KernelError::Io(IoFailure::message(format!("checkpoint corrupt: {e}"))))?;
+            let peek: serde_json::Value = serde_json::from_str(&text).map_err(|e| {
+                KernelError::Io(IoFailure::message(format!("checkpoint corrupt: {e}")))
+            })?;
             if peek.get("v").is_none() {
-                let v1: V1Checkpoint = serde_json::from_value(peek).map_err(|e| KernelError::Io(IoFailure::message(format!("checkpoint v1 corrupt: {e}"))))?;
+                let v1: V1Checkpoint = serde_json::from_value(peek).map_err(|e| {
+                    KernelError::Io(IoFailure::message(format!("checkpoint v1 corrupt: {e}")))
+                })?;
                 checkpoint_seq = v1.seq;
                 self.seq = v1.seq;
                 for (order, saved) in v1.orders {
                     let mut state = OrderState::new();
-                    state.dedup = saved.dedup.into_iter().map(|k| (k, DedupEntry { outcome: None, stage: None })).collect();
+                    state.dedup = saved
+                        .dedup
+                        .into_iter()
+                        .map(|k| {
+                            (
+                                k,
+                                DedupEntry {
+                                    outcome: None,
+                                    stage: None,
+                                },
+                            )
+                        })
+                        .collect();
                     for (id, reason, stage) in saved.dedup_refused {
-                        state.dedup.insert(id, DedupEntry { outcome: Some(reason), stage: if stage.is_empty() { None } else { Some(stage) } });
+                        state.dedup.insert(
+                            id,
+                            DedupEntry {
+                                outcome: Some(reason),
+                                stage: if stage.is_empty() { None } else { Some(stage) },
+                            },
+                        );
                     }
                     state.spec = saved.spec.clone();
                     state.stages = saved.stages;
@@ -666,7 +935,15 @@ impl Engine {
                 }
                 for saved in v1.capabilities {
                     let key = format!("{}:{}", saved.payload.order, saved.payload.stage);
-                    self.capabilities.insert(key, Capability { consumed: saved.consumed.into_iter().collect(), digest: saved.digest, payload: saved.payload, deadline: None });
+                    self.capabilities.insert(
+                        key,
+                        Capability {
+                            consumed: saved.consumed.into_iter().collect(),
+                            digest: saved.digest,
+                            payload: saved.payload,
+                            deadline: None,
+                        },
+                    );
                 }
                 let cp_done = true;
                 if cp_done {
@@ -678,19 +955,29 @@ impl Engine {
                     return Ok(());
                 }
             }
-            let cp: CheckpointFile = serde_json::from_str(&text).map_err(|e| KernelError::Io(IoFailure::message(format!("checkpoint corrupt: {e}"))))?;
+            let cp: CheckpointFile = serde_json::from_str(&text).map_err(|e| {
+                KernelError::Io(IoFailure::message(format!("checkpoint corrupt: {e}")))
+            })?;
             if cp.v != 2 {
-                return Err(KernelError::UnsupportedVersion { version: u64::from(cp.v) });
+                return Err(KernelError::UnsupportedVersion {
+                    version: u64::from(cp.v),
+                });
             }
             if cp.digest.is_empty() {
-                return Err(KernelError::Checkpoint(IoFailure::message("checkpoint digest missing".to_string())));
+                return Err(KernelError::Checkpoint(IoFailure::message(
+                    "checkpoint digest missing".to_string(),
+                )));
             }
             {
                 let mut probe = cp.clone();
                 probe.digest = String::new();
                 let expect = sha256_hex(
                     serde_json::to_string(&probe)
-                        .map_err(|e| KernelError::Io(IoFailure::message(format!("checkpoint digest compute: {e}"))))?
+                        .map_err(|e| {
+                            KernelError::Io(IoFailure::message(format!(
+                                "checkpoint digest compute: {e}"
+                            )))
+                        })?
                         .as_bytes(),
                 );
                 if expect != cp.digest {
@@ -700,7 +987,9 @@ impl Engine {
                         && cp.sealed.is_empty()
                         && legacy_checkpoint_digest_ok(&text, &cp.digest);
                     if !legacy_ok {
-                        return Err(KernelError::Checkpoint(IoFailure::message("checkpoint digest mismatch".to_string())));
+                        return Err(KernelError::Checkpoint(IoFailure::message(
+                            "checkpoint digest mismatch".to_string(),
+                        )));
                     }
                 }
             }
@@ -712,9 +1001,16 @@ impl Engine {
             }
             for (order_id, saved) in &cp.orders {
                 for task in saved.stages.values() {
-                    for quality in [&task.quality, &task.prev_quality, &task.best_quality].into_iter().flatten() {
-                        if !quality.sig.is_empty() && !self.quality_sig_valid(order_id, &task.id, quality.seq, quality) {
-                            return Err(KernelError::Checkpoint(IoFailure::message("checkpoint quality signature mismatch".to_string())));
+                    for quality in [&task.quality, &task.prev_quality, &task.best_quality]
+                        .into_iter()
+                        .flatten()
+                    {
+                        if !quality.sig.is_empty()
+                            && !self.quality_sig_valid(order_id, &task.id, quality.seq, quality)
+                        {
+                            return Err(KernelError::Checkpoint(IoFailure::message(
+                                "checkpoint quality signature mismatch".to_string(),
+                            )));
                         }
                     }
                 }
@@ -726,24 +1022,59 @@ impl Engine {
             self.intent = cp.intent.clone();
             self.sessions = cp.sessions.clone();
             self.credential_epoch = cp.credential_epoch;
-            self.roster = cp.roster.iter().map(|m| (m.member.clone(), m.clone())).collect();
+            self.roster = cp
+                .roster
+                .iter()
+                .map(|m| (m.member.clone(), m.clone()))
+                .collect();
             self.anon_plan_offer = cp.anon_plan_offer;
             for saved in &cp.sealed {
-                self.sealed.insert((saved.order.clone(), saved.stage.clone(), saved.commit.id.clone()), saved.commit.clone());
+                self.sealed.insert(
+                    (
+                        saved.order.clone(),
+                        saved.stage.clone(),
+                        saved.commit.id.clone(),
+                    ),
+                    saved.commit.clone(),
+                );
             }
             for saved in &cp.baselines {
-                self.baselines.insert((saved.order.clone(), saved.stage.clone()), saved.manifest.clone());
-                self.baseline_seqs.insert((saved.order.clone(), saved.stage.clone()), saved.seq);
+                self.baselines.insert(
+                    (saved.order.clone(), saved.stage.clone()),
+                    saved.manifest.clone(),
+                );
+                self.baseline_seqs
+                    .insert((saved.order.clone(), saved.stage.clone()), saved.seq);
+                if let Some(root) = &saved.root
+                    && !root.is_empty()
+                {
+                    self.baseline_roots.insert(
+                        (saved.order.clone(), saved.stage.clone()),
+                        PathBuf::from(root),
+                    );
+                }
             }
             self.gate_debts = cp.gate_debts.clone();
             for (order, saved) in cp.orders {
                 let mut state = OrderState::new();
                 let mut dedup = HashMap::new();
                 for key in saved.dedup {
-                    dedup.insert(key, DedupEntry { outcome: None, stage: None });
+                    dedup.insert(
+                        key,
+                        DedupEntry {
+                            outcome: None,
+                            stage: None,
+                        },
+                    );
                 }
                 for (id, reason, stage) in saved.dedup_refused {
-                    dedup.insert(id, DedupEntry { outcome: Some(reason), stage: if stage.is_empty() { None } else { Some(stage) } });
+                    dedup.insert(
+                        id,
+                        DedupEntry {
+                            outcome: Some(reason),
+                            stage: if stage.is_empty() { None } else { Some(stage) },
+                        },
+                    );
                 }
                 state.dedup = dedup;
                 state.spec = saved.spec.clone();
@@ -777,6 +1108,7 @@ impl Engine {
         Engine {
             baselines: HashMap::new(),
             baseline_seqs: HashMap::new(),
+            baseline_roots: HashMap::new(),
             gate_debts: Vec::new(),
             jobs_done: 0,
             queue_peak: 0,
@@ -842,14 +1174,21 @@ impl Engine {
 
     // 一次性遷移救援：先驗證 prev 鏈連續與每行 raw 雜湊（不以現行 struct 重序列化比對舊雜湊），
     // 通過後整鏈重寫為 v3；prev 真斷裂或雜湊不符即 fail-closed 並明示斷點 seq。
-    fn stamp_migration(text: &str, secret: &[u8], epoch: u32) -> Result<Vec<JournalLine>, KernelError> {
+    fn stamp_migration(
+        text: &str,
+        secret: &[u8],
+        epoch: u32,
+    ) -> Result<Vec<JournalLine>, KernelError> {
         let key = epoch_key(secret, epoch);
         let mut stamped: Vec<JournalLine> = Vec::new();
         let mut prev = ZERO_HASH.to_string();
         let mut expect_prev = ZERO_HASH.to_string();
         for raw in text.lines().filter(|l| !l.trim().is_empty()) {
-            let value: serde_json::Value = serde_json::from_str(raw)
-                .map_err(|e| KernelError::JournalCorrupt { line: 0, detail: format!("migrate parse: {e}") })?;
+            let value: serde_json::Value =
+                serde_json::from_str(raw).map_err(|e| KernelError::JournalCorrupt {
+                    line: 0,
+                    detail: format!("migrate parse: {e}"),
+                })?;
             let version = value.get("v").and_then(|v| v.as_u64()).unwrap_or(1);
             let seq = value.get("seq").and_then(|v| v.as_u64()).unwrap_or(0);
             if version >= 2 {
@@ -857,7 +1196,8 @@ impl Engine {
                 let orig_hash = value.get("hash").and_then(|v| v.as_str()).unwrap_or("");
                 let raw_ok = if version >= 3 {
                     let ep = value.get("epoch").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
-                    hash_v3_raw(raw, &epoch_key(secret, ep), seq, orig_prev).as_deref() == Some(orig_hash)
+                    hash_v3_raw(raw, &epoch_key(secret, ep), seq, orig_prev).as_deref()
+                        == Some(orig_hash)
                 } else {
                     record_hash_raw(raw).as_deref() == Some(orig_hash)
                 };
@@ -876,23 +1216,56 @@ impl Engine {
                     seq: value.get("seq").and_then(|v| v.as_u64()).unwrap_or(0),
                     prev: prev.clone(),
                     hash: String::new(),
-                    typ: value.get("type").and_then(|v| v.as_str()).unwrap_or("").to_string(),
-                    order: value.get("order").and_then(|v| v.as_str()).unwrap_or("").to_string(),
-                    kind: value.get("kind").and_then(|v| v.as_str()).unwrap_or("").to_string(),
-                    command_id: value.get("commandId").and_then(|v| v.as_str()).unwrap_or("").to_string(),
-                    at: value.get("at").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                    typ: value
+                        .get("type")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string(),
+                    order: value
+                        .get("order")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string(),
+                    kind: value
+                        .get("kind")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string(),
+                    command_id: value
+                        .get("commandId")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string(),
+                    at: value
+                        .get("at")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string(),
                     input: Some(input),
                     outcome: None,
-                    stage: value.get("stage").and_then(|v| v.as_str()).unwrap_or("").to_string(),
-                    digest: value.get("digest").and_then(|v| v.as_str()).unwrap_or("").to_string(),
-                    payload: value.get("payload").and_then(|p| serde_json::from_value(p.clone()).ok()),
+                    stage: value
+                        .get("stage")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string(),
+                    digest: value
+                        .get("digest")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string(),
+                    payload: value
+                        .get("payload")
+                        .and_then(|p| serde_json::from_value(p.clone()).ok()),
                     intent_event: None,
                     quality: None,
                     epoch,
                 }
             } else {
-                let mut l: JournalLine = serde_json::from_value(value)
-                    .map_err(|e| KernelError::JournalCorrupt { line: 0, detail: format!("migrate record: {e}") })?;
+                let mut l: JournalLine =
+                    serde_json::from_value(value).map_err(|e| KernelError::JournalCorrupt {
+                        line: 0,
+                        detail: format!("migrate record: {e}"),
+                    })?;
                 l.v = 3;
                 l.epoch = epoch;
                 l.prev = prev.clone();
@@ -908,38 +1281,46 @@ impl Engine {
 
     pub fn migrate_journal(dir: &Path) -> Result<usize, KernelError> {
         let has_segments = std::fs::read_dir(dir)
-            .map(|rd| rd.flatten().any(|e| e.file_name().to_string_lossy().starts_with("seg-")))
+            .map(|rd| {
+                rd.flatten()
+                    .any(|e| e.file_name().to_string_lossy().starts_with("seg-"))
+            })
             .unwrap_or(false);
         let journal_log = dir.join("journal.log");
         // journal.log 型目錄走結構先驗路徑：不經 Engine::open 全量 replay，
         // 形狀漂移的舊 journal 也能救援；segment 型仍經 Engine 讀取原文。
-        let (text, secret, epoch, engine_opt): (String, Vec<u8>, u32, Option<Engine>) = if !has_segments && journal_log.is_file() {
-            let text = std::fs::read_to_string(&journal_log)?;
-            let secret = load_or_create_secret(&dir.join("secret"))?;
-            let epoch = std::fs::read_to_string(dir.join("checkpoint.json"))
-                .ok()
-                .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
-                .and_then(|v| v.get("epoch").and_then(|e| e.as_u64()))
-                .unwrap_or(0) as u32;
-            (text, secret, epoch, None)
-        } else {
-            let engine = Engine::open(dir, u64::MAX)?;
-            let text = engine.journal_text();
-            let epoch = engine.epoch;
-            let secret = engine.secret_bytes.clone();
-            (text, secret, epoch, Some(engine))
-        };
+        let (text, secret, epoch, engine_opt): (String, Vec<u8>, u32, Option<Engine>) =
+            if !has_segments && journal_log.is_file() {
+                let text = std::fs::read_to_string(&journal_log)?;
+                let secret = load_or_create_secret(&dir.join("secret"))?;
+                let epoch = std::fs::read_to_string(dir.join("checkpoint.json"))
+                    .ok()
+                    .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+                    .and_then(|v| v.get("epoch").and_then(|e| e.as_u64()))
+                    .unwrap_or(0) as u32;
+                (text, secret, epoch, None)
+            } else {
+                let engine = Engine::open(dir, u64::MAX)?;
+                let text = engine.journal_text();
+                let epoch = engine.epoch;
+                let secret = engine.secret_bytes.clone();
+                (text, secret, epoch, Some(engine))
+            };
         let stamped = Self::stamp_migration(&text, &secret, epoch)?;
         let count = stamped.len();
         drop(engine_opt);
         let archive = dir.join(".migrated-v2");
         if archive.exists() {
-            return Err(KernelError::Io(IoFailure::message("migration archive already exists".to_string())));
+            return Err(KernelError::Io(IoFailure::message(
+                "migration archive already exists".to_string(),
+            )));
         }
         // 原 journal 逐字備份（fail-closed 驗證通過後才寫，備份已存在即拒絕覆寫）。
         let backup = dir.join("journal.log.v2.bak");
         if backup.exists() {
-            return Err(KernelError::Io(IoFailure::message("migration backup already exists".to_string())));
+            return Err(KernelError::Io(IoFailure::message(
+                "migration backup already exists".to_string(),
+            )));
         }
         std::fs::write(&backup, &text)?;
         sync_dir(dir)?;
@@ -958,7 +1339,11 @@ impl Engine {
                 std::fs::rename(p, archive.join(name))?;
             }
         }
-        let body = stamped.iter().map(|l| serde_json::to_string(l).unwrap_or_default()).collect::<Vec<_>>().join("\n");
+        let body = stamped
+            .iter()
+            .map(|l| serde_json::to_string(l).unwrap_or_default())
+            .collect::<Vec<_>>()
+            .join("\n");
         let tmp = dir.join("journal.log.tmp");
         std::fs::write(&tmp, format!("{body}\n"))?;
         std::fs::rename(&tmp, dir.join("journal.log"))?;
@@ -974,12 +1359,21 @@ impl Engine {
             orders.insert(
                 order.clone(),
                 SavedOrder {
-                    dedup: state.dedup.iter().filter(|(_, v)| v.outcome.is_none()).map(|(k, _)| k.clone()).collect(),
+                    dedup: state
+                        .dedup
+                        .iter()
+                        .filter(|(_, v)| v.outcome.is_none())
+                        .map(|(k, _)| k.clone())
+                        .collect(),
                     dedup_refused: {
                         let mut refused: Vec<(String, String, String)> = state
                             .dedup
                             .iter()
-                            .filter_map(|(k, e)| e.outcome.as_ref().map(|r| (k.clone(), r.clone(), e.stage.clone().unwrap_or_default())))
+                            .filter_map(|(k, e)| {
+                                e.outcome.as_ref().map(|r| {
+                                    (k.clone(), r.clone(), e.stage.clone().unwrap_or_default())
+                                })
+                            })
                             .collect();
                         refused.sort();
                         refused
@@ -1012,7 +1406,11 @@ impl Engine {
             sealed: self
                 .sealed
                 .iter()
-                .map(|((order, stage, _), commit)| SavedSealed { order: order.clone(), stage: stage.clone(), commit: commit.clone() })
+                .map(|((order, stage, _), commit)| SavedSealed {
+                    order: order.clone(),
+                    stage: stage.clone(),
+                    commit: commit.clone(),
+                })
                 .collect(),
             baselines: {
                 let mut saved: Vec<SavedBaseline> = self
@@ -1022,7 +1420,15 @@ impl Engine {
                         order: order.clone(),
                         stage: stage.clone(),
                         manifest: manifest.clone(),
-                        seq: self.baseline_seqs.get(&(order.clone(), stage.clone())).copied().unwrap_or(0),
+                        seq: self
+                            .baseline_seqs
+                            .get(&(order.clone(), stage.clone()))
+                            .copied()
+                            .unwrap_or(0),
+                        root: self
+                            .baseline_roots
+                            .get(&(order.clone(), stage.clone()))
+                            .map(|root| root.to_string_lossy().to_string()),
                     })
                     .collect();
                 saved.sort_by_key(|a| (a.order.clone(), a.stage.clone()));
@@ -1040,19 +1446,39 @@ impl Engine {
         );
         let tmp = self.dir.join("checkpoint.json.tmp");
         {
-            let mut f = OpenOptions::new().create(true).write(true).truncate(true).open(&tmp)?;
-            f.write_all(serde_json::to_string(&cp).map_err(|e| KernelError::Checkpoint(IoFailure::message(e.to_string())))?.as_bytes())?;
+            let mut f = OpenOptions::new()
+                .create(true)
+                .write(true)
+                .truncate(true)
+                .open(&tmp)?;
+            f.write_all(
+                serde_json::to_string(&cp)
+                    .map_err(|e| KernelError::Checkpoint(IoFailure::message(e.to_string())))?
+                    .as_bytes(),
+            )?;
             f.sync_all()?;
         }
         std::fs::rename(&tmp, self.dir.join("checkpoint.json"))?;
         sync_dir(&self.dir)?;
-        let legacy = self.journal.as_ref().map(|j| j.is_file_journal()).unwrap_or(false);
+        let legacy = self
+            .journal
+            .as_ref()
+            .map(|j| j.is_file_journal())
+            .unwrap_or(false);
         if legacy {
             use crate::journal::Journal as _;
-            let text = self.journal.as_ref().map(|j| j.read_all()).unwrap_or_default();
+            let text = self
+                .journal
+                .as_ref()
+                .map(|j| j.read_all())
+                .unwrap_or_default();
             let mut migrated = crate::journal::MmapJournal::open(&self.dir)?;
             if !text.trim().is_empty() {
-                let payload = if text.ends_with('\n') { text } else { format!("{text}\n") };
+                let payload = if text.ends_with('\n') {
+                    text
+                } else {
+                    format!("{text}\n")
+                };
                 migrated.append(&payload)?;
                 migrated.sync()?;
             }
@@ -1062,7 +1488,12 @@ impl Engine {
         } else if let Some(journal) = self.journal.as_mut() {
             journal.gc_segments(self.seq)?;
         }
-        let keep: std::collections::BTreeSet<String> = self.baselines.values().flat_map(|m| m.values()).filter_map(|e| e.hash.clone()).collect();
+        let keep: std::collections::BTreeSet<String> = self
+            .baselines
+            .values()
+            .flat_map(|m| m.values())
+            .filter_map(|e| e.hash.clone())
+            .collect();
         crate::snapshot::collect_garbage(&self.dir.join("blobs"), &keep)
             .map_err(|e| KernelError::Checkpoint(IoFailure::message(e.to_string())))?;
         self.since_checkpoint = 0;
