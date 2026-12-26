@@ -27,7 +27,7 @@ Lean 工具鏈：`dev-archive/design/lean/lean-toolchain` = leanprover/lean4:v4.
 | A8 | 預期效果：ACCEPT 後合法前進且 archive 可重播；拒絕零狀態/零事件副作用；未驗收不得前進；不得自驗、不得以 legacy condition 繞 verdict、不得降基線；關鍵守衛突變必被殺（exit/stdout/run/aid 逐一變異） | `cargo test --locked --test mvp_effect` |
 | A9 | 性能閘門：check p99 1.454ms ≤ 5ms、verdict p99 0.367ms ≤ 5ms、runner median 11.179ms ≤ 200ms、完整掛載流程 median 100.0ms ≤ 2000ms、perflong median handinUs 4147 ≤ 50000 / chainPlanMs 294 ≤ 5000 / boardFirstUs 2218 ≤ 50000、bench1000 tier2 median 277.5ms ≤ 1000ms（門檻讀自凍結 263 baselines 未改；量測協定依鎖定環境註記取 median/p99） | `cargo test --locked --test mvp_perf` |
 | A10 | 真實任務 5/5 ACCEPT 歸檔、至少 1 張 reject→rework、hash 重算、來源對帳 263 sources | `cargo test --locked --test mvp_dogfood`（資料由 `examples/mvp_dogfood.rs` 經真 MCP 產生，見 `mvp-dogfood-report.md`） |
-| A11 | 總閘門：全部 Rust 測試（含既有測試零刪減、Lean build） | `cargo test --locked` |
+| A11 | 總閘門：全部 Rust 測試（含既有測試零刪減、Lean build） | `cargo test --locked`（GitHub CI run 51966072550 於 commit `407cd9f` 成功，2026-12-26；見 `.github/workflows/verify.yml` rust job） |
 | A12 | Clippy 無警告 | `cargo clippy --locked --all-targets -- -D warnings` |
 | A13 | 格式檢查 | `cargo fmt --check` |
 | A14 | 最終閘門：棘輪基線單調、凍結鎖逐欄 hash 重算、掛載完整性、無外部 .py 閘門、無 #[ignore]、本報告 claim 結構 | `cargo test --locked --test mvp_final_gate` |
