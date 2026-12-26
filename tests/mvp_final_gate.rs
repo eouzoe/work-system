@@ -115,9 +115,10 @@ fn frozen_lock_hashes_recompute() {
             continue;
         }
         if key.contains('.') {
-            // Locked file contents by basename under dev-archive/.
+            // Locked file contents by basename (dev-archive/ or tests/).
             let path = find_file_named(&manifest().join("dev-archive"), key)
-                .unwrap_or_else(|| panic!("locked file {key} not found under dev-archive"));
+                .or_else(|| find_file_named(&manifest().join("tests"), key))
+                .unwrap_or_else(|| panic!("locked file {key} not found under dev-archive/tests"));
             let bytes = std::fs::read(&path).unwrap();
             assert_eq!(sha256_hex(&bytes), locked, "file lock hash {key}");
             continue;
