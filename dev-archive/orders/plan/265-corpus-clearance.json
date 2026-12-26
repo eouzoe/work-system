@@ -1,0 +1,214 @@
+{
+  "schema": "work-order/v0",
+  "id": "265",
+  "title": "原話清償與記憶對帳：1,257 則 root 原話全量分類/處置/快照/回溯（清 263 之前的靜默失憶債）",
+  "status": "done",
+  "created_at": "2026-12-26",
+  "sources": [
+    {
+      "kind": "path",
+      "ref": "dev-archive/design/mvp-source-snapshot.jsonl"
+    },
+    {
+      "kind": "path",
+      "ref": "dev-archive/design/mvp-source-matrix.json"
+    },
+    {
+      "kind": "path",
+      "ref": "dev-archive/design/failure-register.json"
+    },
+    {
+      "kind": "said",
+      "ref": "8f1d981f"
+    },
+    {
+      "kind": "said",
+      "ref": "a6118591"
+    },
+    {
+      "kind": "said",
+      "ref": "c765f1a3"
+    },
+    {
+      "kind": "said",
+      "ref": "f6f6859a"
+    },
+    {
+      "kind": "said",
+      "ref": "cac32b86"
+    },
+    {
+      "kind": "said",
+      "ref": "66fd167c"
+    },
+    {
+      "kind": "said",
+      "ref": "4bc679fc"
+    }
+  ],
+  "why": "使用者 2026-12-26 追問發現：現行 DB 有 1,257 則 root 原話（13 sessions，至 2026-12-26T14:21Z），但 checkpoint 僅 476 則有效已分類／781 未分類（62.1%）且 1,972 ghost keys；vault 只有 521/1,257（缺 736）；lab corpus 只到 1,212（缺 45）；263 初版 sources 只引用 8 則（0.66%）。這是靜默失憶債，不是已完成。",
+  "goal": "把 1,257 則 root 原話做完整對帳與清償：每則有唯一來源與處置（分類節點/明確 no-disposition 理由/不相關理由），vault 與 checkpoint/snapshot 一致，ghost key 全部標記來源或判為未錨定，原話→意圖→工單可追溯；並讓 263/未來工單的 source matrix 必須引用清償後的結果。",
+  "non_goals": [
+    "不重建 memory-store 260 的完整 schema（另裁決）",
+    "不做跨機同步/雲端",
+    "不把未分類原話當已處理"
+  ],
+  "constraints": [
+    "以 mvp-source-snapshot.jsonl（1,257）為凍結基準",
+    "oldest-first，不截斷不遺忘；新原話不得擠掉舊原話",
+    "每則原話有 disposition 或明示 none＋理由",
+    "checkpoint/vault/DB 差異列帳、不靜默覆蓋",
+    "正式 acceptance 為 Rust cargo test，不用 .py 當閘門"
+  ],
+  "data_inputs": [
+    "dev-archive/design/mvp-source-snapshot.jsonl",
+    "mvp-source-matrix.json",
+    "dev-archive/design/failure-register.json",
+    ".work-system-rust/checkpoint.json",
+    "dev-archive/local/said-vault/",
+    "dev-archive/design/lab/corpus.jsonl"
+  ],
+  "deliverables": [
+    {
+      "id": "D-clearance-data",
+      "path": "dev-archive/design/corpus-clearance.jsonl",
+      "kind": "file",
+      "description": "1,257 則原話逐則 disposition/分類/理由/來源 hash"
+    },
+    {
+      "id": "D-clearance-report",
+      "path": "dev-archive/design/corpus-clearance-report.md",
+      "kind": "report",
+      "description": "清償統計、ghost/vault 差額、重跑方式"
+    },
+    {
+      "id": "D-clearance-gate",
+      "path": "tests/corpus_clearance.rs",
+      "kind": "file",
+      "description": "Rust 閘門：全量覆蓋、oldest-first、無未分類遺漏、vault/checkpoint 對帳、來源可重算"
+    }
+  ],
+  "tasks": [
+    {
+      "id": "C1",
+      "title": "凍結 1,257 快照與全量差異帳",
+      "status": "done",
+      "wave": 0,
+      "lane": "corpus",
+      "priority": 0,
+      "depends_on": [],
+      "does": "以 mvp-source-snapshot.jsonl 對 checkpoint/vault/lab corpus 產出差異與 ghost/缺漏清冊；不得丟棄任何一則。",
+      "deliverable_ids": [
+        "D-clearance-report"
+      ],
+      "acceptance_ids": [
+        "A1"
+      ]
+    },
+    {
+      "id": "C2",
+      "title": "逐則分類/處置與記憶體對帳",
+      "status": "done",
+      "wave": 1,
+      "lane": "corpus",
+      "priority": 0,
+      "depends_on": [
+        "C1"
+      ],
+      "does": "1,257 則逐則 disposition（節點/工單或明示 none 理由），更新 vault/checkpoint 一致性；保留 oldest-first。",
+      "deliverable_ids": [
+        "D-clearance-data"
+      ],
+      "acceptance_ids": [
+        "A2"
+      ]
+    },
+    {
+      "id": "C3",
+      "title": "Rust 清償閘門與重跑報告",
+      "status": "done",
+      "wave": 2,
+      "lane": "gate",
+      "priority": 0,
+      "depends_on": [
+        "C2"
+      ],
+      "does": "tests/corpus_clearance.rs 驗全量覆蓋、無 ghost 未標、vault/checkpoint 一致、重跑 byte 相同；報告 claim→command/hash。",
+      "deliverable_ids": [
+        "D-clearance-gate",
+        "D-clearance-report"
+      ],
+      "acceptance_ids": [
+        "A3"
+      ]
+    }
+  ],
+  "acceptance": [
+    {
+      "id": "A1",
+      "kind": "command",
+      "description": "快照/差異清冊完整（1,257 筆，無缺）",
+      "run": "cargo test --test corpus_clearance snapshot_and_clearance_cover_every_said_once",
+      "expect": "exit 0"
+    },
+    {
+      "id": "A2",
+      "kind": "command",
+      "description": "全量原話皆已分類/處置或有明示理由",
+      "run": "cargo test --test corpus_clearance every_said_has_disposition_or_explicit_none_reason",
+      "expect": "exit 0"
+    },
+    {
+      "id": "A3",
+      "kind": "command",
+      "description": "清償閘門／vault/checkpoint 對帳／重跑一致",
+      "run": "cargo test --test corpus_clearance",
+      "expect": "exit 0"
+    }
+  ],
+  "execution_plan": {
+    "waves": [
+      {
+        "wave": 0,
+        "tasks": [
+          "C1"
+        ]
+      },
+      {
+        "wave": 1,
+        "tasks": [
+          "C2"
+        ]
+      },
+      {
+        "wave": 2,
+        "tasks": [
+          "C3"
+        ]
+      }
+    ],
+    "critical_path": [
+      "C1",
+      "C2",
+      "C3"
+    ],
+    "max_parallel": 1,
+    "lanes": {
+      "corpus": [
+        "C1",
+        "C2"
+      ],
+      "gate": [
+        "C3"
+      ]
+    }
+  },
+  "notes": "已完成設計層全量清償（1,257/1,257 有 disposition；mapped 1093、none 164 附理由）；live checkpoint/vault 投影差異已列 gaps，待引擎 mutation 同步，不手改。",
+  "evidence": {
+    "report": "dev-archive/design/corpus-clearance-report.md",
+    "clearance": "dev-archive/design/corpus-clearance.jsonl",
+    "gaps": "dev-archive/design/corpus-clearance-gaps.json",
+    "gate": "tests/corpus_clearance.rs",
+    "result": "cargo test --test corpus_clearance: 4 passed; 0 failed"
+  }
+}

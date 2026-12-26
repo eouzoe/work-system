@@ -1,0 +1,1212 @@
+{
+  "schema": "failure-register/v0",
+  "updated_at": "2026-12-26",
+  "note": "機器可讀失敗案例總帳。covered/partial 必須有 controls 與 gates；partial/deferred 必須有 deferred_reason。獨立驗證工單 264 的 mvp_failure_matrix 閘門檢查每條 entry 的映射；deferred 不得被宣稱已修。",
+  "sources": [
+    "dev-archive/design/failure-patterns.json",
+    "dev-archive/research/232-work-mode-failure-audit.md",
+    "dev-archive/research/235-formal-coverage-audit.md",
+    "dev-archive/research/236-performance-audit.md",
+    "dev-archive/research/237-multimachine-security-gap.md",
+    "dev-archive/research/239-core-value-prior-art.md",
+    "dev-archive/research/243-loss-evidence-audit.md",
+    "dev-archive/research/246-experience-simulation-testing.md",
+    "dev-archive/research/247-cp-lab-ts-effect-rust-lineage.md",
+    "dev-archive/research/250-master-blueprint-and-draft-orders.md",
+    "dev-archive/research/224-workflow-lineage.md",
+    "dev-archive/research/225-order-expansion-design.md",
+    "dev-archive/research/213-all-orders-questioning.md",
+    "dev-archive/research/257-baseline-probe.md",
+    "dev-archive/research/168-order-quality-design.md",
+    "dev-archive/research/242-intent-pipeline-redesign.md",
+    "dev-archive/design/intent-contract/REPORT.md",
+    "dev-archive/orders/plan/262-mvp-intent-contract-loop.json",
+    "dev-archive/orders/plan/260.json",
+    "dev-archive/orders/plan/261.json",
+    "dev-archive/design/lab/STATE.md"
+  ],
+  "entries": [
+    {
+      "id": "FP-01",
+      "group": "process-pattern",
+      "source": "failure-patterns.json / 176b65a3",
+      "orders": [],
+      "failure": "流程被遺忘／偷懶：形式化與驗證跳過（不寫驗證比較簡單）",
+      "evidence": "176b65a3 流程完全被遺忘；90ecbe61 內核形式化遺忘；180 槽位錯位只形式化轉移表",
+      "status": "covered",
+      "controls": [
+        "R5",
+        "R16",
+        "R20"
+      ],
+      "gates": [
+        "tests/formal_gate.rs",
+        "tests/mvp_antishrink.rs"
+      ]
+    },
+    {
+      "id": "FP-02",
+      "group": "process-pattern",
+      "source": "failure-patterns.json / 235 / 243",
+      "orders": [],
+      "failure": "形式化與實作脫鉤：規格存在就當驗證（手抄鏡像、未連線、ITF 不驅動 Engine）",
+      "evidence": "235 機器連線僅 1.34%／生成 0.66%；eventchain/stepflow/condstrength 漂移；Verus/Kani 玩具",
+      "status": "covered",
+      "controls": [
+        "R5",
+        "R20"
+      ],
+      "gates": [
+        "tests/formal_gate.rs",
+        "tests/contract_core.rs",
+        "tests/formal_gate.rs"
+      ],
+      "deferred_reason": "舊 12k 行內核形式化重接不在 263；只對新 MvpGate 與 Rust 鏡像宣稱"
+    },
+    {
+      "id": "FP-03",
+      "group": "process-pattern",
+      "source": "failure-patterns.json / 168 / 232",
+      "orders": [],
+      "failure": "自驗／自產自審：生產者同時當裁判；作者自寫條件自 prove 自驗收",
+      "evidence": "168 L2；232 自舉管線自產契約/規格/測試/驗收；243 測試自造 signed_by 通過",
+      "status": "covered",
+      "controls": [
+        "R11",
+        "R15",
+        "R16"
+      ],
+      "gates": [
+        "tests/mvp_effect.rs",
+        "tests/mvp_negative.rs",
+        "tests/mvp_antishrink.rs"
+      ]
+    },
+    {
+      "id": "FP-04",
+      "group": "process-pattern",
+      "source": "failure-patterns.json / 232 / 243",
+      "orders": [],
+      "failure": "弱條件、自由字串與自填豁免（true/look、research_refs 非空、signed_by 任意字串、feedback_refs none）",
+      "evidence": "232；243；orderdef.rs:951-957；mcp_behavior.rs:619-685",
+      "status": "covered",
+      "controls": [
+        "R7",
+        "R19"
+      ],
+      "gates": [
+        "tests/contract_types.rs",
+        "tests/mvp_negative.rs",
+        "tests/mvp_effect.rs"
+      ]
+    },
+    {
+      "id": "FP-05",
+      "group": "process-pattern",
+      "source": "failure-patterns.json / 242 / 243",
+      "orders": [],
+      "failure": "投影當真相、分層單向 lossy、派生視圖升格真相",
+      "evidence": "classified 2407 keys vs 514 原話（1972 ghost）；115 空映射；95 open history 空；vault 512/77 vs DB 514/79",
+      "status": "partial",
+      "controls": [
+        "R18"
+      ],
+      "gates": [
+        "tests/mvp_engine_gate.rs",
+        "tests/contract_types.rs",
+        "tests/mvp_negative.rs"
+      ],
+      "deferred_reason": "舊 intent/vault 資料清理不在 263；263 只保證新來源解析無 ghost、新契約/證據/判定進 journal 且可重放"
+    },
+    {
+      "id": "FP-06",
+      "group": "process-pattern",
+      "source": "failure-patterns.json / 243 / 246",
+      "orders": [],
+      "failure": "事故不升格閘門、只寫報告、無回饋閉環",
+      "evidence": "155/156/166 事後單次修復；157 gate_debt 9 筆未結；243 archive 只驗 feedback_refs 非空",
+      "status": "covered",
+      "controls": [
+        "R16",
+        "R20"
+      ],
+      "gates": [
+        "tests/mvp_failure_matrix.rs",
+        "tests/mvp_negative.rs",
+        "tests/mvp_antishrink.rs"
+      ]
+    },
+    {
+      "id": "FP-07",
+      "group": "process-pattern",
+      "source": "failure-patterns.json / 228 / 232 / 243",
+      "orders": [],
+      "failure": "多源真相、簽章前權力、自由 import／旁路（plugin 第二套 proveGate、shell 繞過 edit-gate）",
+      "evidence": "243 根因 3；228；232 edit-gate/shell/物件物件 allow；Intent 命令在簽章前執行",
+      "status": "partial",
+      "controls": [
+        "R18",
+        "R19"
+      ],
+      "gates": [
+        "tests/mvp_engine_gate.rs",
+        "tests/mvp_negative.rs"
+      ],
+      "deferred_reason": "plugin/edit-gate/shell/舊 intent import 不在 263；新契約閘在引擎/MCP 單一權威實作，plugin 不當 TCB"
+    },
+    {
+      "id": "FP-08",
+      "group": "process-pattern",
+      "source": "failure-patterns.json / 243 / 246",
+      "orders": [],
+      "failure": "測試只走 happy path、無真實使用模擬、重閘只在夜跑或吞錯",
+      "evidence": "243 測試多 tempdir/true/fixture；246 tests 無 usage_simulation；mutants || true；231 surviving；重量閘 nightly",
+      "status": "covered",
+      "controls": [
+        "R9",
+        "R10",
+        "R11",
+        "R13",
+        "R20"
+      ],
+      "gates": [
+        "tests/mvp_mcp.rs",
+        "tests/mvp_correct.rs",
+        "tests/mvp_negative.rs",
+        "tests/mvp_dogfood.rs",
+        "tests/mvp_final_gate.rs"
+      ]
+    },
+    {
+      "id": "FP-09",
+      "group": "process-pattern",
+      "source": "failure-patterns.json / 224 / 243 / 262",
+      "orders": [],
+      "failure": "宣稱先於證據：文件/報告/工單標題當完成（262 自述『沒問題』）",
+      "evidence": "224 25 項遺失；243 README/TESTING 過度宣稱；262 REPORT 自稱完成但未掛載未使用",
+      "status": "covered",
+      "controls": [
+        "R14",
+        "R16",
+        "R17"
+      ],
+      "gates": [
+        "tests/mvp_final_gate.rs",
+        "tests/mvp_antishrink.rs",
+        "tests/mvp_dogfood.rs"
+      ]
+    },
+    {
+      "id": "FP-10",
+      "group": "process-pattern",
+      "source": "failure-patterns.json / 224 / 227 / 247",
+      "orders": [],
+      "failure": "重構遺失舊機制、自創膨脹、無等價帳、大爆炸切換",
+      "evidence": "224 L01-L25 遺失、S1-S19 自創；227 27 項 jj/said 遺失；247 大爆炸重寫語意流失",
+      "status": "partial",
+      "controls": [
+        "R1",
+        "R20"
+      ],
+      "gates": [
+        "tests/mvp_failure_matrix.rs",
+        "tests/mvp_final_gate.rs"
+      ],
+      "deferred_reason": "263 不重寫舊系統；只保留既有測試與 262 基線等價帳；舊遺失機制重建另單"
+    },
+    {
+      "id": "FP-11",
+      "group": "process-pattern",
+      "source": "failure-patterns.json / 236",
+      "orders": [],
+      "failure": "效能用力方向錯：未先量測瓶頸、隨意優化、貴驗證放互動路徑",
+      "evidence": "236 現況量測：單命令 fsync、actor 1ms drain、board clone、checkpoint 雙序列化、Archive O(n) verify_replay 等",
+      "status": "partial",
+      "controls": [
+        "R12",
+        "R20"
+      ],
+      "gates": [
+        "tests/mvp_perf.rs"
+      ],
+      "deferred_reason": "舊 236 熱點重構不在 263；263 只建立新閘門性能基線＋既有基準不回歸"
+    },
+    {
+      "id": "FP-12",
+      "group": "process-pattern",
+      "source": "failure-patterns.json / 176b65a3 / 6d1fef3f",
+      "orders": [],
+      "failure": "未查官方文件／憑記憶、沒驗證形式化與測試本身",
+      "evidence": "176b65a3 形式化沒查官方文件；dfdcf289 MCP 版本宣稱不符；235 形式化漂移",
+      "status": "covered",
+      "controls": [
+        "R20"
+      ],
+      "gates": [
+        "tests/formal_gate.rs",
+        "tests/mvp_antishrink.rs",
+        "tests/mvp_final_gate.rs"
+      ]
+    },
+    {
+      "id": "FP-13",
+      "group": "process-pattern",
+      "source": "failure-patterns.json / 1a528d1a / abfb53bc",
+      "orders": [],
+      "failure": "無工單就設計／無 undo／未修根源／完成即停",
+      "evidence": "1a528d1a；abfb53bc；68b5331b；258 長跑設計未落地；262 完成即停",
+      "status": "covered",
+      "controls": [
+        "R16",
+        "R17",
+        "R20"
+      ],
+      "gates": [
+        "tests/mvp_failure_matrix.rs",
+        "tests/mvp_antishrink.rs",
+        "tests/mvp_dogfood.rs"
+      ]
+    },
+    {
+      "id": "262-01",
+      "group": "order-262",
+      "source": "REPORT 262 / 使用者打回",
+      "orders": [
+        "262"
+      ],
+      "failure": "262 是獨立 crate 示範，未掛載 work-system-rust 生產路徑",
+      "evidence": "262 REPORT non_goals『不改生產 src、不做 MCP server』；全 repo 0 引用",
+      "status": "covered",
+      "controls": [
+        "R1",
+        "R8",
+        "R17"
+      ],
+      "gates": [
+        "tests/mvp_engine_gate.rs",
+        "tests/mvp_mcp.rs",
+        "tests/mvp_antishrink.rs"
+      ]
+    },
+    {
+      "id": "262-02",
+      "group": "order-262",
+      "source": "REPORT 262 / 263",
+      "orders": [
+        "262"
+      ],
+      "failure": "契約是手寫 JSON，未從原話/意圖工程推導；sources 只是事後編號",
+      "evidence": "262 bootstrap contract sources=[952] 手寫，無來源解析；無意圖工程紀錄",
+      "status": "partial",
+      "controls": [
+        "R3",
+        "R17",
+        "R18"
+      ],
+      "gates": [
+        "tests/contract_types.rs",
+        "tests/mvp_negative.rs"
+      ],
+      "deferred_reason": "完整常駐意圖 agent 不在 263；263 強制來源解析真實 sid/cid 與確認紀錄，拒絕 ghost"
+    },
+    {
+      "id": "262-03",
+      "group": "order-262",
+      "source": "REPORT 262 自舉節",
+      "orders": [
+        "262"
+      ],
+      "failure": "驗收條件過弱：test -s 與 grep 自己寫的筆記，通過不代表達成原話",
+      "evidence": "262 bootstrap 3 條 acceptance 全是 test -s/grep；REPORT 自承效率弱",
+      "status": "covered",
+      "controls": [
+        "R19"
+      ],
+      "gates": [
+        "tests/mvp_negative.rs",
+        "tests/mvp_effect.rs",
+        "tests/mvp_dogfood.rs"
+      ]
+    },
+    {
+      "id": "262-04",
+      "group": "order-262",
+      "source": "REPORT 262 威脅模型",
+      "orders": [
+        "262"
+      ],
+      "failure": "verdict 只證內部一致；自洽偽造 evidence 會 ACCEPT（TCB 揭露不足時仍宣稱完成）",
+      "evidence": "262 tests/verdict.rs 釘自洽偽造在 TCB；REPORT 明示 runner 誠實屬 TCB",
+      "status": "partial",
+      "controls": [
+        "R4",
+        "R14"
+      ],
+      "gates": [
+        "tests/contract_core.rs",
+        "tests/mvp_final_gate.rs"
+      ],
+      "deferred_reason": "sandbox/eBPF 不在 263；明列 TCB（host runner 誠實、無自洽偽造保證），不以 TCB 當保證宣稱"
+    },
+    {
+      "id": "262-05",
+      "group": "order-262",
+      "source": "262 cargo test 首跑 flake",
+      "orders": [
+        "262"
+      ],
+      "failure": "時序斷言負載敏感：background_grandchild_does_not_block_runner 偶發 5.24s > 1.5s",
+      "evidence": "首跑 cargo test 失敗，重跑才綠；REPORT 未記錄為已知 flake",
+      "status": "covered",
+      "controls": [
+        "R20"
+      ],
+      "gates": [
+        "tests/contract_core.rs",
+        "tests/mvp_perf.rs"
+      ]
+    },
+    {
+      "id": "262-06",
+      "group": "order-262",
+      "source": "262 工單 non_goals",
+      "orders": [
+        "262"
+      ],
+      "failure": "把『不改 src、只做獨立 crate』寫進 non_goals，設計大、實作靜默縮水",
+      "evidence": "262 non_goals 明列不改 src；T8 只是 toy bootstrap 非真實任務",
+      "status": "covered",
+      "controls": [
+        "R1",
+        "R8",
+        "R15",
+        "R16"
+      ],
+      "gates": [
+        "tests/mvp_mcp.rs",
+        "tests/mvp_antishrink.rs"
+      ]
+    },
+    {
+      "id": "262-07",
+      "group": "order-262",
+      "source": "262 REPORT / 使用者追問",
+      "orders": [
+        "262"
+      ],
+      "failure": "報告只憑自己測試說沒問題；沒有非實作者獨立重跑",
+      "evidence": "262 independent review subagent 只審程式，未重跑全部 acceptance 與核對需求縮水",
+      "status": "covered",
+      "controls": [
+        "R14",
+        "R15",
+        "R16"
+      ],
+      "gates": [
+        "tests/mvp_antishrink.rs",
+        "dev-archive/design/mvp-independent-verify.md"
+      ]
+    },
+    {
+      "id": "262-08",
+      "group": "order-262",
+      "source": "262 JSON/REPORT",
+      "orders": [
+        "262"
+      ],
+      "failure": "工單缺少限度內完美（G/TCB/non_goals/來源對帳）；狀態全 done 即宣稱完成",
+      "evidence": "262 有任務狀態 done 但沒有 G/TCB 對測試矩陣與獨立驗證",
+      "status": "covered",
+      "controls": [
+        "R4",
+        "R16",
+        "R17"
+      ],
+      "gates": [
+        "tests/contract_types.rs",
+        "tests/mvp_failure_matrix.rs"
+      ]
+    },
+    {
+      "id": "262-09",
+      "group": "order-262/260/261",
+      "source": "dev-archive/orders/plan 狀態實查",
+      "orders": [
+        "260",
+        "261",
+        "262"
+      ],
+      "failure": "260/261/262 重疊未收斂：261 已完成大半仍 status=ready 留著；262 cancelled 前 261 未標 superseded",
+      "evidence": "260.json/261.json 皆 status ready；262 cancelled；261 任務 T1/T2/T3/T6 done T4/T5 todo",
+      "status": "partial",
+      "controls": [
+        "R1",
+        "R16",
+        "R20"
+      ],
+      "gates": [
+        "tests/mvp_final_gate.rs",
+        "tests/mvp_failure_matrix.rs"
+      ],
+      "deferred_reason": "261 應標 superseded by 263；260 memory-store 不在 263 範圍，留待使用者裁決"
+    },
+    {
+      "id": "262-10",
+      "group": "order-262",
+      "source": "REPORT 262 / 使用者打回",
+      "orders": [
+        "262"
+      ],
+      "failure": "沒有真實任務使用與資料收集（只有一次人工 self-bootstrap）",
+      "evidence": "262 A8 只是一份 bootstrap-note 筆記；無真實 repo task、無資料 JSONL、無數據效果確認",
+      "status": "covered",
+      "controls": [
+        "R13"
+      ],
+      "gates": [
+        "tests/mvp_dogfood.rs"
+      ]
+    },
+    {
+      "id": "RUST-01",
+      "group": "old-rust",
+      "source": "232 工作模式失效審計",
+      "orders": [],
+      "failure": "plugin edit-gate 只驗 binding 存在不驗 touches 覆蓋；shell heredoc/redirect 繞過；[object Object] 放行；hook fail-open；半成品自我修改",
+      "evidence": "232 §1：177 impl-gate 改 plugin 路徑、08:13:42 shell 繞過、audit 1394/1643/1688 [object Object]",
+      "status": "partial",
+      "controls": [
+        "R18",
+        "R19"
+      ],
+      "gates": [
+        "tests/mvp_mcp.rs",
+        "tests/mvp_negative.rs"
+      ],
+      "deferred_reason": "plugin/edit-gate/OS 沙箱不在 263；263 契約閘在引擎層與 MCP 直接驗，不信 plugin gate"
+    },
+    {
+      "id": "RUST-02",
+      "group": "old-rust",
+      "source": "232 / 243 / 257 使用驗收",
+      "orders": [],
+      "failure": "閘門只掛部分入口：proveGate 只擋 work_prove、work_done 曾直通、work_settle 繞過、env bypass、child/unknown 放行",
+      "evidence": "232 §1.6；243 根因 3；257 使用驗收實測 work_settle 繞過 gate、work_done 拒絕",
+      "status": "covered",
+      "controls": [
+        "R19"
+      ],
+      "gates": [
+        "tests/mvp_engine_gate.rs",
+        "tests/mvp_negative.rs",
+        "tests/mvp_effect.rs"
+      ]
+    },
+    {
+      "id": "RUST-03",
+      "group": "old-rust",
+      "source": "232 / 243 / 246",
+      "orders": [],
+      "failure": "空洞條件與自填豁免：true/look、DocExistenceOnly test -s、stage_kind=None 跳過 decide_quality、waiver signed_by 自由字串/all",
+      "evidence": "232 §2；243 根因 2/4；orderdef.rs:951-957；mcp.rs:961-1002",
+      "status": "covered",
+      "controls": [
+        "R19",
+        "R7"
+      ],
+      "gates": [
+        "tests/contract_types.rs",
+        "tests/mvp_negative.rs",
+        "tests/mvp_effect.rs"
+      ]
+    },
+    {
+      "id": "RUST-04",
+      "group": "old-rust",
+      "source": "232 / 243",
+      "orders": [],
+      "failure": "研究出處只驗非空且不進 Task；archive feedback_refs 只驗非空字串；無 regrade／獨立覆盤／metrics／自動新單",
+      "evidence": "243 箭頭三/四：research_refs 蒸發、prove.rs:802 清空、feedback_refs=['none:no derived gaps'] 放行；224 L20-L21",
+      "status": "partial",
+      "controls": [
+        "R14",
+        "R16",
+        "R17"
+      ],
+      "gates": [
+        "tests/mvp_final_gate.rs",
+        "tests/mvp_dogfood.rs"
+      ],
+      "deferred_reason": "舊 archive/regrade/review 重構不在 263；263 用報告 claim→evidence 與 dogfood 回寫，舊 archive 不宣稱修好"
+    },
+    {
+      "id": "RUST-05",
+      "group": "old-rust",
+      "source": "242 / 243",
+      "orders": [],
+      "failure": "意圖投影失真：classified 只存 said→nodes，reading/by/why 丟失；115 空映射無理由；2407 key vs 514 原話（1972 ghost）",
+      "evidence": "243 箭頭一；242 §0.2；checkpoint 統計",
+      "status": "partial",
+      "controls": [
+        "R3",
+        "R18"
+      ],
+      "gates": [
+        "tests/contract_types.rs",
+        "tests/mvp_negative.rs"
+      ],
+      "deferred_reason": "舊 intent 資料遷移/清理不在 263；新契約來源解析必須指向真實 corpus/ledger 且無 ghost"
+    },
+    {
+      "id": "RUST-06",
+      "group": "old-rust",
+      "source": "242 / 243",
+      "orders": [
+        "--"
+      ],
+      "failure": "節點與處置矛盾：38 archived+open、40 parked+open、95 open history 空；Plan 覆寫 disposition；verdict 接受 archived",
+      "evidence": "243 箭頭二/根因 1；intent.rs:276-284,339-345；prove.rs:834-861",
+      "status": "deferred",
+      "controls": [],
+      "gates": [],
+      "deferred_reason": "舊意圖/處置模型重設計屬另一工單（260/意圖管線）；263 不宣稱修復，只用新 SourceRef 解析來源"
+    },
+    {
+      "id": "RUST-07",
+      "group": "old-rust",
+      "source": "242 / 243 / 225",
+      "orders": [],
+      "failure": "OrderSpec 全 serde(default)、無 deny_unknown_fields；只驗 spec.id；先宣告後驗證，失敗留殘留；Task 丟 inherited 欄位",
+      "evidence": "242 §0.4；243 箭頭二；orderdef.rs:574-630；mcp.rs:853-897",
+      "status": "partial",
+      "controls": [
+        "R6",
+        "R17",
+        "R18"
+      ],
+      "gates": [
+        "tests/contract_types.rs",
+        "tests/mvp_negative.rs"
+      ],
+      "deferred_reason": "舊 OrderSpec/work_expand 全系統保留原樣；263 新契約/工單 typed schema 嚴格且 263 自身用 Rust 驗證器"
+    },
+    {
+      "id": "RUST-08",
+      "group": "old-rust",
+      "source": "242 / 243 / 225",
+      "orders": [],
+      "failure": "work_expand 捏造 run:true/假 matrix/stage_kind None/research_refs []；weaker 對著影子自比；spawn 鎖死；coverage 只有三檢",
+      "evidence": "242 §0.4-0.5；243 根因 4；225 設計 vs mcp.rs:918-1007；orderdef.rs:688-714,866-911",
+      "status": "partial",
+      "controls": [
+        "R19"
+      ],
+      "gates": [
+        "tests/mvp_negative.rs",
+        "tests/mvp_effect.rs"
+      ],
+      "deferred_reason": "不修舊展開器；263 契約綁定段不得被假 condition/waiver/expander 結果替代 verdict，並有負例"
+    },
+    {
+      "id": "RUST-09",
+      "group": "old-rust",
+      "source": "235 形式化覆蓋審計",
+      "orders": [],
+      "failure": "形式化漂移與假連結：BLAKE3/JCS 假設 vs SHA-256/serde_json；replay 跳過 checkpoint 前綴；Proven wire 可重建；absence 語意相反；ITF 不驅動 Engine；Verus/Kani 玩具；mutants || true、231 存活、重閘只在 nightly",
+      "evidence": "235 §0/§1/§2/§4：1.34% 機器連線、0.66% 生成；eventchain/stepflow/condstrength 落差",
+      "status": "partial",
+      "controls": [
+        "R5",
+        "R20"
+      ],
+      "gates": [
+        "tests/formal_gate.rs",
+        "tests/mvp_final_gate.rs"
+      ],
+      "deferred_reason": "舊 formal/Quint/Verus/Kani/ITF 全接線不在 263；只新增 MvpGate Lean＋Rust 鏡像、conformance、mutation，且不宣稱舊系統已形式化"
+    },
+    {
+      "id": "RUST-10",
+      "group": "old-rust",
+      "source": "240 / 242 / 243",
+      "orders": [],
+      "failure": "多源真相與 stale：journal/checkpoint/vault/TODO/plugin audit/session bindings 不一致；vault 512/77 vs DB 514/79；checkpoint 當真相",
+      "evidence": "243 根因 3；243 §1.2；240 140-146；242 329",
+      "status": "partial",
+      "controls": [
+        "R18"
+      ],
+      "gates": [
+        "tests/mvp_engine_gate.rs",
+        "tests/mvp_correct.rs"
+      ],
+      "deferred_reason": "舊資料層/vault/plugin 統一不在 263；263 強制新契約/證據/判定寫 journal、來源解析真實，投影不得當真相"
+    },
+    {
+      "id": "RUST-11",
+      "group": "old-rust",
+      "source": "232 / 243",
+      "orders": [],
+      "failure": "簽章前權力與自由 import：Intent 命令在 verify_command_signature 前 return；work_intent_import 任意事件；by 欄位不可驗；plan mark_said_ordered 事後追認",
+      "evidence": "243 根因 3/箭頭二；execute.rs:9-50；mcp.rs:801-816",
+      "status": "partial",
+      "controls": [
+        "R18",
+        "R19"
+      ],
+      "gates": [
+        "tests/mvp_engine_gate.rs",
+        "tests/mvp_negative.rs"
+      ],
+      "deferred_reason": "舊 Intent 命令 auth/import 重構不在 263；新契約/證據/判定命令走既有簽章路徑且有測試，不依賴自由 import"
+    },
+    {
+      "id": "RUST-12",
+      "group": "old-rust",
+      "source": "243 / 246",
+      "orders": [],
+      "failure": "測試只走 happy path、tempdir/true/fixture；無 usage simulation／真實使用者流程；事故全由使用者實際使用才發現",
+      "evidence": "243 根因 5；246 §1：tests/ 無 scenario/usage_simulation；cac32b86 原話早就要求",
+      "status": "covered",
+      "controls": [
+        "R9",
+        "R10",
+        "R11",
+        "R13",
+        "R20"
+      ],
+      "gates": [
+        "tests/mvp_mcp.rs",
+        "tests/mvp_correct.rs",
+        "tests/mvp_negative.rs",
+        "tests/mvp_effect.rs",
+        "tests/mvp_dogfood.rs"
+      ]
+    },
+    {
+      "id": "RUST-13",
+      "group": "old-rust",
+      "source": "243 / 168",
+      "orders": [],
+      "failure": "歸檔不是 proof-carrying closure：只驗 replay＋feedback_refs 非空；無獨立 review/regrade/結構化 metrics/自動新單",
+      "evidence": "243 根因 5；execute.rs:1216-1235；GATE_MATRIX 只列 replay；src/engine.rs:2092-2101",
+      "status": "partial",
+      "controls": [
+        "R14",
+        "R16",
+        "R17"
+      ],
+      "gates": [
+        "tests/mvp_final_gate.rs",
+        "tests/mvp_dogfood.rs"
+      ],
+      "deferred_reason": "舊歸檔閉環重構不在 263；263 以報告＋真實任務資料＋失敗回寫示範同一哲學"
+    },
+    {
+      "id": "RUST-14",
+      "group": "old-rust",
+      "source": "236 效能審計",
+      "orders": [],
+      "failure": "效能熱點未修：單命令 fsync、actor 1ms drain、board clone、checkpoint 雙重序列化、Archive O(n) verify_replay、Take 全樹重掃、prove Landlock 探測/sleep 輪詢、MCP 多次往返",
+      "evidence": "236 §1.3/§2.1-§2.8 實測基線",
+      "status": "partial",
+      "controls": [
+        "R12",
+        "R20"
+      ],
+      "gates": [
+        "tests/mvp_perf.rs"
+      ],
+      "deferred_reason": "舊熱點優化不在 263；263 加新閘門開銷基線與 perflong/bench1000 不回歸，先量測後才定門檻"
+    },
+    {
+      "id": "RUST-15",
+      "group": "old-rust",
+      "source": "237 多機安全差距",
+      "orders": [],
+      "failure": "多機/耐久/密碼學缺口：journal 接受 v1/v2、checkpoint 無簽章未綁 tip、FileJournal 無鎖、read_all 吞錯、projects.json 無鎖、session 字串可冒充、同 UID 可讀 secret、跨機全空",
+      "evidence": "237 §3；235 replay 跳前綴；243 根因 3",
+      "status": "deferred",
+      "controls": [],
+      "gates": [],
+      "deferred_reason": "整個多機/密碼 durability 不在 263（明列 TCB/known gap）；263 只保證新記錄重放一致，不宣稱安全防竄改"
+    },
+    {
+      "id": "RUST-16",
+      "group": "old-rust",
+      "source": "239 / 188 供應鏈",
+      "orders": [],
+      "failure": "供應鏈宣稱落差：Trivy exit-code 0、actions 用 tag 非 commit SHA、無消費者驗證、L2 宣稱超過實作",
+      "evidence": "239 §0.5/§2.2 H；188",
+      "status": "deferred",
+      "controls": [],
+      "gates": [],
+      "deferred_reason": "供應鏈與 CI 稽核不在 263；263 只要求本地 cargo test/clippy/fmt 與新閘門不吞錯"
+    },
+    {
+      "id": "RUST-17",
+      "group": "old-rust",
+      "source": "224 / 229 / 239",
+      "orders": [],
+      "failure": "孤兒模組與死碼：IntentSpec 零生產呼叫；8 個 MCP 工具無直接行為測試；重複 said 查詢；文件/程式落差",
+      "evidence": "224 L01；239 §2.2 I；243 根因 6",
+      "status": "partial",
+      "controls": [
+        "R17",
+        "R20"
+      ],
+      "gates": [
+        "tests/mvp_final_gate.rs",
+        "tests/mvp_antishrink.rs"
+      ],
+      "deferred_reason": "舊孤兒模組清理不在 263；263 新模組/型別不得孤兒（production 呼叫點＋測試），並保留既有測試"
+    },
+    {
+      "id": "RUST-18",
+      "group": "old-rust",
+      "source": "224 / 227 / 247",
+      "orders": [],
+      "failure": "TS→Rust 重構遺失 25 項機制、自創 19 組無源機制、jj/said 27 項遺失；大爆炸切換+先切換後補等價",
+      "evidence": "224 L01-L25/S1-S19；227；247 §0.2/§1.2",
+      "status": "partial",
+      "controls": [
+        "R1",
+        "R20"
+      ],
+      "gates": [
+        "tests/mvp_failure_matrix.rs",
+        "tests/mvp_final_gate.rs"
+      ],
+      "deferred_reason": "263 不重寫、不回溯搬舊 TS 機制；只保留既有測試＋262 等價基線；舊遺失另單"
+    },
+    {
+      "id": "RUST-19",
+      "group": "old-rust",
+      "source": "168 / 225 / 232",
+      "orders": [],
+      "failure": "舊工單品質閘失效：展開器段無 stage_kind/research_refs、測試用空 constraints/guarantees 綠燈、GATE_MATRIX 只檢查名集合不檢查真執行、work_done 曾直通",
+      "evidence": "232 §2；225；orderdef.rs; tests/mcp_behavior.rs:619-685",
+      "status": "partial",
+      "controls": [
+        "R19",
+        "R20"
+      ],
+      "gates": [
+        "tests/mvp_negative.rs",
+        "tests/mvp_effect.rs",
+        "tests/mvp_mcp.rs"
+      ],
+      "deferred_reason": "舊 orderdef 全面重寫不在 263；263 契約綁定段的新閘不可被舊路徑繞過且有負例"
+    },
+    {
+      "id": "RUST-20",
+      "group": "old-rust",
+      "source": "257 基線探測報告",
+      "orders": [],
+      "failure": "worktree 會話看到自己的空板面：相對 WS_ENGINE_DIR=.work-system-rust 綁 cwd；4 個舊 worktree 有 seq=0 空 checkpoint；plugin 未傳 workspace",
+      "evidence": "257-baseline-probe §1.2-1.3/§3：main seq=4687/92 orders vs worktree seq=0/0；probe 建出空板面",
+      "status": "deferred",
+      "controls": [],
+      "gates": [],
+      "deferred_reason": "plugin/WS_ENGINE_DIR 修正不在 263；dogfood 使用絕對 WS_ENGINE_DIR＋明確 workspace 參數，不碰 plugin；列 known gap"
+    },
+    {
+      "id": "RUST-21",
+      "group": "old-rust",
+      "source": "258 STATE / 260 / 261 / 計畫目錄",
+      "orders": [],
+      "failure": "狀態 stale 與重複工單：258 STATE 仍寫 automation 存在（實際已刪）；260/261 仍 ready 與 263 重疊；259 未執行卻留在佇列；設計產物未進工單",
+      "evidence": "STATE.md 自動續跑行；260.json/261.json status=ready；262 cancelled",
+      "status": "partial",
+      "controls": [
+        "R16",
+        "R17"
+      ],
+      "gates": [
+        "tests/mvp_failure_matrix.rs",
+        "tests/mvp_final_gate.rs"
+      ],
+      "deferred_reason": "261 先標 superseded by 263；260 memory-store 與 258 STATE 清理待裁決/另單，263 明列 known gap"
+    },
+    {
+      "id": "RUST-22",
+      "group": "old-rust",
+      "source": "232 / 239 / 243",
+      "orders": [],
+      "failure": "報告與 README/TESTING 過度宣稱與互相矛盾；完成定義停在局部 exit 0；失敗不回流 regression",
+      "evidence": "232；243 §1.3；示例 141/142 43→9 PR secret 進樹、133 BLAKE3/Proven 歸檔但 0% 落地",
+      "status": "partial",
+      "controls": [
+        "R14",
+        "R16",
+        "R20"
+      ],
+      "gates": [
+        "tests/mvp_final_gate.rs",
+        "tests/mvp_antishrink.rs"
+      ],
+      "deferred_reason": "舊文件全面修正不在 263；263 自身報告受 claim→evidence、獨立重跑與反縮水閘約束"
+    },
+    {
+      "id": "RUST-23",
+      "group": "old-rust",
+      "source": "235 / 243 / 246",
+      "orders": [],
+      "failure": "CI 分層失效：重量閘只 nightly/main、mutants || true、integration 靜默 skip、無 cargo fmt --check、缺 usage sim job",
+      "evidence": "235 §2.2；243 根因 5；246 §5；verify.yml",
+      "status": "covered",
+      "controls": [
+        "R20"
+      ],
+      "gates": [
+        "tests/mvp_final_gate.rs",
+        "tests/mvp_antishrink.rs"
+      ]
+    },
+    {
+      "id": "WO-132/133",
+      "group": "work-order-failure",
+      "source": "歷史稽核（WO-132、133）",
+      "orders": [
+        "132",
+        "133"
+      ],
+      "failure": "132 Rust 接手／133 完全接手：接手時 TS 派工入口仍走 TS；133 硬切 100% Rust 但舊能力大量未搬；凍結 BLAKE3/Proven 未進程式卻歸檔；完成判準是報告字串",
+      "evidence": "224/227/247；243 根因 1/6",
+      "status": "partial",
+      "controls": [
+        "R1",
+        "R20"
+      ],
+      "gates": [
+        "tests/mvp_failure_matrix.rs",
+        "tests/mvp_final_gate.rs"
+      ],
+      "deferred_reason": "#"
+    },
+    {
+      "id": "WO-141/142",
+      "group": "work-order-failure",
+      "source": "歷史稽核（WO-141、142）",
+      "orders": [
+        "141",
+        "142"
+      ],
+      "failure": "141 freeze25／142 PR 拆分：43 支 PR 只交付 9 支且 9 支全帶 secret/.devenv；141 publish/verdict 未完成；PR 偏離單一目的",
+      "evidence": "89/93/97 引於 247；239 §0.7；checkpoint 141 taken/blocked",
+      "status": "deferred",
+      "controls": [],
+      "gates": [],
+      "deferred_reason": "舊 PR/公開倉治理不在 263；263 只保 jj 本地不 push、不引入 secret"
+    },
+    {
+      "id": "WO-145/148",
+      "group": "work-order-failure",
+      "source": "歷史稽核（WO-145、148）",
+      "orders": [
+        "145",
+        "148"
+      ],
+      "failure": "145 kernel refactor／148 dedup hook：拆分以檔案為界非變更理由；landlock degrade fail-open、探針恆 false 曾存活；退化與 fail-closed 衝突未裁示",
+      "evidence": "213 B 145/148；168 168 L2",
+      "status": "partial",
+      "controls": [
+        "R20"
+      ],
+      "gates": [
+        "tests/mvp_final_gate.rs"
+      ],
+      "deferred_reason": "舊模組不重構；263 新閘 fail-closed 由負例測試釘住"
+    },
+    {
+      "id": "WO-150/154",
+      "group": "work-order-failure",
+      "source": "歷史稽核（WO-150、154）",
+      "orders": [
+        "150",
+        "154"
+      ],
+      "failure": "150 plugin/herdrctl／154 CI mutants：herdr 調度無板面對應；mutants lib-only 使 integration tests 零變異覆蓋（成本妥協未明示），nightly || true",
+      "evidence": "213 A/B；235 §2.2",
+      "status": "partial",
+      "controls": [
+        "R20"
+      ],
+      "gates": [
+        "tests/mvp_perf.rs",
+        "tests/mvp_final_gate.rs"
+      ],
+      "deferred_reason": "263 mutation 自己跑在 cargo test；不修舊 CI 分層"
+    },
+    {
+      "id": "WO-155/156",
+      "group": "work-order-failure",
+      "source": "歷史稽核（WO-155、156）",
+      "orders": [
+        "155",
+        "156"
+      ],
+      "failure": "155 degraded start／156 said hook：降級路徑與 fail-closed 衝突；root-only 寫入 unknown 跳過靠無人看的審計行補償；checkpoint 快照落後造成假阻擋",
+      "evidence": "213 B；168 L2；232 §1",
+      "status": "partial",
+      "controls": [
+        "R18",
+        "R19"
+      ],
+      "gates": [
+        "tests/mvp_engine_gate.rs",
+        "tests/mvp_effect.rs"
+      ],
+      "deferred_reason": "舊 plugin/said 寫入端不在 263；263 不信快照當真相"
+    },
+    {
+      "id": "WO-157/158/159/160",
+      "group": "work-order-failure",
+      "source": "歷史稽核（WO-157、158、159、160）",
+      "orders": [
+        "157",
+        "158",
+        "159",
+        "160"
+      ],
+      "failure": "157 品質閘／158 said 儲存／159 隊列／160 主體：waiver 自由字串、gate_debt 9 筆未結；158 聯集 legacy 是隔離破口；159 clamp bug 讓 P0 失效一天無自檢；160 快照 fallback 與活體不一致、metrics 雙寫漂移",
+      "evidence": "213 B；243 根因 5",
+      "status": "partial",
+      "controls": [
+        "R19",
+        "R20"
+      ],
+      "gates": [
+        "tests/contract_types.rs",
+        "tests/mvp_negative.rs"
+      ],
+      "deferred_reason": "舊 orderdef/佇列/registry 不在 263；263 新契約閘禁 waive 替代並有突變"
+    },
+    {
+      "id": "WO-161/162/163/164/165/166/167/169/170",
+      "group": "work-order-failure",
+      "source": "歷史稽核（WO-161、162、163、164、165、166、167、169、170）",
+      "orders": [
+        "161",
+        "162",
+        "163",
+        "164",
+        "165",
+        "166",
+        "167",
+        "169",
+        "170"
+      ],
+      "failure": "161-170 可靠性/流程/形式化/輪次：大量段卡住（161 verdict blocked、162 impl/verdict blocked、163 30 oracles 等 injection seam、164 v<3 政策未定、165 忙等無量測、166 SIGTERM/SIGKILL 不保證、167 DST 與 Engine 脫鉤、169 觸發器/結債未落、170 Reel 七步過重雙寫）",
+      "evidence": "213 A/B；235；239 §2.1；STATE 257",
+      "status": "deferred",
+      "controls": [],
+      "gates": [],
+      "deferred_reason": "全部屬舊系統/前一波重構債；263 不重寫這些模組，明列 known gap"
+    },
+    {
+      "id": "WO-171/174",
+      "group": "work-order-failure",
+      "source": "歷史稽核（WO-171、174）",
+      "orders": [
+        "171",
+        "174"
+      ],
+      "failure": "171 changelog／174 精簡：正則尾綴脆弱；symlink 橋在他機斷裂；生成器 jobs 數 bug；materializer 字串手術無測",
+      "evidence": "213 B；224/247",
+      "status": "deferred",
+      "controls": [],
+      "gates": [],
+      "deferred_reason": "舊工具腳本不在 263"
+    },
+    {
+      "id": "WO-173",
+      "group": "work-order-failure",
+      "source": "歷史稽核（WO-173）",
+      "orders": [
+        "173"
+      ],
+      "failure": "173 build witness：在 162/161 未歸檔前就開工違反自己凍結條件；eBPF+TPM+遞迴自證過重、低報酬",
+      "evidence": "239 §0.6/§2.1；189",
+      "status": "deferred",
+      "controls": [],
+      "gates": [],
+      "deferred_reason": "microVM/eBPF/TPM 明確列為 263 不做"
+    },
+    {
+      "id": "WO-175/176",
+      "group": "work-order-failure",
+      "source": "歷史稽核（WO-175、176）",
+      "orders": [
+        "175",
+        "176"
+      ],
+      "failure": "175/176 覆蓋矩陣／優先級參數：175 數字兩次錯；176 宣告制高報風險、score 未除成本；參數系欄位 0 使用（priority None 205/208）",
+      "evidence": "213 B；257 使用統計",
+      "status": "deferred",
+      "controls": [],
+      "gates": [],
+      "deferred_reason": "調度/優先級不在 263"
+    },
+    {
+      "id": "WO-177",
+      "group": "work-order-failure",
+      "source": "歷史稽核（WO-177）",
+      "orders": [
+        "177"
+      ],
+      "failure": "177 impl-gate：edit-gate 在載入前被改、只驗 binding 不驗 touches、shell 繞過、[object Object] allow、hook fail-open、177 escalated 未收尾",
+      "evidence": "232 §1",
+      "status": "deferred",
+      "controls": [],
+      "gates": [],
+      "deferred_reason": "plugin gate 不在 263；263 閘在引擎/MCP"
+    },
+    {
+      "id": "WO-179",
+      "group": "work-order-failure",
+      "source": "歷史稽核（WO-179）",
+      "orders": [
+        "179"
+      ],
+      "failure": "179 工單展開器：捏造 run:true/假 matrix/stage_kind None/research_refs []、weaker 自比、spawn 鎖死、steps→Example、測試用空 constraints 綠燈",
+      "evidence": "242/243/225/241",
+      "status": "partial",
+      "controls": [
+        "R19"
+      ],
+      "gates": [
+        "tests/mvp_negative.rs",
+        "tests/mvp_effect.rs"
+      ],
+      "deferred_reason": "舊展開器不修；新契約綁定段不可被其假條件繞過"
+    },
+    {
+      "id": "WO-257",
+      "group": "work-order-failure",
+      "source": "歷史稽核（WO-257）",
+      "orders": [
+        "257"
+      ],
+      "failure": "257 並發基線隔離：verify_257 PASS 但 plugin worktree 仍看空板面、相對 WS_ENGINE_DIR 綁 cwd、4 個空 checkpoint 殘留、plugin 未傳 workspace",
+      "evidence": "257-baseline-probe；STATE 使用驗收",
+      "status": "deferred",
+      "controls": [
+        "R18"
+      ],
+      "gates": [
+        "tests/mvp_dogfood.rs"
+      ],
+      "deferred_reason": "263 dogfood 用絕對 engine dir／workspace；plugin 修復另單"
+    },
+    {
+      "id": "WO-258/259",
+      "group": "work-order-failure",
+      "source": "歷史稽核（WO-258、259）",
+      "orders": [
+        "258",
+        "259"
+      ],
+      "failure": "258 設計實驗室／259 retry spike：258 長跑/計時等待自動續跑被刪但 STATE 仍寫存在；設計產物未落工單；259 spike 未執行留存；使用者要求停止排程探索",
+      "evidence": "設計會話摘要；STATE.md；259 order",
+      "status": "partial",
+      "controls": [
+        "R16",
+        "R17"
+      ],
+      "gates": [
+        "tests/mvp_failure_matrix.rs"
+      ],
+      "deferred_reason": "不再建計時等待 automation；舊 STATE/259 狀態清理待裁決/另單"
+    },
+    {
+      "id": "WO-260/261",
+      "group": "work-order-failure",
+      "source": "歷史稽核（WO-260、261）",
+      "orders": [
+        "260",
+        "261"
+      ],
+      "failure": "260 memory store／261 Intent Contract 編譯器：260 以 .py verify_260.py 當閘門（被使用者否決外部 .py 閘門）；261 與 262/263 重疊仍 status=ready，任務半數 done 未收斂",
+      "evidence": "260.json; 261.json; 使用者打回摘要",
+      "status": "partial",
+      "controls": [
+        "R16",
+        "R20"
+      ],
+      "gates": [
+        "tests/mvp_final_gate.rs",
+        "tests/mvp_failure_matrix.rs"
+      ],
+      "deferred_reason": "261 標 superseded by 263；260 不在 263 範圍（另裁）"
+    },
+    {
+      "id": "WO-262",
+      "group": "work-order-failure",
+      "source": "歷史稽核（WO-262）",
+      "orders": [
+        "262"
+      ],
+      "failure": "262 Intent Contract Loop MVP：獨立 crate、未掛載、弱 grep 驗收、來源事後補、TCB 當保證、flaky、無真實使用資料、無獨立重跑",
+      "evidence": "見 262-01..262-10",
+      "status": "covered",
+      "controls": [
+        "R1",
+        "R3",
+        "R8",
+        "R13",
+        "R15",
+        "R16",
+        "R19",
+        "R20"
+      ],
+      "gates": [
+        "tests/mvp_engine_gate.rs",
+        "tests/mvp_mcp.rs",
+        "tests/mvp_negative.rs",
+        "tests/mvp_dogfood.rs",
+        "tests/mvp_antishrink.rs"
+      ]
+    },
+    {
+      "id": "REUSE-01",
+      "group": "process-pattern",
+      "source": "使用者 2026-12-26 追問 a5fd71e1／原話 d4430daa、70f6ce2e、6af73eb4、5063e984、6d1fef3f、bdfc645c、7143141a、28921a54、5a9fa54e、12140ece",
+      "orders": [
+        "263",
+        "264"
+      ],
+      "failure": "263 初版沒有先抄現成／重用盤點：沒有列出既有 prove.rs 執行沙箱、journal/fold/auth/mcp.rs、262 種子與 47 定理、MinimalCore 32 定理、Ratchet、既有測試 harness、Cargo 依賴、bench/perflong、corpus 工具等可重用件，直接規劃新 runner/型別/測試，違背『儘可能抄現成、借用為主』。",
+      "evidence": "使用者 2026-12-26 14:21 原話 a5fd71e1；原話 d4430daa『儘可能借用現成的解法 概念 項目 而不是自己研發』；6af73eb4『能抄多少 那也抄 核對現有 rust 系統怎麼替換整合』；263 初版 sources 無這些原話、無 reuse matrix。",
+      "status": "covered",
+      "controls": [
+        "R21",
+        "G17"
+      ],
+      "gates": [
+        "tests/mvp_reuse.rs"
+      ]
+    },
+    {
+      "id": "AMN-01",
+      "group": "process-pattern",
+      "source": "使用者 2026-12-26 追問 a5fd71e1／原話 8f1d981f、a6118591、c765f1a3、f6f6859a、cac32b86、66fd167c",
+      "orders": [
+        "263",
+        "264",
+        "265"
+      ],
+      "failure": "設計會話靜默失憶：263 初版只引用 8 則原話（0.66% of 1,212）；所有設計文件合計僅 16 則（1.3%）。DB 現有 1,257 則 root 原話中 checkpoint 僅 476 有效已分類／781 未分類（62.1%）／1,972 ghost keys；vault 僅 521/1,257（缺 736）；lab corpus 仅 1,212（缺 45）；初版未把此缺口寫進工單也未建立來源矩陣。",
+      "evidence": "mvp-source-snapshot.jsonl 實查 1,257/13 sessions 至 2026-12-26T14:21Z；checkpoint intent.classified 2,448 keys，交集 476、未分類 781、ghost 1,972；vault 原話歸檔 521 檔、缺 736；lab corpus 1,212。",
+      "status": "covered",
+      "controls": [
+        "R22",
+        "G18"
+      ],
+      "gates": [
+        "tests/mvp_source_matrix.rs"
+      ]
+    }
+  ],
+  "verification_order": "264"
+}

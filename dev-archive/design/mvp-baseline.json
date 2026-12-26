@@ -1,0 +1,51 @@
+{
+  "order": "263",
+  "frozen_at": "2026-12-26",
+  "note": "Ratchet baseline: counts only increase; lowering any value fails tests/mvp_final_gate.rs. Frozen in T11.",
+  "formal": {
+    "intent_contract_theorems_min": 47,
+    "mvp_gate_theorems_min": 31,
+    "total_theorems_min": 78,
+    "key theorems": [
+      "plan_requires_checked_contract",
+      "accept_requires_verdict_accept",
+      "reject_leaves_state_unchanged",
+      "self_accept_blocked",
+      "settle_no_bypass",
+      "ratchet_monotonic"
+    ]
+  },
+  "vectors": {
+    "intent-contract-v0_cases_min": 15,
+    "verdict-v0_cases_min": 14,
+    "past_failure_static_min": 13,
+    "past_failure_runtime_min": 10
+  },
+  "tests": {
+    "tests/formal_gate.rs": 4,
+    "tests/contract_types.rs": 6,
+    "tests/contract_core.rs": 9,
+    "tests/mvp_engine_gate.rs": 4,
+    "tests/mvp_mcp.rs": 2,
+    "tests/mvp_correct.rs": 3,
+    "tests/mvp_negative.rs": 4,
+    "tests/mvp_effect.rs": 5,
+    "tests/mvp_perf.rs": 4,
+    "tests/mvp_dogfood.rs": 2,
+    "tests/mvp_reuse.rs": 4,
+    "tests/mvp_source_matrix.rs": 3,
+    "tests/mvp_final_gate.rs": 3,
+    "_test_files_min": 27
+  },
+  "reconciliation": {
+    "requirements": "R1-R22",
+    "guarantees": "G1-G18",
+    "acceptance_impl": "A1-A14",
+    "failure_register_entries": 64,
+    "source_snapshot_count": 1257,
+    "source_unclassified": 781,
+    "source_ghost_keys": 1972,
+    "source_vault_missing": 736,
+    "perf_baseline": "dev-archive/design/mvp-perf-baseline.json"
+  }
+}

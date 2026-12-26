@@ -1,0 +1,13 @@
+{
+  "schema": "intent-contract/evidence-v0",
+  "entries": [
+    {
+      "aid": 1,
+      "run": "echo hello",
+      "exit_code": 0,
+      "stdout": "hello\n",
+      "stdout_sha256": "5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163af34d08286a2e846f6be03",
+      "duration_ms": 3
+    }
+  ]
+}

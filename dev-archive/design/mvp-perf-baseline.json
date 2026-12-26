@@ -1,0 +1,29 @@
+{
+  "order": "263",
+  "measured_at": "2026-12-26",
+  "environment": "same host, cargo test debug profile, median-of-runs per locked baseline note (single fsync samples spike 10-20x); see tests/mvp_perf.rs",
+  "thresholds_source": "dev-archive/orders/plan/263-mvp-redeclaration.json baselines.performance.thresholds (lock-hashed, unchanged)",
+  "metrics": {
+    "check_p99_20tasks_20accs_ms": 1.454,
+    "verdict_p99_20required_ms": 0.367,
+    "runner_true_overhead_median_ms": 11.179,
+    "full_mounted_flow_plan_take_prove_accept_archive_median_ms": 100.0,
+    "perflong_handinUs_median": 4147,
+    "perflong_chainPlanMs_median": 294,
+    "perflong_boardFirstUs_median": 2218,
+    "bench1000_tier2_ms_median": 277.5
+  },
+  "thresholds": {
+    "check_p99_20tasks_20accs_ms": 5,
+    "verdict_p99_20required_ms": 5,
+    "runner_true_overhead_median_ms": 200,
+    "full_mounted_flow_plan_take_prove_accept_archive_median_ms": 2000,
+    "perflong_handinUs": 50000,
+    "perflong_chainPlanMs": 5000,
+    "perflong_boardFirstUs": 50000,
+    "bench1000_tier2_ms": 1000
+  },
+  "metrics_sha256": "88dcbbc4ad9a6009d2a6ed0b86001b296668ee48d77d15f301c0eb8e6e7fc38b",
+  "rule": "ratchet: measured values may only hold or improve; thresholds never loosen without a user-confirmed amendment",
+  "gate": "cargo test --locked --test mvp_perf"
+}

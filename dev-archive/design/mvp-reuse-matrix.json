@@ -1,0 +1,237 @@
+{
+  "schema": "reuse-matrix/v0",
+  "order": "263",
+  "updated_at": "2026-12-26",
+  "source_said": [
+    "d4430daa",
+    "70f6ce2e",
+    "6af73eb4",
+    "5063e984",
+    "6d1fef3f",
+    "bdfc645c",
+    "7143141a",
+    "28921a54",
+    "5a9fa54e",
+    "12140ece",
+    "a5fd71e1"
+  ],
+  "note": "先抄現成／重用優先矩陣。每項新機制先對照既有 repo 程式、Lean 模型、測試 harness、套件與研究文件；能用現成就重用，不能用要寫理由（rejected entries）。RE-* 必須在 263/264 實作與驗證對帳；REJ-* 不得當 263 閘門。",
+  "entries": [
+    {
+      "id": "RE-01",
+      "need": "acceptance 執行、逾時、沙箱、stdout 捕獲",
+      "decision": "reuse+absorb",
+      "targets": [
+        "src/engine/prove.rs (run_timed:217, execute_conditions:411, record_quality:626, begin_prove:1023)",
+        "dev-archive/design/intent-contract/src/runner.rs",
+        "dev-archive/design/intent-contract/src/verdict.rs",
+        "dev-archive/design/intent-contract/vectors/verdict-v0.json"
+      ],
+      "use": "重用 prove.rs 的執行/逾時/Landlock/stdout 捕獲與 record_quality 流程；吸收 262 runner/verdict/evidence-v0 schema 與 vectors；不得另寫平行 runner 或新 evidence schema",
+      "gate": "tests/mvp_reuse.rs 驗 evidence schema == intent-contract/evidence-v0、契約 runner 走共用執行 helper、262 vectors 全保留；tests/contract_core.rs 行為測試"
+    },
+    {
+      "id": "RE-02",
+      "need": "事件帳、fold、狀態機、重放/checkpoint",
+      "decision": "reuse",
+      "targets": [
+        "src/journal.rs (Journal trait:7)",
+        "src/engine/store.rs (open:265, verify_replay:828)",
+        "src/engine/fold.rs",
+        "src/model.rs",
+        "src/engine/execute.rs (done_stage:696)",
+        "src/engine/command.rs"
+      ],
+      "use": "契約摘要/來源/證據/判定作為既有 journal events 進 store/fold；重用 replay/checkpoint；不另造 ledger，不把 checkpoint 當真相",
+      "gate": "tests/mvp_engine_gate.rs 重開/重放/拒絕零副作用；tests/mvp_reuse.rs 確認無新 store/journal 模組"
+    },
+    {
+      "id": "RE-03",
+      "need": "身分、簽章、非自驗、角色分離",
+      "decision": "reuse",
+      "targets": [
+        "src/engine/auth.rs",
+        "src/engine/crypto.rs",
+        "src/engine/execute.rs 驗收非作者檢查"
+      ],
+      "use": "重用既有 Ed25519/session/capability/non-self 規則；不新增身分模型；T12 另立 264 由設計會話做獨立驗證",
+      "gate": "tests/mvp_engine_gate.rs 自驗拒絕；tests/mvp_effect.rs"
+    },
+    {
+      "id": "RE-04",
+      "need": "MCP 工具面與 stdio server",
+      "decision": "reuse+extend",
+      "targets": [
+        "src/mcp.rs（rmcp 3.15）",
+        "tests/mcp_behavior.rs MCP stdio client",
+        "tests/usage_simulation.rs MCP harness",
+        "tests/common/mod.rs"
+      ],
+      "use": "擴充既有 MCP 工具（work_plan/prove/done/accept/settle/archive），重用 rmcp 與既有 stdio 測試 harness；不新增 server/binary；必要時抽共享 helper，不複製",
+      "gate": "tests/mvp_mcp.rs 真 binary stdio；tests/mvp_reuse.rs 檢查沒有新增 binary/server 實作"
+    },
+    {
+      "id": "RE-05",
+      "need": "契約/工單 schema 與靜態驗證器",
+      "decision": "absorb+extend",
+      "targets": [
+        "dev-archive/design/intent-contract/src/lib.rs",
+        "dev-archive/design/intent-contract/src/order.rs",
+        "dev-archive/design/intent-contract/tests/work_order_schema.rs",
+        "dev-archive/design/order.schema.json",
+        "dev-archive/design/validate_order.py（僅移植參考）"
+      ],
+      "use": "把 262 的 check/order/verdict/runner 吸收進主 crate；work-order/v0 擴充欄位並由 Rust 型別封閉驗證；validate_order.py 邏輯移植成 Rust 測試，不再當閘門",
+      "gate": "tests/contract_types.rs；tests/mvp_reuse.rs 確認非 .py 閘門且 schema 由主 crate 驗證"
+    },
+    {
+      "id": "RE-06",
+      "need": "形式化規格與定理",
+      "decision": "reuse",
+      "targets": [
+        "dev-archive/design/lean/WorkKernel/IntentContract.lean (47 theorems)",
+        "dev-archive/design/minimal-core/lean/MinimalCore/Kernel.lean (32 theorems)",
+        "dev-archive/design/lab/lean/Ratchet.lean",
+        "dev-archive/design/lean/lakefile.lean (Lean 4.36)"
+      ],
+      "use": "MvpGate.lean 必須 import WorkKernel.IntentContract 重用定義/定理；kernel 狀態不變量沿用 MinimalCore 的 writer/verifier/outbox/accept/evidence 模式；棘輪沿用 Ratchet/半格概念；不新建第二套 Lean 專案或 prover",
+      "gate": "tests/formal_gate.rs 驗 import/定理數≥47+new/無 sorry/mutation；tests/mvp_reuse.rs 驗 MvpGate import IntentContract"
+    },
+    {
+      "id": "RE-07",
+      "need": "Rust 依賴/工具鏈",
+      "decision": "reuse",
+      "targets": [
+        "Cargo.toml (serde, serde_json, sha2, regex, rmcp, ed25519-dalek, hmac, schemars, clap, ignore, time, tokio)",
+        "dev-archive/design/intent-contract/Cargo.toml (proptest dev-dep)",
+        "rustc/cargo 既有工具鏈"
+      ],
+      "use": "沿用既有依賴與版本；proptest 由 262 seed 移入 dev-dependencies；不引入 Temporal/SQLite/新 runtime/新 hash 自製；正式使用前查官方文件記版本",
+      "gate": "tests/mvp_reuse.rs 檢查 Cargo.toml 沒有禁止的新重型依賴、hash 用既有 sha2"
+    },
+    {
+      "id": "RE-08",
+      "need": "失敗案例/測試向量/過往證據",
+      "decision": "reuse",
+      "targets": [
+        "dev-archive/design/intent-contract/scenarios/past-failures.json",
+        "dev-archive/design/intent-contract/scenarios/runtime-failures.json",
+        "dev-archive/design/intent-contract/tests/gate.rs",
+        "dev-archive/design/failure-patterns.json",
+        "dev-archive/design/failure-register.json"
+      ],
+      "use": "完整保留 262 靜態13＋runtime10＋vectors 與失敗清冊；加入 263 新增負例；不重新發明失敗案例清單",
+      "gate": "tests/mvp_negative.rs 精確案數；tests/mvp_failure_matrix.rs 64 條映射"
+    },
+    {
+      "id": "RE-09",
+      "need": "性能基準與量測",
+      "decision": "reuse",
+      "targets": [
+        "src/main.rs bench1000:174",
+        "src/main.rs perflong:343",
+        "dev-archive/research/236-performance-audit.md 現況數字",
+        "dev-archive/design/lab/STATE.md 既有量測"
+      ],
+      "use": "mvp_perf 呼叫既有 CLI 子命令 bench1000/perflong，不另寫 benchmark 框架；重用 236 的環境註記與門檻概念；先量測後釘門檻",
+      "gate": "tests/mvp_perf.rs 實際 spawn 既有子命令；tests/mvp_reuse.rs 檢查"
+    },
+    {
+      "id": "RE-10",
+      "need": "原話擷取/來源 ID/內容正規化",
+      "decision": "reuse+snapshot",
+      "targets": [
+        "dev-archive/design/lab/extract_corpus.py SQL 查詢與 sid8=sha256(msg_id)[:8]",
+        "dev-archive/design/lab/corpus.jsonl",
+        "dev-archive/design/lab/07-intent-reconcile-experiment.md 的 cid/正規化觀察",
+        "dev-archive/design/mvp-source-snapshot.jsonl",
+        "dev-archive/design/mvp-source-matrix.json"
+      ],
+      "use": "沿用 sid8 與 SQL root-session 擷取口徑；以 1,257 則新快照補齊 45 則缺口；不另發明 ID；來源 resolver 讀快照/矩陣；未分類/未記憶原話明確列帳（265）",
+      "gate": "tests/mvp_source_matrix.rs 驗 22 requirement 均有真實 said、快照/矩陣 hash、未分類/缺漏數字；tests/contract_types.rs source resolver"
+    },
+    {
+      "id": "RE-11",
+      "need": "測試 harness 與真實使用流程",
+      "decision": "reuse",
+      "targets": [
+        "tests/usage_simulation.rs",
+        "tests/mcp_behavior.rs",
+        "tests/concurrent_workspaces.rs",
+        "tests/common/mod.rs"
+      ],
+      "use": "重用實際 binary/MCP/stdio/temp project 測試模式與 tempdir；新增 mvp_mcp/mvp_correct 直接採用此形狀，不寫 mock 內部函式測試代替",
+      "gate": "tests/mvp_mcp.rs / tests/mvp_correct.rs；tests/mvp_reuse.rs 檢查未新增 mock-only harness"
+    },
+    {
+      "id": "RE-12",
+      "need": "工單/失敗/架構文件格式",
+      "decision": "reuse+extend",
+      "targets": [
+        "dev-archive/design/order.schema.json",
+        "dev-archive/design/intent-contract/src/order.rs",
+        "dev-archive/design/WORK-ORDER-PHILOSOPHY.md",
+        "dev-archive/design/MVP-ARCHITECTURE.md",
+        "dev-archive/design/FAILURE-REVIEW.md"
+      ],
+      "use": "沿用 work-order/v0 + order.schema.json 並擴充欄位；沿用既有報告與失敗清冊作輸入；不新增另一套工單語言",
+      "gate": "tests/contract_types.rs 驗 263/264 通過 Rust validator；tests/mvp_failure_matrix.rs"
+    },
+    {
+      "id": "REJ-01",
+      "need": "耐久工作流/排程引擎",
+      "decision": "reject-for-263",
+      "targets": [
+        "Temporal/Restate（249/253/254/256 研究）",
+        "Cloudflare DO/Queues"
+      ],
+      "use": "不在 263 範圍；現有 Rust actor/journal/fold 足夠且是本次迭代基底；引入會擴大 TCB/部署面",
+      "reason": "非 MVP 瓶頸；future work"
+    },
+    {
+      "id": "REJ-02",
+      "need": "記憶庫/儲存引擎",
+      "decision": "reject-for-263",
+      "targets": [
+        "SQLite/redb memory store（260）",
+        "dev-archive/design/lab 07 cid model"
+      ],
+      "use": "260 另裁；263 以 JSONL 快照＋journal 事件做來源對帳；不另造 DB；cid 模型留作後續",
+      "reason": "本單有界；但原話 backlog 未清已列 265 與 R22"
+    },
+    {
+      "id": "REJ-03",
+      "need": "舊形式化工具鏈（Quint/Verus/Kani/ITF）",
+      "decision": "reject-for-263",
+      "targets": [
+        "formal/*.qnt",
+        "verus/*.rs",
+        "Kani harness",
+        "tests/itf_replay.rs"
+      ],
+      "use": "不使用作 263 閘門；235 已證多為漂移/未連線；263 只用 Lean IntentContract/MinimalCore/Ratchet 概念與新 MvpGate",
+      "reason": "避免把舊漂移模型當保證；MvpGate 與 Rust 鏡像另建 conformance"
+    },
+    {
+      "id": "REJ-04",
+      "need": "隔離執行 microVM/eBPF/Reel",
+      "decision": "reject-for-263",
+      "targets": [
+        "Apeiron/oikos/microvm.nix/eBPF/Reel 協定"
+      ],
+      "use": "263 非目標；沿用 prove.rs Landlock 作為現有沙箱下限；執行誠實列 TCB",
+      "reason": "MVP 邊界；不假裝覆蓋"
+    },
+    {
+      "id": "REJ-05",
+      "need": "外部 .py 驗證腳本當閘門",
+      "decision": "reject-as-gate",
+      "targets": [
+        "dev-archive/design/validate_order.py",
+        "dev-archive/local/verify_*.py"
+      ],
+      "use": "只移植邏輯進 Rust，不用 .py 當正式閘門；所有正式 acceptance 是 cargo test",
+      "reason": "使用者明文否決外部 .py 閘門"
+    }
+  ]
+}

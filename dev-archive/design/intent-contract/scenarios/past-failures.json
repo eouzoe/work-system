@@ -1,0 +1,714 @@
+{
+ "schema": "intent-contract-failures/v0",
+ "scenarios": [
+  {
+   "name": "unconfirmed_rejected",
+   "past_failure": "未經人工確認的意圖就開工（agent 自猜工單）",
+   "expected": false,
+   "contract": {
+    "intent": {
+     "iid": 1,
+     "sources": [
+      100
+     ],
+     "statement": "goal",
+     "ambiguities": [],
+     "confirmed": false
+    },
+    "reqs": [
+     {
+      "rid": 1,
+      "statement": "do the thing",
+      "sources": [
+       100
+      ],
+      "acceptanceIds": [
+       1
+      ]
+     }
+    ],
+    "accs": [
+     {
+      "aid": 1,
+      "kind": {
+       "kind": "command",
+       "run": "cargo test"
+      },
+      "desc": "tests pass"
+     }
+    ],
+    "tasks": [
+     {
+      "tid": 1,
+      "intentId": 1,
+      "requirementIds": [
+       1
+      ],
+      "acceptanceIds": [
+       1
+      ],
+      "deps": []
+     }
+    ]
+   }
+  },
+  {
+   "name": "ambiguous_rejected",
+   "past_failure": "意圖有歧義未釐清（缺 clarification）",
+   "expected": false,
+   "contract": {
+    "intent": {
+     "iid": 1,
+     "sources": [
+      100
+     ],
+     "statement": "goal",
+     "ambiguities": [
+      "who?"
+     ],
+     "confirmed": true
+    },
+    "reqs": [
+     {
+      "rid": 1,
+      "statement": "do the thing",
+      "sources": [
+       100
+      ],
+      "acceptanceIds": [
+       1
+      ]
+     }
+    ],
+    "accs": [
+     {
+      "aid": 1,
+      "kind": {
+       "kind": "command",
+       "run": "cargo test"
+      },
+      "desc": "tests pass"
+     }
+    ],
+    "tasks": [
+     {
+      "tid": 1,
+      "intentId": 1,
+      "requirementIds": [
+       1
+      ],
+      "acceptanceIds": [
+       1
+      ],
+      "deps": []
+     }
+    ]
+   }
+  },
+  {
+   "name": "req_without_source_rejected",
+   "past_failure": "需求沒有來源 cid（意圖漂移／鬼鍵）",
+   "expected": false,
+   "contract": {
+    "intent": {
+     "iid": 1,
+     "sources": [
+      100
+     ],
+     "statement": "goal",
+     "ambiguities": [],
+     "confirmed": true
+    },
+    "reqs": [
+     {
+      "rid": 1,
+      "statement": "do the thing",
+      "sources": [],
+      "acceptanceIds": [
+       1
+      ]
+     }
+    ],
+    "accs": [
+     {
+      "aid": 1,
+      "kind": {
+       "kind": "command",
+       "run": "cargo test"
+      },
+      "desc": "tests pass"
+     }
+    ],
+    "tasks": [
+     {
+      "tid": 1,
+      "intentId": 1,
+      "requirementIds": [
+       1
+      ],
+      "acceptanceIds": [
+       1
+      ],
+      "deps": []
+     }
+    ]
+   }
+  },
+  {
+   "name": "req_without_acceptance_rejected",
+   "past_failure": "需求沒有驗收條件（做了但不知對不對）",
+   "expected": false,
+   "contract": {
+    "intent": {
+     "iid": 1,
+     "sources": [
+      100
+     ],
+     "statement": "goal",
+     "ambiguities": [],
+     "confirmed": true
+    },
+    "reqs": [
+     {
+      "rid": 1,
+      "statement": "do the thing",
+      "sources": [
+       100
+      ],
+      "acceptanceIds": []
+     }
+    ],
+    "accs": [],
+    "tasks": [
+     {
+      "tid": 1,
+      "intentId": 1,
+      "requirementIds": [
+       1
+      ],
+      "acceptanceIds": [
+       1
+      ],
+      "deps": []
+     }
+    ]
+   }
+  },
+  {
+   "name": "manual_only_rejected",
+   "past_failure": "只有 manual 驗收、沒有可執行檢查（宣告大於事實）",
+   "expected": false,
+   "contract": {
+    "intent": {
+     "iid": 1,
+     "sources": [
+      100
+     ],
+     "statement": "goal",
+     "ambiguities": [],
+     "confirmed": true
+    },
+    "reqs": [
+     {
+      "rid": 1,
+      "statement": "do the thing",
+      "sources": [
+       100
+      ],
+      "acceptanceIds": [
+       1
+      ]
+     }
+    ],
+    "accs": [
+     {
+      "aid": 1,
+      "kind": {
+       "kind": "manual",
+       "why": "trust me"
+      },
+      "desc": "tests pass"
+     }
+    ],
+    "tasks": [
+     {
+      "tid": 1,
+      "intentId": 1,
+      "requirementIds": [
+       1
+      ],
+      "acceptanceIds": [
+       1
+      ],
+      "deps": []
+     }
+    ]
+   }
+  },
+  {
+   "name": "unknown_acceptance_rejected",
+   "past_failure": "任務引用不存在的驗收（幽靈條件）",
+   "expected": false,
+   "contract": {
+    "intent": {
+     "iid": 1,
+     "sources": [
+      100
+     ],
+     "statement": "goal",
+     "ambiguities": [],
+     "confirmed": true
+    },
+    "reqs": [
+     {
+      "rid": 1,
+      "statement": "do the thing",
+      "sources": [
+       100
+      ],
+      "acceptanceIds": [
+       1
+      ]
+     }
+    ],
+    "accs": [
+     {
+      "aid": 1,
+      "kind": {
+       "kind": "command",
+       "run": "cargo test"
+      },
+      "desc": "tests pass"
+     }
+    ],
+    "tasks": [
+     {
+      "tid": 1,
+      "intentId": 1,
+      "requirementIds": [
+       1
+      ],
+      "acceptanceIds": [
+       99
+      ],
+      "deps": []
+     }
+    ]
+   }
+  },
+  {
+   "name": "unknown_requirement_rejected",
+   "past_failure": "任務引用不存在的需求",
+   "expected": false,
+   "contract": {
+    "intent": {
+     "iid": 1,
+     "sources": [
+      100
+     ],
+     "statement": "goal",
+     "ambiguities": [],
+     "confirmed": true
+    },
+    "reqs": [
+     {
+      "rid": 1,
+      "statement": "do the thing",
+      "sources": [
+       100
+      ],
+      "acceptanceIds": [
+       1
+      ]
+     }
+    ],
+    "accs": [
+     {
+      "aid": 1,
+      "kind": {
+       "kind": "command",
+       "run": "cargo test"
+      },
+      "desc": "tests pass"
+     }
+    ],
+    "tasks": [
+     {
+      "tid": 1,
+      "intentId": 1,
+      "requirementIds": [
+       99
+      ],
+      "acceptanceIds": [
+       1
+      ],
+      "deps": []
+     }
+    ]
+   }
+  },
+  {
+   "name": "task_wrong_intent_rejected",
+   "past_failure": "任務不屬於此意圖（來源錯置）",
+   "expected": false,
+   "contract": {
+    "intent": {
+     "iid": 1,
+     "sources": [
+      100
+     ],
+     "statement": "goal",
+     "ambiguities": [],
+     "confirmed": true
+    },
+    "reqs": [
+     {
+      "rid": 1,
+      "statement": "do the thing",
+      "sources": [
+       100
+      ],
+      "acceptanceIds": [
+       1
+      ]
+     }
+    ],
+    "accs": [
+     {
+      "aid": 1,
+      "kind": {
+       "kind": "command",
+       "run": "cargo test"
+      },
+      "desc": "tests pass"
+     }
+    ],
+    "tasks": [
+     {
+      "tid": 1,
+      "intentId": 2,
+      "requirementIds": [
+       1
+      ],
+      "acceptanceIds": [
+       1
+      ],
+      "deps": []
+     }
+    ]
+   }
+  },
+  {
+   "name": "dup_req_id_rejected",
+   "past_failure": "需求 ID 重複（記錄碰撞）",
+   "expected": false,
+   "contract": {
+    "intent": {
+     "iid": 1,
+     "sources": [
+      100
+     ],
+     "statement": "goal",
+     "ambiguities": [],
+     "confirmed": true
+    },
+    "reqs": [
+     {
+      "rid": 1,
+      "statement": "do the thing",
+      "sources": [
+       100
+      ],
+      "acceptanceIds": [
+       1
+      ]
+     },
+     {
+      "rid": 1,
+      "statement": "do the thing",
+      "sources": [
+       100
+      ],
+      "acceptanceIds": [
+       1
+      ]
+     }
+    ],
+    "accs": [
+     {
+      "aid": 1,
+      "kind": {
+       "kind": "command",
+       "run": "cargo test"
+      },
+      "desc": "tests pass"
+     }
+    ],
+    "tasks": [
+     {
+      "tid": 1,
+      "intentId": 1,
+      "requirementIds": [
+       1
+      ],
+      "acceptanceIds": [
+       1
+      ],
+      "deps": []
+     }
+    ]
+   }
+  },
+  {
+   "name": "self_dep_rejected",
+   "past_failure": "任務依賴自己",
+   "expected": false,
+   "contract": {
+    "intent": {
+     "iid": 1,
+     "sources": [
+      100
+     ],
+     "statement": "goal",
+     "ambiguities": [],
+     "confirmed": true
+    },
+    "reqs": [
+     {
+      "rid": 1,
+      "statement": "do the thing",
+      "sources": [
+       100
+      ],
+      "acceptanceIds": [
+       1
+      ]
+     }
+    ],
+    "accs": [
+     {
+      "aid": 1,
+      "kind": {
+       "kind": "command",
+       "run": "cargo test"
+      },
+      "desc": "tests pass"
+     }
+    ],
+    "tasks": [
+     {
+      "tid": 1,
+      "intentId": 1,
+      "requirementIds": [
+       1
+      ],
+      "acceptanceIds": [
+       1
+      ],
+      "deps": [
+       1
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "two_cycle_rejected",
+   "past_failure": "任務依賴二環",
+   "expected": false,
+   "contract": {
+    "intent": {
+     "iid": 1,
+     "sources": [
+      100
+     ],
+     "statement": "goal",
+     "ambiguities": [],
+     "confirmed": true
+    },
+    "reqs": [
+     {
+      "rid": 1,
+      "statement": "do the thing",
+      "sources": [
+       100
+      ],
+      "acceptanceIds": [
+       1
+      ]
+     }
+    ],
+    "accs": [
+     {
+      "aid": 1,
+      "kind": {
+       "kind": "command",
+       "run": "cargo test"
+      },
+      "desc": "tests pass"
+     }
+    ],
+    "tasks": [
+     {
+      "tid": 1,
+      "intentId": 1,
+      "requirementIds": [
+       1
+      ],
+      "acceptanceIds": [
+       1
+      ],
+      "deps": [
+       2
+      ]
+     },
+     {
+      "tid": 2,
+      "intentId": 1,
+      "requirementIds": [
+       1
+      ],
+      "acceptanceIds": [
+       1
+      ],
+      "deps": [
+       1
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "three_cycle_rejected",
+   "past_failure": "任務依賴三環",
+   "expected": false,
+   "contract": {
+    "intent": {
+     "iid": 1,
+     "sources": [
+      100
+     ],
+     "statement": "goal",
+     "ambiguities": [],
+     "confirmed": true
+    },
+    "reqs": [
+     {
+      "rid": 1,
+      "statement": "do the thing",
+      "sources": [
+       100
+      ],
+      "acceptanceIds": [
+       1
+      ]
+     }
+    ],
+    "accs": [
+     {
+      "aid": 1,
+      "kind": {
+       "kind": "command",
+       "run": "cargo test"
+      },
+      "desc": "tests pass"
+     }
+    ],
+    "tasks": [
+     {
+      "tid": 1,
+      "intentId": 1,
+      "requirementIds": [
+       1
+      ],
+      "acceptanceIds": [
+       1
+      ],
+      "deps": [
+       2
+      ]
+     },
+     {
+      "tid": 2,
+      "intentId": 1,
+      "requirementIds": [
+       1
+      ],
+      "acceptanceIds": [
+       1
+      ],
+      "deps": [
+       3
+      ]
+     },
+     {
+      "tid": 3,
+      "intentId": 1,
+      "requirementIds": [
+       1
+      ],
+      "acceptanceIds": [
+       1
+      ],
+      "deps": [
+       1
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "unknown_dep_rejected",
+   "past_failure": "引用不存在的依賴",
+   "expected": false,
+   "contract": {
+    "intent": {
+     "iid": 1,
+     "sources": [
+      100
+     ],
+     "statement": "goal",
+     "ambiguities": [],
+     "confirmed": true
+    },
+    "reqs": [
+     {
+      "rid": 1,
+      "statement": "do the thing",
+      "sources": [
+       100
+      ],
+      "acceptanceIds": [
+       1
+      ]
+     }
+    ],
+    "accs": [
+     {
+      "aid": 1,
+      "kind": {
+       "kind": "command",
+       "run": "cargo test"
+      },
+      "desc": "tests pass"
+     }
+    ],
+    "tasks": [
+     {
+      "tid": 1,
+      "intentId": 1,
+      "requirementIds": [
+       1
+      ],
+      "acceptanceIds": [
+       1
+      ],
+      "deps": [
+       7
+      ]
+     }
+    ]
+   }
+  }
+ ]
+}

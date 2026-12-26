@@ -1,0 +1,1229 @@
+{
+  "schema": "work-order/v0",
+  "id": "263",
+  "title": "MVP 迷你工業級系統原型（實作）：基於既有 work-system-rust 迭代、形式化先行、掛載使用、真實任務收集數據",
+  "status": "ready",
+  "created_at": "2026-12-26",
+  "audience": "設計會話與後續實作會話（使用者確認後才入隊）",
+  "supersedes": [
+    "261",
+    "262"
+  ],
+  "sources": [
+    {
+      "kind": "said",
+      "ref": "43b6af1f"
+    },
+    {
+      "kind": "said",
+      "ref": "f5b33b99"
+    },
+    {
+      "kind": "said",
+      "ref": "4531cac7"
+    },
+    {
+      "kind": "said",
+      "ref": "30985328"
+    },
+    {
+      "kind": "said",
+      "ref": "6d1fef3f"
+    },
+    {
+      "kind": "said",
+      "ref": "fe861536"
+    },
+    {
+      "kind": "said",
+      "ref": "e432b9f1"
+    },
+    {
+      "kind": "said",
+      "ref": "14535fff"
+    },
+    {
+      "kind": "path",
+      "ref": "dev-archive/design/MVP-ARCHITECTURE.md"
+    },
+    {
+      "kind": "path",
+      "ref": "dev-archive/design/lab/corpus.jsonl"
+    },
+    {
+      "kind": "path",
+      "ref": "dev-archive/design/lean/WorkKernel/IntentContract.lean"
+    },
+    {
+      "kind": "path",
+      "ref": "dev-archive/design/intent-contract/"
+    },
+    {
+      "kind": "path",
+      "ref": "dev-archive/research/236-performance-audit.md"
+    },
+    {
+      "kind": "path",
+      "ref": "dev-archive/design/FAILURE-REVIEW.md"
+    },
+    {
+      "kind": "path",
+      "ref": "dev-archive/design/failure-register.json"
+    },
+    {
+      "kind": "path",
+      "ref": "dev-archive/design/WORK-ORDER-PHILOSOPHY.md"
+    },
+    {
+      "kind": "path",
+      "ref": "dev-archive/research/232-work-mode-failure-audit.md"
+    },
+    {
+      "kind": "path",
+      "ref": "dev-archive/research/235-formal-coverage-audit.md"
+    },
+    {
+      "kind": "path",
+      "ref": "dev-archive/research/236-performance-audit.md"
+    },
+    {
+      "kind": "path",
+      "ref": "dev-archive/research/237-multimachine-security-gap.md"
+    },
+    {
+      "kind": "path",
+      "ref": "dev-archive/research/239-core-value-prior-art.md"
+    },
+    {
+      "kind": "path",
+      "ref": "dev-archive/research/243-loss-evidence-audit.md"
+    },
+    {
+      "kind": "path",
+      "ref": "dev-archive/research/246-experience-simulation-testing.md"
+    },
+    {
+      "kind": "path",
+      "ref": "dev-archive/research/247-cp-lab-ts-effect-rust-lineage.md"
+    },
+    {
+      "kind": "path",
+      "ref": "dev-archive/research/257-baseline-probe.md"
+    },
+    {
+      "kind": "path",
+      "ref": "dev-archive/design/intent-contract/REPORT.md"
+    },
+    {
+      "kind": "path",
+      "ref": "dev-archive/design/mvp-reuse-matrix.json"
+    },
+    {
+      "kind": "path",
+      "ref": "dev-archive/design/mvp-source-matrix.json"
+    },
+    {
+      "kind": "path",
+      "ref": "dev-archive/design/mvp-source-snapshot.jsonl"
+    },
+    {
+      "kind": "path",
+      "ref": "dev-archive/orders/plan/265-corpus-clearance.json"
+    },
+    {
+      "kind": "said",
+      "ref": "d4430daa"
+    },
+    {
+      "kind": "said",
+      "ref": "70f6ce2e"
+    },
+    {
+      "kind": "said",
+      "ref": "6af73eb4"
+    },
+    {
+      "kind": "said",
+      "ref": "5063e984"
+    },
+    {
+      "kind": "said",
+      "ref": "bdfc645c"
+    },
+    {
+      "kind": "said",
+      "ref": "7143141a"
+    },
+    {
+      "kind": "said",
+      "ref": "28921a54"
+    },
+    {
+      "kind": "said",
+      "ref": "5a9fa54e"
+    },
+    {
+      "kind": "said",
+      "ref": "12140ece"
+    },
+    {
+      "kind": "said",
+      "ref": "a5fd71e1"
+    },
+    {
+      "kind": "said",
+      "ref": "8f1d981f"
+    },
+    {
+      "kind": "said",
+      "ref": "a6118591"
+    },
+    {
+      "kind": "said",
+      "ref": "c765f1a3"
+    },
+    {
+      "kind": "said",
+      "ref": "f6f6859a"
+    },
+    {
+      "kind": "said",
+      "ref": "cac32b86"
+    },
+    {
+      "kind": "said",
+      "ref": "66fd167c"
+    },
+    {
+      "kind": "said",
+      "ref": "4bc679fc"
+    }
+  ],
+  "why": "262 被打回：它只是獨立的示範 crate，沒有從原話/記憶導出來源、沒有明列限度（G/TCB/不做）、沒有接進 work-system-rust、沒有真的被使用，報告也不足以逐條重跑。使用者 2026-12-26 進一步定調：MVP 不是純內核，而是內核蘊含多個種子的迷你工業級系統原型；基於現有 Rust 系統迭代；先有系統架構圖；掛載使用後另排真實任務收集數據確認效果；形式化先寫；性能閘門、正確任務、錯誤任務、預期效果（必須達成／不得做到）、Rust 測試與型別都要在定好的基線下具備。 另已完整翻查過去失敗案例（failure-register.json 64 條、FAILURE-REVIEW.md）：262 是 13 個歷史失敗模式的縮小重演；263 已把每條 in-scope 失效映射到 controls/gates，partial/deferred 明列 known_gaps（不宣稱已修），工單哲學本身亦規格化為 MVP 型別與閘門（WORK-ORDER-PHILOSOPHY.md）。",
+  "goal": "在既有 work-system-rust 上迭代出一個有界、已掛載、真的被使用的 MVP 系統原型：原話/記憶→意圖工程確認→封閉契約（含來源）→Lean 規格先寫的 check→work_plan 綁契約→work_take 工作根→runner 執行 acceptance 產證據→verdict 只依證據判定→work_accept/work_archive 只認 verdict（settle 不得繞過）→用同一路徑跑 5 張真實任務並收集數據確認效果→全部由 Rust 原生 cargo test 基線閘門（形式、型別、正例、負例、效果、性能、報告可重跑）與只升不降的棘輪守住。 工單哲學（來源、限度內完美、形式化先行、證據、獨立驗證、反縮水、棘輪、真實使用回饋）同時是 MVP 要造的規格化型別與閘門；263 自身必須由新 Rust 工單驗證器驗過。",
+  "non_goals": [
+    "microVM / eBPF / Reel 正式協定 / oikos / utree 接入",
+    "多機 / 網路 / UI / ADE",
+    "調度最佳化 / embedding / 常駐意圖 agent 全貌",
+    "形式化全覆蓋（只覆蓋本 MVP 的保證集 G）",
+    "以 markdown、外部 .py 腳本當任務真相或正式驗收閘門",
+    "以合成測試冒充真實任務使用資料"
+  ],
+  "constraints": [
+    "基於既有 work-system-rust 迭代，不重寫；262 的 Lean/Rust 作為種子吸收進主 crate，單一二進位、單一板面/journal、單一 cargo test 閘門",
+    "允許修改生產 src/（engine、mcp、model、fold、orderdef、journal 等）以掛載閘門；既有狀態機不變量與既有測試不得退化",
+    "形式化先行：先寫 Lean 規格與定理（lake build 成功、0 sorry、定理數棘輪），Rust 再以 conformance vectors 對接",
+    "Rust 型別封閉：serde deny_unknown_fields、#![forbid(unsafe_code)]、失敗一律結構化診斷碼",
+    "來源可追溯：工單、契約、每條 requirement/acceptance 都帶 said sid8／cid／已確認意圖與推導；缺來源拒絕",
+    "限度內完美：保證集 G 每條對應 Lean 定理／Rust 測試／可執行閘門；TCB 與不做明列，範圍外不宣稱",
+    "閘門必須是 Rust 原生 cargo test（含 Lean build 檢查）；不靠外部 .py 腳本",
+    "基線只升不降（棘輪）：定理數、測試數、負例數、性能基線不得降低；失敗案例全部變成強制負例",
+    "同一 wave 可並行（不同 lane／session），不得跨 wave 搶跑；所有驗收需附實際命令與輸出",
+    "避免計時等待式測試；時序斷言不得因機器負載 flake（不得重演 262 的 background_grandchild 5.24s 假失敗）",
+    "反靜默縮水：R/G/A、baselines、non_goals、TCB 由 263-lock.json 雜湊鎖定；任何降級成非目標／TCB／v2、刪弱驗收或調鬆門檻都需使用者確認的 amendment；做不到就 blocked 回報，不得偷改範圍",
+    "失敗清冊強制回寫：failure-register.json 每條 in-scope 失效都映射 controls＋具名測試；partial/deferred 必寫理由進 known_gaps，不得靜默假裝已修",
+    "工單哲學制式化：work-order/v0 全部欄位為封閉 Rust 型別（sources/guarantees/tcb/non_goals/known_gaps/tasks/waves/acceptance/evidence/baseline/report/lock/failure_register）；263 自身用新驗證器通過，缺欄／未知欄／placeholder 驗收拒絕",
+    "單一真相：新契約摘要／來源／證據／判定／獨立驗證寫進 append-only journal，重開重放一致；checkpoint 只是快取；不得新增 side-channel 真相或把投影當真相",
+    "禁止空洞驗收與舊繞過：placeholder 命令（空/空白、true、:、exit 0、test -s/存在性、自寫檔 grep、純 echo）與 manual-only 不得當 required acceptance；舊 condition/waiver/feedback_refs/舊 prove path/plugin 不得替代 verdict；引擎是唯一權威",
+    "等價保留與測試的測試：262 基線（47 定理/vectors/13 靜態+10 runtime/order validator/gate tests）與既有 Rust 測試不得減少；新閘門附正負 fixture＋mutation anchor；禁止 #[ignore]、靜默 skip、|| true；先查官方文件與版本並記來源；性能先量測後定基線；時序斷言不得負載敏感",
+    "先抄現成／重用優先：實作前先看 mvp-reuse-matrix.json；重用既有 prove.rs 執行/逾時/Landlock、journal/fold/store/auth、mcp.rs/rmcp、262 種子與 47 定理/vectors/scenarios、MinimalCore/Ratchet Lean 模式、既有測試 harness、既有 Cargo 依賴、bench1000/perflong、corpus 工具；不得重造平行 runner/store/schema/hash/MCP；不能用要寫理由",
+    "原話不得靜默失憶：以 mvp-source-snapshot.jsonl（1,257 則）與 mvp-source-matrix.json 對帳；每個 R/G 必須有真實存在的 said 來源；未分類 781／vault 缺 736／ghost 1,972 明確列帳，不得宣稱已清償；清償工單 265 追蹤"
+  ],
+  "data_inputs": [
+    "dev-archive/design/MVP-ARCHITECTURE.md（系統架構圖、種子、掛載點、基線草案）",
+    "dev-archive/design/lab/corpus.jsonl（1,212 則原話）",
+    "src/ 既有引擎、MCP、journal、prove、orderdef、intent 等模組",
+    "dev-archive/design/lean/WorkKernel/IntentContract.lean（47 定理基線）",
+    "dev-archive/design/intent-contract/（262 種子：check／runner／verdict／order validator／測試向量）",
+    "dev-archive/research/236-performance-audit.md（效能基線與熱點）",
+    "dev-archive/design/FAILURE-REVIEW.md（過去失敗案例與舊 Rust 系統失敗點總回顧）",
+    "dev-archive/design/failure-register.json（64 條機器可讀失敗清冊：controls/gates/deferred_reason）",
+    "dev-archive/design/WORK-ORDER-PHILOSOPHY.md（工單哲學與欄位↔型別對照）",
+    "dev-archive/design/mvp-reuse-matrix.json（先抄現成／重用優先矩陣：RE-01..RE-12、REJ-01..05）",
+    "dev-archive/design/mvp-source-matrix.json（22 條 R 對 1,257 原話快照的來源矩陣；87 則引用、未清償數字列帳）",
+    "dev-archive/design/mvp-source-snapshot.jsonl（1,257 則 root 原話快照，13 sessions，至 2026-12-26T14:21Z）"
+  ],
+  "architecture": {
+    "positioning": "迷你工業級系統原型：內核含六個種子 A–F，分散在既有 work-system-rust 內，不是純內核、不是重寫",
+    "doc": "dev-archive/design/MVP-ARCHITECTURE.md",
+    "seeds": [
+      {
+        "id": "A",
+        "name": "來源與意圖",
+        "parts": "SourceRef(said/cid/path/url)、Intent(confirmed)、Derivation、歧義閘門"
+      },
+      {
+        "id": "B",
+        "name": "契約與工單",
+        "parts": "work-order/v0、IntentContract 封閉 schema、RawContract→CheckedContract、ValidatedOrder"
+      },
+      {
+        "id": "C",
+        "name": "形式規格",
+        "parts": "Lean WorkKernel 規格與定理、conformance vectors、形式閘門"
+      },
+      {
+        "id": "D",
+        "name": "執行與證據",
+        "parts": "AcceptanceRunner、EvidenceBundle(run/exit/stdout/sha256/timeout)"
+      },
+      {
+        "id": "E",
+        "name": "判定與棘輪",
+        "parts": "VerdictOutcome、RejectionCode、Baseline/Ratchet"
+      },
+      {
+        "id": "F",
+        "name": "掛載與資料回收",
+        "parts": "engine/MCP 掛載點、dogfood 真實任務資料、效果報告"
+      }
+    ],
+    "mount_points": [
+      {
+        "tool": "work_plan",
+        "behavior": "契約先過 check、來源可追溯才建段；綁 contract digest 進 journal"
+      },
+      {
+        "tool": "work_take",
+        "behavior": "沿用既有 workspace 參數作為 runner cwd"
+      },
+      {
+        "tool": "work_prove / work_done",
+        "behavior": "runner 跑 required command acceptance；產 EvidenceBundle 並記入 journal；verdict REJECT 不得交件"
+      },
+      {
+        "tool": "work_accept",
+        "behavior": "非作者＋verdict ACCEPT＋證據 digest 相符才可驗收"
+      },
+      {
+        "tool": "work_settle",
+        "behavior": "不得繞過：一律走同一 check/runner/verdict 閘門"
+      },
+      {
+        "tool": "work_archive",
+        "behavior": "需已驗收且 verdict 紀錄存在；重播一致"
+      }
+    ]
+  },
+  "requirements": [
+    {
+      "id": "R1",
+      "text": "基於既有 work-system-rust 迭代，不重寫；262 種子吸收進主 crate；允許改生產 src/ 以掛載閘門。"
+    },
+    {
+      "id": "R2",
+      "text": "先有系統架構圖（六個種子 A–F＋既有引擎基底＋基線閘門＋真實任務資料迴圈），作為工單與驗收依據。"
+    },
+    {
+      "id": "R3",
+      "text": "來源可追溯：工單、契約、每條 requirement/acceptance 帶 sources（said sid8／記憶 cid／已確認意圖）與推導；缺來源即拒。"
+    },
+    {
+      "id": "R4",
+      "text": "限度內完美：工單明列保證集 G、假設/TCB、不做；G 每條對應 Lean 定理或 Rust 測試或可執行閘門，反例必拒。"
+    },
+    {
+      "id": "R5",
+      "text": "形式化先行：先寫 Lean check/runner/verdict/掛載閘門/棘輪規格與 soundness 定理（lake build 過、無 sorry、定理數棘輪），Rust 以 conformance vectors 對接。"
+    },
+    {
+      "id": "R6",
+      "text": "型別基線：封閉型別（deny_unknown_fields）與 #![forbid(unsafe_code)]；SourceRef、Intent、Requirement、Acceptance、Task、RawContract→CheckedContract、OrderSpec/ValidatedOrder、EvidenceEntry/EvidenceBundle、VerdictOutcome、RejectionCode、Baseline/Ratchet、DogfoodRecord 全部具備。"
+    },
+    {
+      "id": "R7",
+      "text": "執行與證據：runner 在 stage workspace 執行 required command acceptance，記錄 run/exit/stdout/sha256/timeout；verdict 只在每條 required acceptance 恰有一份良證據時 ACCEPT；缺證據、竄改、部分通過、manual-only、exit≠0、未知 aid 全拒。"
+    },
+    {
+      "id": "R8",
+      "text": "掛載（同一工單內）：work_plan 必驗契約 check；work_prove/work_done 走 runner+verdict；work_accept 只認 verdict 且非自驗；work_settle 不得繞過；work_archive 需已驗收；journal 可重放。"
+    },
+    {
+      "id": "R9",
+      "text": "正確任務測試（正例）：合法契約、正常流程、證據 hash 重算、重放一致、拒絕後修正重試成功。"
+    },
+    {
+      "id": "R10",
+      "text": "錯誤任務測試（負例）：262 靜態 13 案＋執行期 10 案，加掛載路徑事故（無契約開單、未確認、缺來源、歧義、自我驗收、跳過 check/verdict、settle 繞過、未驗收歸檔、重複／循環／未知引用）全部必須拒且附結構化拒因。"
+    },
+    {
+      "id": "R11",
+      "text": "預期效果測試：明列必須達成（ACCEPT 後合法前進、效果只經驗收釋放、archive 可重播）與不得做到（拒絕零狀態副作用、未驗收不得 hand-in/accept/archive、不得自驗、不得繞過、不得降低基線、不得以自述當證據）。"
+    },
+    {
+      "id": "R12",
+      "text": "性能閘門與基線：量測並釘死 check/verdict/runner/完整掛載流程與既有 perflong/bench1000 基線；超標即失敗；只允許變好。"
+    },
+    {
+      "id": "R13",
+      "text": "真實任務使用與資料收集：掛載使用後，安排 5 張真實任務走完整掛載路徑完成，至少 1 張是真實 reject→rework；收集 JSONL 資料並產出效果確認報告，每條 claim 可重跑。"
+    },
+    {
+      "id": "R14",
+      "text": "報告可證明可重跑、總閘門為 Rust 原生 cargo test（含 Lean build/定理數/無 sorry、no unsafe、vectors、正負例、效果、性能、order validator）；棘輪只升不降。"
+    },
+    {
+      "id": "R15",
+      "text": "反靜默縮水（實作端）：R1–R20 與 G1–G16 每一條都具名映射到 task／acceptance／實際測試並受凍結鎖保護；關鍵守衛突變必須被測試殺死；報告只收原始證據；缺少、降級或刪除任一項即失敗。獨立驗證另立 264 工單（非 T1–T11 實作者）執行，不在本單。"
+    },
+    {
+      "id": "R16",
+      "text": "失敗清冊回寫（實作端）：failure-register.json 每條 in-scope 失效都對應 controls/gates/具名測試或明列 known_gaps；partial/deferred 必寫 deferred_reason；實作測試覆蓋本單 in-scope 項目，獨立 mvp_failure_matrix 對帳在 264。"
+    },
+    {
+      "id": "R17",
+      "text": "工單哲學制式化：work-order/v0 欄位與語意成為封閉 Rust 型別與閘門（sources/bounded goal/G/TCB/non_goals/known_gaps/tasks/waves/acceptance/evidence/verdict/lock/failure_register/report/dogfood/ratchet）；263 自身由新 Rust 驗證器通過；缺欄、未知欄、placeholder 拒絕。"
+    },
+    {
+      "id": "R18",
+      "text": "單一真相與來源可解析：契約/來源/證據/判定/驗證紀錄進 append-only journal，重開與重放一致，checkpoint 僅快取；來源 said/cid 必須解析到真實 corpus/已確認紀錄（ghost/空映射拒）；不得新增 side-channel 真相或派生視圖升格。"
+    },
+    {
+      "id": "R19",
+      "text": "禁空洞驗收與舊繞過：placeholder acceptance（空/空白、true、:、exit 0、test -s/存在性、自寫檔 grep、純 echo）與 manual-only 不得過；legacy condition/waiver/feedback_refs/舊 prove path/plugin 不得替代 verdict；contract-bound 段在 plan/prove/done/accept/settle/archive 全經同一閘門，引擎唯一權威。"
+    },
+    {
+      "id": "R20",
+      "text": "等價保留與測試的測試：262 基線與既有 Rust 測試全部保留不減；新閘門有正負 fixture＋mutation anchor；不得 #[ignore]/靜默 skip/|| true；先查官方文件與版本記來源；性能先量測後定門檻；時序斷言不得負載敏感；新模組不得孤兒（production 呼叫點＋測試）。"
+    },
+    {
+      "id": "R21",
+      "text": "先抄現成／重用優先：每個新機制先對照 mvp-reuse-matrix.json 的既有程式/Lean/測試/套件/標準；能重用就重用（prove.rs 執行沙箱、journal/fold/auth/mcp.rs、262 種子與 47 定理、MinimalCore/Ratchet、既有 Cargo 依賴、bench/perflong、MCP harness、sid8/corpus 工具）；不能用要寫理由；不得重造平行 runner/store/schema/hash/MCP。"
+    },
+    {
+      "id": "R22",
+      "text": "原話不得靜默失憶：以 mvp-source-snapshot.jsonl（1,257 則）、mvp-source-matrix.json（R1–R22→87 真實 said）與 corpus-clearance.jsonl（全 1,257 逐則 disposition：1093 mapped／164 none+reason）對帳；live checkpoint/vault 差異（781 未分類／736 vault 缺／1,972 ghost／45 corpus 缺）列 gaps 不得宣稱已同步；265 設計層清償完成，live 投影同步另單。"
+    }
+  ],
+  "guarantees": [
+    {
+      "id": "G1",
+      "text": "契約合法性：check 通過 ⇔ 來源存在且可追溯、意圖已確認、無歧義、需求有可執行 acceptance、unique ids、引用存在、依賴無環（Lean 定理＋Rust conformance）。"
+    },
+    {
+      "id": "G2",
+      "text": "verdict soundness：ACCEPT ⇒ 每條 required command acceptance 恰有一份良證據（run/exit/hash 相符）；缺/改/部分/manual-only/未知 aid ⇒ REJECT（Lean 定理＋Rust 測試）。"
+    },
+    {
+      "id": "G3",
+      "text": "掛載不可繞過：plan 未過 check 不建段；prove/done/accept/settle/archive 未經 verdict ACCEPT 不能授接受；self-accept 永遠拒絕。"
+    },
+    {
+      "id": "G4",
+      "text": "拒絕零副作用：任何被拒命令不改板面、不發效果、不污染 journal 可重放狀態。"
+    },
+    {
+      "id": "G5",
+      "text": "真實使用：5 張真實任務經掛載路徑完成並留下資料（至少 1 張真實 reject→rework），效果確認報告 claim→evidence→command 可重跑。"
+    },
+    {
+      "id": "G6",
+      "text": "負例全拒：R10 清單全部有負例測試且通過，探針 0 false accept。"
+    },
+    {
+      "id": "G7",
+      "text": "效果基線：R11 的必須達成／不得做到全部有測試；棘輪基線只升不降。"
+    },
+    {
+      "id": "G8",
+      "text": "型別基線：封閉 schema／deny_unknown_fields／forbid unsafe；未知欄位與未知 kind 拒絕。"
+    },
+    {
+      "id": "G9",
+      "text": "性能基線：T9 量測值在 §baselines.performance 門檻內，之後回歸即失敗。"
+    },
+    {
+      "id": "G10",
+      "text": "總閘門：cargo test --locked、clippy -D warnings、fmt 全綠，且不依賴外部 .py 腳本當閘門。"
+    },
+    {
+      "id": "G11",
+      "text": "反靜默縮水（實作端）：凍結清單（R/G/A/baseline）有 lock hash；需求→任務→驗收→測試對帳齊全；關鍵守衛變異必被測試殺死；報告缺項或弱化驗收即失敗；獨立重跑另在 264 工單。"
+    },
+    {
+      "id": "G12",
+      "text": "失敗清冊守門：failure-register 每條 entry 有合法映射；264 的 mvp_failure_matrix 對照凍結清單與 cargo test -- --list；in-scope 失效全有具名測試，deferred 明列不冒充修復。"
+    },
+    {
+      "id": "G13",
+      "text": "工單哲學型別化：診斷式/封閉 work-order 型別拒絕未知欄、缺欄、placeholder acceptance；263 自身通過新 Rust 工單驗證器；R/G/T/A 欄位與實際測試對帳。"
+    },
+    {
+      "id": "G14",
+      "text": "單一真相可重建：新契約/來源/證據/判定/獨立驗證全部由 journal 重放得到；重開後一致；來源解析失敗或 ghost 拒；不得只存 checkpoint 或 sidecar。"
+    },
+    {
+      "id": "G15",
+      "text": "空洞驗收與舊繞過全拒：placeholder/manual-only/legacy condition/waiver/feedback_refs/舊 prove 路徑/plugin 均不能替代 verdict；拒絕零狀態副作用。"
+    },
+    {
+      "id": "G16",
+      "text": "等價保留＋測試的測試：262 基線與既有測試零減少；關鍵守衛突變必被殺；無 ignore/skip/|| true；官方文件來源與性能量測先於宣稱；新模組無孤兒。"
+    },
+    {
+      "id": "G17",
+      "text": "先抄現成基線：mvp-reuse-matrix 全部 RE-* 有實際重用證據（無平行 runner/store/schema/hash/MCP），REJ-* 不偷用作閘門；mvp_reuse 測試通過。"
+    },
+    {
+      "id": "G18",
+      "text": "原話來源基線：mvp-source-matrix 22 條 R 全有真實 said 且存在於 snapshot；corpus-clearance 1,257 則全部有 disposition（mapped 或 none+理由）；未同步數字明列 gaps；mvp_source_matrix＋corpus_clearance 測試通過；無 ghost 假來源、不冒充 live 已清償。"
+    }
+  ],
+  "baselines": {
+    "formal": {
+      "authority": "dev-archive/design/lean/WorkKernel/（IntentContract 47 定理既有＋MvpGate 新定理）",
+      "must": [
+        "lake build exit 0",
+        "0 sorry（含 sorryAx）",
+        "定理數棘輪 ≥ 47＋MvpGate 新定理且在 mvp-baseline.json 記錄",
+        "關鍵定理名：plan_requires_checked_contract、accept_requires_verdict_accept、reject_leaves_state_unchanged、self_accept_blocked、settle_no_bypass、ratchet_monotonic",
+        "移除關鍵守衛的變異必使 Lean build 失敗",
+        "Rust 以同一批 conformance vectors 對接"
+      ],
+      "gate": "cargo test --test formal_gate"
+    },
+    "types": {
+      "must": [
+        "serde deny_unknown_fields 封閉 schema",
+        "#![forbid(unsafe_code)]",
+        "SourceRef、Intent、Requirement、Acceptance、Task、RawContract、CheckedContract、OrderSpec、ValidatedOrder、EvidenceEntry、EvidenceBundle、VerdictOutcome、RejectionCode、Baseline、Ratchet、DogfoodRecord"
+      ],
+      "gate": "cargo test --test contract_types"
+    },
+    "performance": {
+      "environment": "同一主機、cargo test debug 環境；每項取中位數或 p99，避免單次負載 flake；初測後寫入 dev-archive/design/mvp-perf-baseline.json，之後只允許持平或變好",
+      "thresholds": [
+        {
+          "metric": "check_p99_20tasks_20accs",
+          "max": "5ms"
+        },
+        {
+          "metric": "verdict_p99_20required",
+          "max": "5ms"
+        },
+        {
+          "metric": "runner_true_overhead_median",
+          "max": "200ms"
+        },
+        {
+          "metric": "full_mounted_flow_plan_take_prove_accept_archive_median",
+          "max": "2000ms"
+        },
+        {
+          "metric": "perflong_handinUs",
+          "max": "50000"
+        },
+        {
+          "metric": "perflong_chainPlanMs",
+          "max": "5000"
+        },
+        {
+          "metric": "perflong_boardFirstUs",
+          "max": "50000"
+        },
+        {
+          "metric": "bench1000_tier2_ms",
+          "max": "1000"
+        }
+      ],
+      "gate": "cargo test --test mvp_perf"
+    },
+    "ratchet": {
+      "file": "dev-archive/design/mvp-baseline.json",
+      "rule": "定理數、conformance 向量數、正例／負例／效果測試數只升不降；性能不得超過 mvp-perf-baseline.json；降低即失敗"
+    },
+    "work_order_philosophy": {
+      "file": "dev-archive/design/WORK-ORDER-PHILOSOPHY.md",
+      "rule": "work-order/v0 封閉型別含 sources/why/goal/guarantees/tcb/non_goals/known_gaps/constraints/tasks/waves/lanes/acceptance/evidence/baseline/lock/report/dogfood；263 自身由 Rust 驗證器通過；缺欄/未知欄/placeholder reject",
+      "gate": "cargo test --test contract_types && cargo test --test mvp_final_gate"
+    }
+  },
+  "real_task_plan": {
+    "when": "掛載完成且基本使用走通後（T10）",
+    "count": 5,
+    "criteria": [
+      "真實 repo 待辦／使用者確認過的原話需求，不是為測試捏造的假任務",
+      "至少涵蓋 2 種以上工作類型（例：修 bug／補測試／小工具改進／形式規格補強）",
+      "每張有可追溯來源（said sid8 或確認過的意圖節點）與可執行 acceptance，不接受只 grep 自己寫的檔案",
+      "走完整掛載路徑：work_plan 綁契約→work_take 工作根→實作→work_prove/work_done→verdict→work_accept→work_archive",
+      "使用獨立 dogfood engine/board 目錄（不污染正式板面），工作區與任務是真的",
+      "至少 1 張真實經歷 reject（缺證據／exit≠0／條件未達）→修正→重跑 ACCEPT"
+    ],
+    "data_fields": [
+      "task_id",
+      "sources",
+      "contract_digest",
+      "attempts",
+      "verdicts",
+      "rejection_codes",
+      "acceptance_runs",
+      "exit_code",
+      "stdout_sha256",
+      "duration_ms",
+      "wall_time_ms",
+      "mcp_call_count",
+      "friction",
+      "human_confirmation"
+    ],
+    "effect_checks": [
+      "5/5 真實任務最終 ACCEPT 並歸檔；至少 1/5 有真實 reject→rework 紀錄",
+      "負向探針全拒，0 false accept",
+      "拒絕時零板面狀態變更與零效果外洩",
+      "量測開銷在性能基線內；摩擦清單回寫成下一版閘門或修正"
+    ]
+  },
+  "deliverables": [
+    {
+      "id": "D-lean",
+      "path": "dev-archive/design/lean/WorkKernel/MvpGate.lean",
+      "kind": "file",
+      "description": "Lean 新增形式規格：掛載閘門、不繞過、零副作用、自驗拒絕、棘輪單調與 soundness 定理"
+    },
+    {
+      "id": "D-formal",
+      "path": "tests/formal_gate.rs",
+      "kind": "file",
+      "description": "Rust 原生形式閘門：lake build、無 sorry、定理數棘輪、關鍵定理名、變異"
+    },
+    {
+      "id": "D-contract",
+      "path": "src/contract/",
+      "kind": "dir",
+      "description": "吸收 262 種子進主 crate：封閉型別、來源、order/contract 驗證、runner、verdict"
+    },
+    {
+      "id": "D-test-types",
+      "path": "tests/contract_types.rs",
+      "kind": "file",
+      "description": "型別／schema 基線測試（封閉 schema、未知欄位拒絕、來源必填、forbid unsafe）"
+    },
+    {
+      "id": "D-test-core",
+      "path": "tests/contract_core.rs",
+      "kind": "file",
+      "description": "check/runner/verdict Rust 鏡像 conformance、證據 hash 重算、超時與非 UTF-8、flaky 修正"
+    },
+    {
+      "id": "D-mount",
+      "path": "src/engine/",
+      "kind": "dir",
+      "description": "引擎掛載：journal/fold 記錄契約摘要與證據/判定；plan check、prove runner+verdict、accept 只認 verdict、settle 不繞過"
+    },
+    {
+      "id": "D-test-engine",
+      "path": "tests/mvp_engine_gate.rs",
+      "kind": "file",
+      "description": "引擎掛載閘門測試：契約綁定、證據記錄、accept/settle/archive 拒絕繞過、重播一致"
+    },
+    {
+      "id": "D-mcp",
+      "path": "src/mcp.rs",
+      "kind": "file",
+      "description": "MCP 工具面掛載：work_plan 收契約、work_prove/work_done/work_accept/work_settle/work_archive 走 verdict"
+    },
+    {
+      "id": "D-test-mcp",
+      "path": "tests/mvp_mcp.rs",
+      "kind": "file",
+      "description": "MCP 路徑整合測試：實際 stdio 工具走完整掛載流程"
+    },
+    {
+      "id": "D-test-correct",
+      "path": "tests/mvp_correct.rs",
+      "kind": "file",
+      "description": "正確任務測試（正例）：合法契約與正常流程成功、證據／重放／重試"
+    },
+    {
+      "id": "D-test-negative",
+      "path": "tests/mvp_negative.rs",
+      "kind": "file",
+      "description": "錯誤任務測試（負例）：262 靜態/執行期＋掛載繞過事故全部拒且附拒因"
+    },
+    {
+      "id": "D-test-effect",
+      "path": "tests/mvp_effect.rs",
+      "kind": "file",
+      "description": "預期效果測試：必須達成／不得做到（零副作用、未驗收不得前進、不自驗、不降基線）"
+    },
+    {
+      "id": "D-perf",
+      "path": "tests/mvp_perf.rs",
+      "kind": "file",
+      "description": "性能閘門：check/verdict/runner/完整流程/perflong/bench1000 基線與回歸"
+    },
+    {
+      "id": "D-perf-base",
+      "path": "dev-archive/design/mvp-perf-baseline.json",
+      "kind": "file",
+      "description": "性能基線實測資料（環境、指標、門檻、雜湊）"
+    },
+    {
+      "id": "D-test-dogfood",
+      "path": "tests/mvp_dogfood.rs",
+      "kind": "file",
+      "description": "真實任務資料驗證：JSONL schema、雜湊重算、5 張任務與 reject→rework 紀錄、報告對帳"
+    },
+    {
+      "id": "D-dogfood-data",
+      "path": "dev-archive/design/mvp-dogfood-data.jsonl",
+      "kind": "file",
+      "description": "5 張真實任務經掛載路徑的執行資料（來源、契約、attempts、verdict、拒因、hash、時間）"
+    },
+    {
+      "id": "D-dogfood-report",
+      "path": "dev-archive/design/mvp-dogfood-report.md",
+      "kind": "report",
+      "description": "真實任務使用與效果確認報告：claim→command/輸出/hash/重跑方式、摩擦清單"
+    },
+    {
+      "id": "D-baseline",
+      "path": "dev-archive/design/mvp-baseline.json",
+      "kind": "file",
+      "description": "總棘輪基線：定理數、向量數、正／負／效果測試數、性能基線"
+    },
+    {
+      "id": "D-test-final",
+      "path": "tests/mvp_final_gate.rs",
+      "kind": "file",
+      "description": "最終閘門測試：基線單調、掛載完整性、無外部 .py 閘門、報告可重跑結構"
+    },
+    {
+      "id": "D-report",
+      "path": "dev-archive/design/mvp-report.md",
+      "kind": "report",
+      "description": "MVP 完成報告：claim→evidence 表、重跑命令、TCB/不做、遺留與下一步"
+    }
+  ],
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "形式化先行：Lean MvpGate 規格與形式閘門",
+      "status": "done",
+      "wave": 0,
+      "lane": "formal",
+      "priority": 0,
+      "depends_on": [],
+      "does": "先寫 Lean 規格（MvpGate.lean）：掛載閘門（plan 需 checked contract、accept 需 verdict ACCEPT、self-accept 拒絕、settle 不繞過、archive 需已驗收、拒絕零狀態副作用）與棘輪單調；補 soundness 定理與正反例；無 sorry；lake build 成功。新增 Rust 原生 tests/formal_gate.rs：lake build、無 sorry、定理數棘輪（≥ 原 47＋新定理）、關鍵定理名、移除守衛變異必 build 失敗。 先將使用者確認的 R/G/A/baselines/non_goals/TCB 寫入 263-lock.json（內容 SHA-256 凍結；後續任何變更需 amendment）。 以 failure-register.json 逐條判定哪些失效需在 MvpGate Lean 規格化（G/不變量），並在 TS sources 對帳。 重用 RE-06：MvpGate.lean import 既有 WorkKernel.IntentContract（47 定理），沿用 MinimalCore 32 定理狀態不變量與 Ratchet 半格概念；不得重寫/刪除既有定理。",
+      "deliverable_ids": [
+        "D-lean",
+        "D-formal"
+      ],
+      "acceptance_ids": [
+        "A1"
+      ]
+    },
+    {
+      "id": "T2",
+      "title": "吸收 262 種子進主 crate 並釘死型別／schema／來源基線",
+      "status": "done",
+      "wave": 1,
+      "lane": "core",
+      "priority": 0,
+      "depends_on": [
+        "T1"
+      ],
+      "does": "把 262 的 check/runner/verdict/order validator 與向量移入主 crate src/contract/（不保留獨立小工具）；定義封閉型別：SourceRef、Intent、Requirement、Acceptance、Task、RawContract→CheckedContract、OrderSpec/ValidatedOrder、EvidenceEntry/EvidenceBundle、VerdictOutcome、RejectionCode、Baseline/Ratchet、DogfoodRecord；來源必填可追溯（said sid8／cid／已確認意圖＋推導）並 fail-closed；deny_unknown_fields、#![forbid(unsafe_code)]；tests/contract_types.rs 覆蓋型別／schema 正負例。 工單哲學制式化：把 work-order/v0（sources/why/goal/guarantees/tcb/non_goals/known_gaps/constraints/deliverables/tasks/waves/lanes/acceptance/execution_plan/baselines/failure_register/report）做成封閉 Rust 型別＋嚴格驗證器，驗 263 自身通過；拒未知欄/缺欄/placeholder acceptance；實作 source resolver 指向真實 corpus/ledger，ghost 來源拒。 重用 RE-05/07/10/12：延伸既有 order.schema.json 與吸收 262 order.rs/lib.rs，不另造語言；source resolver 讀 mvp-source-snapshot.jsonl/mvp-source-matrix.json；依賴沿用既有 Cargo 清單（必要 dev-dep 僅 proptest）。",
+      "deliverable_ids": [
+        "D-contract",
+        "D-test-types"
+      ],
+      "acceptance_ids": [
+        "A2"
+      ]
+    },
+    {
+      "id": "T3",
+      "title": "Runner／Evidence／Verdict 鏡像、conformance、證據與 flaky 修正",
+      "status": "done",
+      "wave": 2,
+      "lane": "core",
+      "priority": 0,
+      "depends_on": [
+        "T2"
+      ],
+      "requires": "Lean 規格（T1）先於 Rust；不得先寫 Rust 再補形式化",
+      "does": "Rust 鏡像 Lean check/runner/verdict；runner 在指定 workspace 執行 required command acceptance，記 run/exit/stdout/sha256/timeout，證據原子寫入；verdict 結構化拒因（缺證據、竄改、部分通過、manual-only、exit≠0、未知 aid、schema 不符）；conformance vectors 與 Lean 對接（含 MvpGate 新向量）；非 UTF-8 可重驗；修正 262 的 background grandchild 時序 flake（不靠負載敏感 elapsed 斷言）。tests/contract_core.rs。 placeholder acceptance（空/空白/true/:/exit 0/test -s/自寫檔 grep/echo）在 check/contract 驗證中拒絕，加 conformance vectors 與負例；來源 resolver/證據 hash/重放一致測試。 重用 RE-01/08/11：契約 runner 共用 prove.rs 的執行/逾時/Landlock/stdout 捕獲 helper；沿用 intent-contract/evidence-v0 schema、262 runner/verdict/vectors/scenarios 與既有測試 harness；不得另寫平行 runner。",
+      "deliverable_ids": [
+        "D-contract",
+        "D-test-core"
+      ],
+      "acceptance_ids": [
+        "A3"
+      ]
+    },
+    {
+      "id": "T4",
+      "title": "引擎掛載：契約綁定、證據/判定記錄、plan/prove/accept/settle/archive 閘門",
+      "status": "done",
+      "wave": 3,
+      "lane": "core",
+      "priority": 0,
+      "depends_on": [
+        "T3"
+      ],
+      "does": "在既有引擎加入契約綁定與證據/判定狀態（journal 可重放、fold 確定性）：work_plan 的契約必過 check 並綁 contract digest；work_prove/work_done 以 runner 在 stage workspace 跑 required acceptance 並記錄 EvidenceBundle＋verdict；work_accept 只認 verdict ACCEPT 且非作者；work_settle 不得繞過同一閘門；work_archive 需已驗收；所有拒絕零狀態副作用且不污染重播。tests/mvp_engine_gate.rs。 舊 condition/waiver/feedback_refs/舊 prove 路徑不得替代 verdict；contract-bound 段所有 plan/prove/done/accept/settle/archive 均經同一閘門；契約摘要/來源/證據/判定寫入 append-only journal，重開/重放一致，checkpoint 僅快取；拒絕零板面狀態副作用。 重用 RE-02/03：契約摘要/證據/判定寫既有 journal/store/fold/execute/auth；不新增 ledger/身分模型，非自驗沿用既有規則。",
+      "deliverable_ids": [
+        "D-mount",
+        "D-test-engine"
+      ],
+      "acceptance_ids": [
+        "A4"
+      ]
+    },
+    {
+      "id": "T5",
+      "title": "MCP/CLI 工具面掛載與實際入口",
+      "status": "done",
+      "wave": 4,
+      "lane": "surface",
+      "priority": 0,
+      "depends_on": [
+        "T4"
+      ],
+      "does": "更新 MCP 工具參數與回傳：work_plan 收契約（JSON／檔案）並回檢查結果；work_prove/work_done 回 runner 證據與 verdict；work_accept/work_settle/work_archive 只認 verdict 並給可見拒因；重建 binary 並用真實 stdio 工具路徑測試（不是只呼叫內部函式）。tests/mvp_mcp.rs。 直連引擎/MCP/CLI 三入口結果一致；新閘門在引擎層，不依賴 plugin；無 env bypass。 重用 RE-04/11：擴充既有 mcp.rs/rmcp 3.15 與 stdio 測試 harness（usage_simulation/mcp_behavior）；不新增 binary/server。",
+      "deliverable_ids": [
+        "D-mcp",
+        "D-test-mcp"
+      ],
+      "acceptance_ids": [
+        "A5"
+      ]
+    },
+    {
+      "id": "T6",
+      "title": "正確任務測試（正例基線）",
+      "status": "done",
+      "wave": 5,
+      "lane": "tests",
+      "priority": 1,
+      "depends_on": [
+        "T5"
+      ],
+      "does": "寫 tests/mvp_correct.rs：合法有來源契約過 check；完整掛載流程（plan→offer→take→prove/done→evidence→verdict ACCEPT→accept→archive）成功；證據 hash 可重算；journal 重放一致；拒絕後修正重試成功；至少涵蓋不同 acceptance 形態。 必須含真 binary/stdout MCP＋temp project 的 usage-simulation 場景（非只內部函式）；重開/checkpoint 重建/拒絕後重試；cover 正例基線與 262 等價保留。 重用 RE-11：正例測試採 tests/usage_simulation.rs、tests/mcp_behavior.rs 的真 binary/stdio/temp project 形狀，不寫 mock 內部函式替代。",
+      "deliverable_ids": [
+        "D-test-correct"
+      ],
+      "acceptance_ids": [
+        "A6"
+      ]
+    },
+    {
+      "id": "T7",
+      "title": "錯誤任務測試（負例基線：過去失敗＋掛載繞過）",
+      "status": "done",
+      "wave": 5,
+      "lane": "tests",
+      "priority": 1,
+      "depends_on": [
+        "T5"
+      ],
+      "does": "寫 tests/mvp_negative.rs：262 靜態 13 案＋執行期 10 案逐案拒且斷言 (code, aid)；新增掛載路徑負例：無契約開單、未確認、缺來源、歧義、manual-only、空 run、自我驗收、跳過 check/verdict、work_settle 繞過、未驗收歸檔、重複／循環／未知引用；每個都必須被拒且附結構化拒因。 依 failure-register 逐條加入 in-scope 負例：placeholder 驗收、ghost 來源、舊 condition/waiver/feedback_refs 替代 verdict、stage_kind=None 假條件、work_prove/work_done/work_settle/work_accept 任一繞過、自驗、未知欄位/缺欄；每案斷言結構化拒因。",
+      "deliverable_ids": [
+        "D-test-negative"
+      ],
+      "acceptance_ids": [
+        "A7"
+      ]
+    },
+    {
+      "id": "T8",
+      "title": "預期效果測試：必須達成／不得做到",
+      "status": "done",
+      "wave": 5,
+      "lane": "effect",
+      "priority": 1,
+      "depends_on": [
+        "T5"
+      ],
+      "does": "寫 tests/mvp_effect.rs：必須達成（ACCEPT 後狀態合法前進、效果只經驗收釋放、archive 可重播、證據可重算）；不得做到（拒絕零板面狀態變更與零效果、未驗收不得 hand-in/accept/archive、不得自驗、不得以 settle/done 繞過、不得降低基線、不得把自述當證據）；突變／反例注入確認守衛會咬。 必須達成／不得做到：ACCEPT 後合法前進、效果只經驗收釋放；拒絕零板面狀態/零效果；legacy 弱條件不得讓 contract-bound 段通過；未驗收不得 hand-in/accept/archive；不得自驗/繞過/降基線/把自述當證據；對關鍵守衛做突變必被殺。",
+      "deliverable_ids": [
+        "D-test-effect"
+      ],
+      "acceptance_ids": [
+        "A8"
+      ]
+    },
+    {
+      "id": "T9",
+      "title": "性能閘門與性能基線",
+      "status": "done",
+      "wave": 5,
+      "lane": "perf",
+      "priority": 1,
+      "depends_on": [
+        "T3",
+        "T5"
+      ],
+      "does": "實作 tests/mvp_perf.rs：量測 check/verdict（20 task/20 required，p99）、runner true 額外開銷（中位數）、完整掛載流程（plan→take→prove→accept→archive，中位數）、既有 perflong（handinUs/chainPlanMs/boardFirstUs）與 bench1000 tier2；對照 dev-archive/design/mvp-perf-baseline.json 門檻（見 baselines.performance），超標失敗；實測寫入基線（含環境與 hash），之後只允許變好；避免單次負載 flake。 先量測再定門檻：首次基線記錄前可校準絕對門檻並寫明環境，之後只升不降；純函式 check/verdict 取中位數/p99 與 runner/完整流程，避免負載敏感時序斷言（記取 262 flake）。 重用 RE-09：性能閘門呼叫既有 CLI bench1000/perflong（src/main.rs），沿用 236 環境/門檻概念，不另建 benchmark 框架。",
+      "deliverable_ids": [
+        "D-perf",
+        "D-perf-base"
+      ],
+      "acceptance_ids": [
+        "A9"
+      ]
+    },
+    {
+      "id": "T10",
+      "title": "掛載真實任務使用（5 張）＋資料收集＋效果確認報告",
+      "status": "done",
+      "wave": 6,
+      "lane": "dogfood",
+      "priority": 0,
+      "depends_on": [
+        "T5",
+        "T6",
+        "T7",
+        "T8",
+        "T9"
+      ],
+      "does": "在獨立 dogfood engine/board 上，用已掛載 MCP 路徑對真實 repo 執行 5 張真實任務（來源可追溯、可執行 acceptance、至少 2 種工作類型；至少 1 張真實 reject→rework）；每張走 plan→take→實作→prove/done→verdict→accept→archive；收集 mvp-dogfood-data.jsonl（來源、契約 digest、attempts、verdict、拒因、每條 run/exit/hash/duration、wall time、MCP 呼叫數、摩擦、人工確認）；寫 mvp-dogfood-report.md（claim→command/輸出/hash/重跑方式）與 tests/mvp_dogfood.rs 驗證資料／雜湊／5 張與 reject→rework 紀錄／0 false accept。 dogfood 使用絕對 WS_ENGINE_DIR＋明確 workspace 參數避免 257 相對路徑空板面；來源必須解析真實 corpus/已確認紀錄；摩擦/失敗回寫 failure-register 新條目或下一張工單草案，不口頭帶過。",
+      "deliverable_ids": [
+        "D-dogfood-data",
+        "D-dogfood-report",
+        "D-test-dogfood"
+      ],
+      "acceptance_ids": [
+        "A10"
+      ]
+    },
+    {
+      "id": "T11",
+      "title": "總閘門、棘輪基線、可重跑報告",
+      "status": "in_progress",
+      "wave": 7,
+      "lane": "gate",
+      "priority": 0,
+      "depends_on": [
+        "T1",
+        "T2",
+        "T3",
+        "T4",
+        "T5",
+        "T6",
+        "T7",
+        "T8",
+        "T9",
+        "T10"
+      ],
+      "does": "凍結 dev-archive/design/mvp-baseline.json（定理數、向量數、正／負／效果測試數、性能基線；只升不降）；寫 tests/mvp_final_gate.rs 檢查基線單調、掛載完整性、無外部 .py 閘門、報告 claim→evidence 結構可重跑；跑 cargo test --locked、clippy -D warnings、fmt --check 全綠；寫 mvp-report.md（claim→command/輸出/hash、重跑方式、TCB／不做、遺留）；提交 jj 不 push。 用新 Rust 工單驗證器驗 263 自身；保留 262 基線等價清冊與全部既有 cargo test；禁 #[ignore]/靜默 skip/|| true；記錄官方文件來源與版本；更新 mvp-baseline.json（R/G/A 對帳、failure-register、測試清單）並由 mvp_final_gate 驗證。 檢查 mvp-reuse-matrix：RE-* 皆有實作/測試（REJ-* 未被偷用）；更新 mvp-baseline 對帳 R1–R22/G1–G18/A1–A14、source matrix 22 條來源與未清償原話數字；不得刪除/忽略來源或重用矩陣。",
+      "deliverable_ids": [
+        "D-baseline",
+        "D-report",
+        "D-test-final"
+      ],
+      "acceptance_ids": [
+        "A11",
+        "A12",
+        "A13",
+        "A14"
+      ]
+    }
+  ],
+  "acceptance": [
+    {
+      "id": "A1",
+      "kind": "command",
+      "description": "形式閘門：Lean MvpGate 編譯成功、0 sorry、定理數棘輪、關鍵定理名、守衛變異必失敗",
+      "run": "cargo test --test formal_gate",
+      "expect": "exit 0"
+    },
+    {
+      "id": "A2",
+      "kind": "command",
+      "description": "型別／schema 基線：封閉型別與來源必填、未知欄位拒絕",
+      "run": "cargo test --test contract_types",
+      "expect": "exit 0"
+    },
+    {
+      "id": "A3",
+      "kind": "command",
+      "description": "check/runner/verdict 鏡像、conformance、證據與 flaky 修正",
+      "run": "cargo test --test contract_core",
+      "expect": "exit 0"
+    },
+    {
+      "id": "A4",
+      "kind": "command",
+      "description": "引擎掛載閘門：plan check、prove runner+verdict、accept 只認 verdict、settle 不繞過、重播一致",
+      "run": "cargo test --test mvp_engine_gate",
+      "expect": "exit 0"
+    },
+    {
+      "id": "A5",
+      "kind": "command",
+      "description": "MCP 工具面實際 stdio 路徑走完整掛載流程",
+      "run": "cargo test --test mvp_mcp",
+      "expect": "exit 0"
+    },
+    {
+      "id": "A6",
+      "kind": "command",
+      "description": "正確任務測試（正例基線）",
+      "run": "cargo test --test mvp_correct",
+      "expect": "exit 0"
+    },
+    {
+      "id": "A7",
+      "kind": "command",
+      "description": "錯誤任務測試（負例基線：過去失敗＋掛載繞過全拒）",
+      "run": "cargo test --test mvp_negative",
+      "expect": "exit 0"
+    },
+    {
+      "id": "A8",
+      "kind": "command",
+      "description": "預期效果測試（必須達成／不得做到）",
+      "run": "cargo test --test mvp_effect",
+      "expect": "exit 0"
+    },
+    {
+      "id": "A9",
+      "kind": "command",
+      "description": "性能閘門與基線回歸",
+      "run": "cargo test --test mvp_perf",
+      "expect": "exit 0"
+    },
+    {
+      "id": "A10",
+      "kind": "command",
+      "description": "5 張真實任務資料、雜湊重算、至少 1 張 reject→rework、報告對帳",
+      "run": "cargo test --test mvp_dogfood",
+      "expect": "exit 0"
+    },
+    {
+      "id": "A11",
+      "kind": "command",
+      "description": "總閘門：全部 Rust 測試（含 Lean build、正／負／效果／性能／最終閘門）",
+      "run": "cargo test --locked",
+      "expect": "exit 0"
+    },
+    {
+      "id": "A12",
+      "kind": "command",
+      "description": "Clippy 無警告",
+      "run": "cargo clippy --locked --all-targets -- -D warnings",
+      "expect": "exit 0"
+    },
+    {
+      "id": "A13",
+      "kind": "command",
+      "description": "格式檢查",
+      "run": "cargo fmt --check",
+      "expect": "exit 0"
+    },
+    {
+      "id": "A14",
+      "kind": "command",
+      "description": "最終閘門：棘輪基線單調、掛載完整、無外部 .py 閘門、報告 claim→evidence 可重跑",
+      "run": "cargo test --test mvp_final_gate",
+      "expect": "exit 0"
+    }
+  ],
+  "execution_plan": {
+    "waves": [
+      {
+        "wave": 0,
+        "tasks": [
+          "T1"
+        ],
+        "note": "形式化先行：Lean 規格與形式閘門先寫"
+      },
+      {
+        "wave": 1,
+        "tasks": [
+          "T2"
+        ],
+        "note": "吸收 262 種子進主 crate、型別／schema／來源基線"
+      },
+      {
+        "wave": 2,
+        "tasks": [
+          "T3"
+        ],
+        "note": "runner／verdict 鏡像、conformance、flaky 修正"
+      },
+      {
+        "wave": 3,
+        "tasks": [
+          "T4"
+        ],
+        "note": "引擎掛載（journal/fold/plan/prove/accept/settle/archive）"
+      },
+      {
+        "wave": 4,
+        "tasks": [
+          "T5"
+        ],
+        "note": "MCP/CLI 工具面掛載"
+      },
+      {
+        "wave": 5,
+        "tasks": [
+          "T6",
+          "T7",
+          "T8",
+          "T9"
+        ],
+        "note": "並行：正例 ∥ 負例 ∥ 效果 ∥ 性能閘門"
+      },
+      {
+        "wave": 6,
+        "tasks": [
+          "T10"
+        ],
+        "note": "掛載後 5 張真實任務＋資料收集＋效果確認"
+      },
+      {
+        "wave": 7,
+        "tasks": [
+          "T11"
+        ],
+        "note": "總閘門、棘輪、可重跑報告"
+      }
+    ],
+    "critical_path": [
+      "T1",
+      "T2",
+      "T3",
+      "T4",
+      "T5",
+      "T10",
+      "T11"
+    ],
+    "max_parallel": 4,
+    "lanes": {
+      "formal": [
+        "T1"
+      ],
+      "core": [
+        "T2",
+        "T3",
+        "T4"
+      ],
+      "surface": [
+        "T5"
+      ],
+      "tests": [
+        "T6",
+        "T7"
+      ],
+      "effect": [
+        "T8"
+      ],
+      "perf": [
+        "T9"
+      ],
+      "dogfood": [
+        "T10"
+      ],
+      "gate": [
+        "T11"
+      ]
+    }
+  },
+  "tcb": [
+    "命令真的被執行且 stdout 未被自洽偽造：host runner 誠實、無 sandbox/eBPF/microVM 隔離（本單不保證；若使用者要求納入保證集則另做 microVM/eBPF）",
+    "SHA-256 無碰撞；Lean kernel/toolchain、rustc、OS/Nix 環境",
+    "意圖語意是否正確：由使用者意圖工程確認（不自動保證）",
+    "牆鐘／時序與跨機安全不在本單；性能量測環境差異以基線檔註明為準",
+    "實作者與獨立重跑者的誠實：若惡意偽造證據且獨立重跑也被騙，屬 TCB；本機制保證靜默縮水在流程上走不通（lock／對帳／突變／獨立重跑會紅），不聲稱讀心術",
+    "舊系統整體（src/ 12k 行）未完全形式化/未做多機安全/耐久修正；263 只宣稱本工單 G1–G16，舊缺口列 known_gaps 不宣稱",
+    "獨立重跑者若被實作者偽造證據騙過屬 TCB；流程靠 lock/對帳/突變/非實作者重跑使靜默縮水難以結案"
+  ],
+  "open_questions": [
+    {
+      "id": "Q1",
+      "q": "就照這條路線：基於既有 work-system-rust 迭代、262 種子吸收進主 crate、允許改 src/ 掛載閘門？"
+    },
+    {
+      "id": "Q2",
+      "q": "「命令真的被執行／無自洽偽造」這次仍放 TCB（不保證、明列），還是要納入保證集（那要做 microVM/eBPF）？"
+    },
+    {
+      "id": "Q3",
+      "q": "真實任務 5 張（至少 1 張真實 reject→rework）＋獨立 dogfood engine 目錄，這樣可以嗎？還是要調整數量或範圍？"
+    },
+    {
+      "id": "Q4",
+      "q": "性能門檻照 baselines.performance 的初始上限可以嗎？第一次量測前可調，之後只升不降。"
+    },
+    {
+      "id": "Q5",
+      "q": "260 memory-store（舊 ready、用 .py gate）與 258/259 stale 狀態怎麼處理？本單已把 261 標 superseded by 263、260 列 known gap，等你裁決。"
+    },
+    {
+      "id": "Q6",
+      "q": "265 設計層清償已完成（1,257/1,257；mapped 1093／none 164；gaps 列 781/736/1972/45），但 live checkpoint/vault 投影尚未同步（不手改真相）；要現在用引擎 mutation 同步 live 投影，還是獨立排程？"
+    }
+  ],
+  "next_after_confirmation": "確認後依 wave 0（T1）→wave 1→2→3→4→5（T6/T7/T8/T9 並行）→T10→T11 完工，回報原始證據；接著由設計會話執行 264 獨立驗證（A15–A18）。",
+  "known_gaps": [
+    {
+      "id": "KG-01",
+      "gap": "原話清償：設計層已全量處理 1,257 則（corpus-clearance 1093 mapped／164 none+reason，gaps 列 ghost 1972／vault 缺 736／lab 缺 45／空映射 2）；但 live checkpoint 與 vault 投影尚未同步（不手改真相，列後續 engine mutation）。",
+      "reason": "263 只保證來源矩陣與清償帳存在且 gate 通過；live 投影同步不在 263，不宣稱已同步",
+      "owner": "265 設計層清償已回報；引擎 mutation 同步另列後續"
+    },
+    {
+      "id": "KG-02",
+      "gap": "plugin edit-gate/shell 繞過/第二套 proveGate/env bypass/OS 沙箱",
+      "reason": "plugin 不在 263；263 合約閘在引擎/MCP 直接實作，plugin 不當 TCB",
+      "owner": "另單重寫 plugin/瘦層；需 microVM/eBPF 另議"
+    },
+    {
+      "id": "KG-03",
+      "gap": "舊 orderdef/ConditionKind/waiver/gate_debt/work_expand/weaker 全系統重構",
+      "reason": "263 不重寫舊閘；只保證 contract-bound 段不被其繞過並有負例",
+      "owner": "另單；現階段靠新契約閘隔離"
+    },
+    {
+      "id": "KG-04",
+      "gap": "舊 formal（Quint/Verus/Kani/ITF）98% 未機器連線、漂移、玩具模型、mutants || true",
+      "reason": "263 只新增 MvpGate Lean 規格＋Rust 鏡像＋mutation，不宣稱舊內核已形式化",
+      "owner": "另單形式化覆蓋重構"
+    },
+    {
+      "id": "KG-05",
+      "gap": "舊儲存 durability/密碼學/v1v2 journal/checkpoint 簽章/FileJournal 鎖/多機安全（237）",
+      "reason": "263 只保證新記錄進 journal 可重放、checkpoint 可重建；安全與多機不宣稱",
+      "owner": "另單；TCB 明列"
+    },
+    {
+      "id": "KG-06",
+      "gap": "舊 236 效能熱點（per-command fsync、actor drain、board clone、checkpoint 雙序列化、Archive O(n)、Take 全掃等）",
+      "reason": "263 只加新閘門開銷基線與既有基準不回歸，不優化舊熱點",
+      "owner": "另單效能重構"
+    },
+    {
+      "id": "KG-07",
+      "gap": "舊檔案/報告宣稱不一致、供應鏈/CI 分層、非同步腳本、260 memory-store 與 261 重疊",
+      "reason": "261 已標 superseded by 263；260 與舊文件不在 263；263 只保證自身報告可重跑與閘門默認 cargo test 不 skip",
+      "owner": "260 待使用者裁決；其他另單"
+    },
+    {
+      "id": "KG-08",
+      "gap": "257 遺留：plugin worktree 相對 WS_ENGINE_DIR 空板面、4 個 seq=0 checkpoint、plugin 未傳 workspace",
+      "reason": "263 dogfood 改用絕對 WS_ENGINE_DIR＋明確 workspace 參數避免；不修 plugin",
+      "owner": "另單修 plugin/設定"
+    },
+    {
+      "id": "KG-09",
+      "gap": "自洽偽造證據（runner 不誠實）與獨立重跑者被騙；SHA-256 碰撞；Lean/rustc/OS TCB",
+      "reason": "明列 TCB；無 sandbox/eBPF，不宣稱讀心術",
+      "owner": "若需納入保證則另做 microVM/eBPF"
+    },
+    {
+      "id": "KG-10",
+      "gap": "258 設計實驗室 automation 已刪但 STATE 仍寫存在（stale）；259 未執行留存；不再做時間等待自動化",
+      "reason": "非 263 範圍；舊狀態文件不作真相",
+      "owner": "待清理/另裁"
+    }
+  ],
+  "lock": "dev-archive/orders/plan/263-lock.json",
+  "confirmed_at": "2026-12-26",
+  "confirmed_by": "使用者 2026-12-26 回覆「好 我要把這個丟給另外的會話了」",
+  "role": "implementer",
+  "verification_order": "264",
+  "verification_note": "獨立驗證與反縮水/失敗矩陣/重用/來源矩陣測試（A15–A18）屬 264；263 只到 T11/A1–A14，沒有 T12 或其他驗證任務。"
+}

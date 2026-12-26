@@ -1,0 +1,1093 @@
+{
+ "schema": "intent-contract-verdict-v0",
+ "vectors": [
+  {
+   "name": "happy_accepts",
+   "expected_accept": true,
+   "contract": {
+    "intent": {
+     "iid": 1,
+     "sources": [
+      100
+     ],
+     "statement": "goal",
+     "ambiguities": [],
+     "confirmed": true
+    },
+    "reqs": [
+     {
+      "rid": 1,
+      "statement": "do",
+      "sources": [
+       100
+      ],
+      "acceptanceIds": [
+       1,
+       2
+      ]
+     }
+    ],
+    "accs": [
+     {
+      "aid": 1,
+      "kind": {
+       "kind": "command",
+       "run": "cargo test"
+      },
+      "desc": "acc1"
+     },
+     {
+      "aid": 2,
+      "kind": {
+       "kind": "command",
+       "run": "echo ok"
+      },
+      "desc": "acc2"
+     }
+    ],
+    "tasks": [
+     {
+      "tid": 1,
+      "intentId": 1,
+      "requirementIds": [
+       1
+      ],
+      "acceptanceIds": [
+       1,
+       2
+      ],
+      "deps": []
+     }
+    ]
+   },
+   "evidence": {
+    "schema": "intent-contract/evidence-v0",
+    "entries": [
+     {
+      "aid": 1,
+      "run": "cargo test",
+      "exit_code": 0,
+      "stdout": "ok\n",
+      "stdout_sha256": "dc51b8c96c2d745df3bd5590d990230a482fd247123599548e0632fdbf97fc22",
+      "duration_ms": 1
+     },
+     {
+      "aid": 2,
+      "run": "echo ok",
+      "exit_code": 0,
+      "stdout": "ok\n",
+      "stdout_sha256": "dc51b8c96c2d745df3bd5590d990230a482fd247123599548e0632fdbf97fc22",
+      "duration_ms": 1
+     }
+    ]
+   }
+  },
+  {
+   "name": "missing_evidence",
+   "expected_accept": false,
+   "contract": {
+    "intent": {
+     "iid": 1,
+     "sources": [
+      100
+     ],
+     "statement": "goal",
+     "ambiguities": [],
+     "confirmed": true
+    },
+    "reqs": [
+     {
+      "rid": 1,
+      "statement": "do",
+      "sources": [
+       100
+      ],
+      "acceptanceIds": [
+       1,
+       2
+      ]
+     }
+    ],
+    "accs": [
+     {
+      "aid": 1,
+      "kind": {
+       "kind": "command",
+       "run": "cargo test"
+      },
+      "desc": "acc1"
+     },
+     {
+      "aid": 2,
+      "kind": {
+       "kind": "command",
+       "run": "echo ok"
+      },
+      "desc": "acc2"
+     }
+    ],
+    "tasks": [
+     {
+      "tid": 1,
+      "intentId": 1,
+      "requirementIds": [
+       1
+      ],
+      "acceptanceIds": [
+       1,
+       2
+      ],
+      "deps": []
+     }
+    ]
+   },
+   "evidence": {
+    "schema": "intent-contract/evidence-v0",
+    "entries": [
+     {
+      "aid": 1,
+      "run": "cargo test",
+      "exit_code": 0,
+      "stdout": "ok\n",
+      "stdout_sha256": "dc51b8c96c2d745df3bd5590d990230a482fd247123599548e0632fdbf97fc22",
+      "duration_ms": 1
+     }
+    ]
+   }
+  },
+  {
+   "name": "empty_evidence",
+   "expected_accept": false,
+   "contract": {
+    "intent": {
+     "iid": 1,
+     "sources": [
+      100
+     ],
+     "statement": "goal",
+     "ambiguities": [],
+     "confirmed": true
+    },
+    "reqs": [
+     {
+      "rid": 1,
+      "statement": "do",
+      "sources": [
+       100
+      ],
+      "acceptanceIds": [
+       1,
+       2
+      ]
+     }
+    ],
+    "accs": [
+     {
+      "aid": 1,
+      "kind": {
+       "kind": "command",
+       "run": "cargo test"
+      },
+      "desc": "acc1"
+     },
+     {
+      "aid": 2,
+      "kind": {
+       "kind": "command",
+       "run": "echo ok"
+      },
+      "desc": "acc2"
+     }
+    ],
+    "tasks": [
+     {
+      "tid": 1,
+      "intentId": 1,
+      "requirementIds": [
+       1
+      ],
+      "acceptanceIds": [
+       1,
+       2
+      ],
+      "deps": []
+     }
+    ]
+   },
+   "evidence": {
+    "schema": "intent-contract/evidence-v0",
+    "entries": []
+   }
+  },
+  {
+   "name": "tampered_digest",
+   "expected_accept": false,
+   "contract": {
+    "intent": {
+     "iid": 1,
+     "sources": [
+      100
+     ],
+     "statement": "goal",
+     "ambiguities": [],
+     "confirmed": true
+    },
+    "reqs": [
+     {
+      "rid": 1,
+      "statement": "do",
+      "sources": [
+       100
+      ],
+      "acceptanceIds": [
+       1,
+       2
+      ]
+     }
+    ],
+    "accs": [
+     {
+      "aid": 1,
+      "kind": {
+       "kind": "command",
+       "run": "cargo test"
+      },
+      "desc": "acc1"
+     },
+     {
+      "aid": 2,
+      "kind": {
+       "kind": "command",
+       "run": "echo ok"
+      },
+      "desc": "acc2"
+     }
+    ],
+    "tasks": [
+     {
+      "tid": 1,
+      "intentId": 1,
+      "requirementIds": [
+       1
+      ],
+      "acceptanceIds": [
+       1,
+       2
+      ],
+      "deps": []
+     }
+    ]
+   },
+   "evidence": {
+    "schema": "intent-contract/evidence-v0",
+    "entries": [
+     {
+      "aid": 1,
+      "run": "cargo test",
+      "exit_code": 0,
+      "stdout": "ok\n",
+      "stdout_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "duration_ms": 1
+     },
+     {
+      "aid": 2,
+      "run": "echo ok",
+      "exit_code": 0,
+      "stdout": "ok\n",
+      "stdout_sha256": "dc51b8c96c2d745df3bd5590d990230a482fd247123599548e0632fdbf97fc22",
+      "duration_ms": 1
+     }
+    ]
+   }
+  },
+  {
+   "name": "tampered_output",
+   "expected_accept": false,
+   "contract": {
+    "intent": {
+     "iid": 1,
+     "sources": [
+      100
+     ],
+     "statement": "goal",
+     "ambiguities": [],
+     "confirmed": true
+    },
+    "reqs": [
+     {
+      "rid": 1,
+      "statement": "do",
+      "sources": [
+       100
+      ],
+      "acceptanceIds": [
+       1,
+       2
+      ]
+     }
+    ],
+    "accs": [
+     {
+      "aid": 1,
+      "kind": {
+       "kind": "command",
+       "run": "cargo test"
+      },
+      "desc": "acc1"
+     },
+     {
+      "aid": 2,
+      "kind": {
+       "kind": "command",
+       "run": "echo ok"
+      },
+      "desc": "acc2"
+     }
+    ],
+    "tasks": [
+     {
+      "tid": 1,
+      "intentId": 1,
+      "requirementIds": [
+       1
+      ],
+      "acceptanceIds": [
+       1,
+       2
+      ],
+      "deps": []
+     }
+    ]
+   },
+   "evidence": {
+    "schema": "intent-contract/evidence-v0",
+    "entries": [
+     {
+      "aid": 1,
+      "run": "cargo test",
+      "exit_code": 0,
+      "stdout": "forged\n",
+      "stdout_sha256": "dc51b8c96c2d745df3bd5590d990230a482fd247123599548e0632fdbf97fc22",
+      "duration_ms": 1
+     },
+     {
+      "aid": 2,
+      "run": "echo ok",
+      "exit_code": 0,
+      "stdout": "ok\n",
+      "stdout_sha256": "dc51b8c96c2d745df3bd5590d990230a482fd247123599548e0632fdbf97fc22",
+      "duration_ms": 1
+     }
+    ]
+   }
+  },
+  {
+   "name": "run_mismatch",
+   "expected_accept": false,
+   "contract": {
+    "intent": {
+     "iid": 1,
+     "sources": [
+      100
+     ],
+     "statement": "goal",
+     "ambiguities": [],
+     "confirmed": true
+    },
+    "reqs": [
+     {
+      "rid": 1,
+      "statement": "do",
+      "sources": [
+       100
+      ],
+      "acceptanceIds": [
+       1,
+       2
+      ]
+     }
+    ],
+    "accs": [
+     {
+      "aid": 1,
+      "kind": {
+       "kind": "command",
+       "run": "cargo test"
+      },
+      "desc": "acc1"
+     },
+     {
+      "aid": 2,
+      "kind": {
+       "kind": "command",
+       "run": "echo ok"
+      },
+      "desc": "acc2"
+     }
+    ],
+    "tasks": [
+     {
+      "tid": 1,
+      "intentId": 1,
+      "requirementIds": [
+       1
+      ],
+      "acceptanceIds": [
+       1,
+       2
+      ],
+      "deps": []
+     }
+    ]
+   },
+   "evidence": {
+    "schema": "intent-contract/evidence-v0",
+    "entries": [
+     {
+      "aid": 1,
+      "run": "true",
+      "exit_code": 0,
+      "stdout": "ok\n",
+      "stdout_sha256": "dc51b8c96c2d745df3bd5590d990230a482fd247123599548e0632fdbf97fc22",
+      "duration_ms": 1
+     },
+     {
+      "aid": 2,
+      "run": "echo ok",
+      "exit_code": 0,
+      "stdout": "ok\n",
+      "stdout_sha256": "dc51b8c96c2d745df3bd5590d990230a482fd247123599548e0632fdbf97fc22",
+      "duration_ms": 1
+     }
+    ]
+   }
+  },
+  {
+   "name": "partial_exit_nonzero",
+   "expected_accept": false,
+   "contract": {
+    "intent": {
+     "iid": 1,
+     "sources": [
+      100
+     ],
+     "statement": "goal",
+     "ambiguities": [],
+     "confirmed": true
+    },
+    "reqs": [
+     {
+      "rid": 1,
+      "statement": "do",
+      "sources": [
+       100
+      ],
+      "acceptanceIds": [
+       1,
+       2
+      ]
+     }
+    ],
+    "accs": [
+     {
+      "aid": 1,
+      "kind": {
+       "kind": "command",
+       "run": "cargo test"
+      },
+      "desc": "acc1"
+     },
+     {
+      "aid": 2,
+      "kind": {
+       "kind": "command",
+       "run": "echo ok"
+      },
+      "desc": "acc2"
+     }
+    ],
+    "tasks": [
+     {
+      "tid": 1,
+      "intentId": 1,
+      "requirementIds": [
+       1
+      ],
+      "acceptanceIds": [
+       1,
+       2
+      ],
+      "deps": []
+     }
+    ]
+   },
+   "evidence": {
+    "schema": "intent-contract/evidence-v0",
+    "entries": [
+     {
+      "aid": 1,
+      "run": "cargo test",
+      "exit_code": 0,
+      "stdout": "ok\n",
+      "stdout_sha256": "dc51b8c96c2d745df3bd5590d990230a482fd247123599548e0632fdbf97fc22",
+      "duration_ms": 1
+     },
+     {
+      "aid": 2,
+      "run": "echo ok",
+      "exit_code": 1,
+      "stdout": "",
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "duration_ms": 1
+     }
+    ]
+   }
+  },
+  {
+   "name": "duplicate_evidence",
+   "expected_accept": false,
+   "contract": {
+    "intent": {
+     "iid": 1,
+     "sources": [
+      100
+     ],
+     "statement": "goal",
+     "ambiguities": [],
+     "confirmed": true
+    },
+    "reqs": [
+     {
+      "rid": 1,
+      "statement": "do",
+      "sources": [
+       100
+      ],
+      "acceptanceIds": [
+       1,
+       2
+      ]
+     }
+    ],
+    "accs": [
+     {
+      "aid": 1,
+      "kind": {
+       "kind": "command",
+       "run": "cargo test"
+      },
+      "desc": "acc1"
+     },
+     {
+      "aid": 2,
+      "kind": {
+       "kind": "command",
+       "run": "echo ok"
+      },
+      "desc": "acc2"
+     }
+    ],
+    "tasks": [
+     {
+      "tid": 1,
+      "intentId": 1,
+      "requirementIds": [
+       1
+      ],
+      "acceptanceIds": [
+       1,
+       2
+      ],
+      "deps": []
+     }
+    ]
+   },
+   "evidence": {
+    "schema": "intent-contract/evidence-v0",
+    "entries": [
+     {
+      "aid": 1,
+      "run": "cargo test",
+      "exit_code": 0,
+      "stdout": "ok\n",
+      "stdout_sha256": "dc51b8c96c2d745df3bd5590d990230a482fd247123599548e0632fdbf97fc22",
+      "duration_ms": 1
+     },
+     {
+      "aid": 1,
+      "run": "cargo test",
+      "exit_code": 0,
+      "stdout": "ok\n",
+      "stdout_sha256": "dc51b8c96c2d745df3bd5590d990230a482fd247123599548e0632fdbf97fc22",
+      "duration_ms": 1
+     },
+     {
+      "aid": 2,
+      "run": "echo ok",
+      "exit_code": 0,
+      "stdout": "ok\n",
+      "stdout_sha256": "dc51b8c96c2d745df3bd5590d990230a482fd247123599548e0632fdbf97fc22",
+      "duration_ms": 1
+     }
+    ]
+   }
+  },
+  {
+   "name": "unknown_aid_entry",
+   "expected_accept": false,
+   "contract": {
+    "intent": {
+     "iid": 1,
+     "sources": [
+      100
+     ],
+     "statement": "goal",
+     "ambiguities": [],
+     "confirmed": true
+    },
+    "reqs": [
+     {
+      "rid": 1,
+      "statement": "do",
+      "sources": [
+       100
+      ],
+      "acceptanceIds": [
+       1,
+       2
+      ]
+     }
+    ],
+    "accs": [
+     {
+      "aid": 1,
+      "kind": {
+       "kind": "command",
+       "run": "cargo test"
+      },
+      "desc": "acc1"
+     },
+     {
+      "aid": 2,
+      "kind": {
+       "kind": "command",
+       "run": "echo ok"
+      },
+      "desc": "acc2"
+     }
+    ],
+    "tasks": [
+     {
+      "tid": 1,
+      "intentId": 1,
+      "requirementIds": [
+       1
+      ],
+      "acceptanceIds": [
+       1,
+       2
+      ],
+      "deps": []
+     }
+    ]
+   },
+   "evidence": {
+    "schema": "intent-contract/evidence-v0",
+    "entries": [
+     {
+      "aid": 1,
+      "run": "cargo test",
+      "exit_code": 0,
+      "stdout": "ok\n",
+      "stdout_sha256": "dc51b8c96c2d745df3bd5590d990230a482fd247123599548e0632fdbf97fc22",
+      "duration_ms": 1
+     },
+     {
+      "aid": 2,
+      "run": "echo ok",
+      "exit_code": 0,
+      "stdout": "ok\n",
+      "stdout_sha256": "dc51b8c96c2d745df3bd5590d990230a482fd247123599548e0632fdbf97fc22",
+      "duration_ms": 1
+     },
+     {
+      "aid": 99,
+      "run": "cargo test",
+      "exit_code": 0,
+      "stdout": "ok\n",
+      "stdout_sha256": "dc51b8c96c2d745df3bd5590d990230a482fd247123599548e0632fdbf97fc22",
+      "duration_ms": 1
+     }
+    ]
+   }
+  },
+  {
+   "name": "manual_only_rejected",
+   "expected_accept": false,
+   "contract": {
+    "intent": {
+     "iid": 1,
+     "sources": [
+      100
+     ],
+     "statement": "goal",
+     "ambiguities": [],
+     "confirmed": true
+    },
+    "reqs": [
+     {
+      "rid": 1,
+      "statement": "do",
+      "sources": [
+       100
+      ],
+      "acceptanceIds": [
+       1
+      ]
+     }
+    ],
+    "accs": [
+     {
+      "aid": 1,
+      "kind": {
+       "kind": "manual",
+       "why": "trust me"
+      },
+      "desc": "m"
+     }
+    ],
+    "tasks": [
+     {
+      "tid": 1,
+      "intentId": 1,
+      "requirementIds": [
+       1
+      ],
+      "acceptanceIds": [
+       1
+      ],
+      "deps": []
+     }
+    ]
+   },
+   "evidence": {
+    "schema": "intent-contract/evidence-v0",
+    "entries": []
+   }
+  },
+  {
+   "name": "wrong_evidence_schema",
+   "expected_accept": false,
+   "contract": {
+    "intent": {
+     "iid": 1,
+     "sources": [
+      100
+     ],
+     "statement": "goal",
+     "ambiguities": [],
+     "confirmed": true
+    },
+    "reqs": [
+     {
+      "rid": 1,
+      "statement": "do",
+      "sources": [
+       100
+      ],
+      "acceptanceIds": [
+       1,
+       2
+      ]
+     }
+    ],
+    "accs": [
+     {
+      "aid": 1,
+      "kind": {
+       "kind": "command",
+       "run": "cargo test"
+      },
+      "desc": "acc1"
+     },
+     {
+      "aid": 2,
+      "kind": {
+       "kind": "command",
+       "run": "echo ok"
+      },
+      "desc": "acc2"
+     }
+    ],
+    "tasks": [
+     {
+      "tid": 1,
+      "intentId": 1,
+      "requirementIds": [
+       1
+      ],
+      "acceptanceIds": [
+       1,
+       2
+      ],
+      "deps": []
+     }
+    ]
+   },
+   "evidence": {
+    "schema": "other/v9",
+    "entries": [
+     {
+      "aid": 1,
+      "run": "cargo test",
+      "exit_code": 0,
+      "stdout": "ok\n",
+      "stdout_sha256": "dc51b8c96c2d745df3bd5590d990230a482fd247123599548e0632fdbf97fc22",
+      "duration_ms": 1
+     },
+     {
+      "aid": 2,
+      "run": "echo ok",
+      "exit_code": 0,
+      "stdout": "ok\n",
+      "stdout_sha256": "dc51b8c96c2d745df3bd5590d990230a482fd247123599548e0632fdbf97fc22",
+      "duration_ms": 1
+     }
+    ]
+   }
+  },
+  {
+   "name": "invalid_contract_rejected",
+   "expected_accept": false,
+   "contract": {
+    "intent": {
+     "iid": 1,
+     "sources": [
+      100
+     ],
+     "statement": "goal",
+     "ambiguities": [],
+     "confirmed": false
+    },
+    "reqs": [
+     {
+      "rid": 1,
+      "statement": "do",
+      "sources": [
+       100
+      ],
+      "acceptanceIds": [
+       1,
+       2
+      ]
+     }
+    ],
+    "accs": [
+     {
+      "aid": 1,
+      "kind": {
+       "kind": "command",
+       "run": "cargo test"
+      },
+      "desc": "acc1"
+     },
+     {
+      "aid": 2,
+      "kind": {
+       "kind": "command",
+       "run": "echo ok"
+      },
+      "desc": "acc2"
+     }
+    ],
+    "tasks": [
+     {
+      "tid": 1,
+      "intentId": 1,
+      "requirementIds": [
+       1
+      ],
+      "acceptanceIds": [
+       1,
+       2
+      ],
+      "deps": []
+     }
+    ]
+   },
+   "evidence": {
+    "schema": "intent-contract/evidence-v0",
+    "entries": [
+     {
+      "aid": 1,
+      "run": "cargo test",
+      "exit_code": 0,
+      "stdout": "ok\n",
+      "stdout_sha256": "dc51b8c96c2d745df3bd5590d990230a482fd247123599548e0632fdbf97fc22",
+      "duration_ms": 1
+     },
+     {
+      "aid": 2,
+      "run": "echo ok",
+      "exit_code": 0,
+      "stdout": "ok\n",
+      "stdout_sha256": "dc51b8c96c2d745df3bd5590d990230a482fd247123599548e0632fdbf97fc22",
+      "duration_ms": 1
+     }
+    ]
+   }
+  },
+  {
+   "name": "replaced_evidence_rejects",
+   "expected_accept": false,
+   "contract": {
+    "intent": {
+     "iid": 1,
+     "sources": [
+      100
+     ],
+     "statement": "goal",
+     "ambiguities": [],
+     "confirmed": true
+    },
+    "reqs": [
+     {
+      "rid": 1,
+      "statement": "do",
+      "sources": [
+       100
+      ],
+      "acceptanceIds": [
+       1,
+       2
+      ]
+     }
+    ],
+    "accs": [
+     {
+      "aid": 1,
+      "kind": {
+       "kind": "command",
+       "run": "cargo test"
+      },
+      "desc": "acc1"
+     },
+     {
+      "aid": 2,
+      "kind": {
+       "kind": "command",
+       "run": "echo ok"
+      },
+      "desc": "acc2"
+     }
+    ],
+    "tasks": [
+     {
+      "tid": 1,
+      "intentId": 1,
+      "requirementIds": [
+       1
+      ],
+      "acceptanceIds": [
+       1,
+       2
+      ],
+      "deps": []
+     }
+    ]
+   },
+   "evidence": {
+    "schema": "intent-contract/evidence-v0",
+    "entries": [
+     {
+      "aid": 1,
+      "run": "echo ok",
+      "exit_code": 0,
+      "stdout": "ok\n",
+      "stdout_sha256": "dc51b8c96c2d745df3bd5590d990230a482fd247123599548e0632fdbf97fc22",
+      "duration_ms": 1
+     },
+     {
+      "aid": 2,
+      "run": "echo ok",
+      "exit_code": 0,
+      "stdout": "ok\n",
+      "stdout_sha256": "dc51b8c96c2d745df3bd5590d990230a482fd247123599548e0632fdbf97fc22",
+      "duration_ms": 1
+     }
+    ]
+   }
+  },
+  {
+   "name": "whitespace_run_orphan_not_required",
+   "expected_accept": true,
+   "contract": {
+    "intent": {
+     "iid": 1,
+     "sources": [
+      100
+     ],
+     "statement": "goal",
+     "ambiguities": [],
+     "confirmed": true
+    },
+    "reqs": [
+     {
+      "rid": 1,
+      "statement": "do",
+      "sources": [
+       100
+      ],
+      "acceptanceIds": [
+       1
+      ]
+     }
+    ],
+    "accs": [
+     {
+      "aid": 1,
+      "kind": {
+       "kind": "command",
+       "run": "cargo test"
+      },
+      "desc": "real"
+     },
+     {
+      "aid": 2,
+      "kind": {
+       "kind": "command",
+       "run": "   "
+      },
+      "desc": "whitespace-only orphan"
+     }
+    ],
+    "tasks": [
+     {
+      "tid": 1,
+      "intentId": 1,
+      "requirementIds": [
+       1
+      ],
+      "acceptanceIds": [
+       1
+      ],
+      "deps": []
+     }
+    ]
+   },
+   "evidence": {
+    "schema": "intent-contract/evidence-v0",
+    "entries": [
+     {
+      "aid": 1,
+      "run": "cargo test",
+      "exit_code": 0,
+      "stdout": "ok\n",
+      "stdout_sha256": "dc51b8c96c2d745df3bd5590d990230a482fd247123599548e0632fdbf97fc22",
+      "duration_ms": 1
+     }
+    ]
+   }
+  }
+ ]
+}

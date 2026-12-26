@@ -1,0 +1,433 @@
+{
+  "schema": "work-order/v0",
+  "id": "262",
+  "title": "MVP：意圖→契約→執行→證據→判定 的可用閉環（Intent Contract Loop）",
+  "status": "cancelled",
+  "created_at": "2026-12-26",
+  "audience": "implementation session (handoff by user); final review by user",
+  "sources": [
+    {
+      "kind": "path",
+      "ref": "dev-archive/design/PRINCIPLES.md"
+    },
+    {
+      "kind": "path",
+      "ref": "dev-archive/design/MVP-PLAN.md"
+    },
+    {
+      "kind": "path",
+      "ref": "dev-archive/design/lean/WorkKernel/IntentContract.lean"
+    },
+    {
+      "kind": "path",
+      "ref": "dev-archive/design/intent-contract/"
+    },
+    {
+      "kind": "path",
+      "ref": "dev-archive/orders/plan/261.json"
+    },
+    {
+      "kind": "said",
+      "ref": "43b6af1f"
+    },
+    {
+      "kind": "said",
+      "ref": "f5b33b99"
+    },
+    {
+      "kind": "said",
+      "ref": "4531cac7"
+    },
+    {
+      "kind": "said",
+      "ref": "7d9ec396"
+    }
+  ],
+  "why": "之前只做了 Intent Contract 的靜態 checker（Lean＋Rust）和一片 slice 工單 261；沒有『用到它』的閉環，也沒有執行、證據與判定。使用者反覆指出：宣告大於事實、設計與實作脫節、驗證太弱、沒有重載使用；MVP 必須定義『MVP 裡面的所有東西』——從意圖到契約、真的跑、留證據、只有證據全過才接受，並自舉一次。",
+  "goal": "做一個可用的最小閉環：一則真實原話→經 Lean 規格的 Intent Contract 檢查→可執行 acceptance→真的執行並產出證據→只有所有可執行 acceptance 通過且有證據才 accept（否則 reject、可重跑）→用這個系統跑一次自己的任務（自舉）→全部由 Rust 內建閘門（cargo test）守住，沒有 .py 外部閘門。",
+  "non_goals": [
+    "不做 microVM / eBPF / Reel 正式協定 / oikos / utree 接入",
+    "不做 UI / ADE / MCP server / 多機 / 網路",
+    "不做常駐意圖 agent 全貌（只做最小意圖→契約）",
+    "不做調度最佳化 / embedding / 形式化全覆蓋",
+    "不改 work-system-rust 生產 src",
+    "不以 markdown 或外部 python 腳本當任務真相或驗收閘門"
+  ],
+  "constraints": [
+    "形式化先行：Lean 規格與定理是權威；Rust 以 conformance vectors 對接（不手抄邏輯）",
+    "Rust：crate root #![forbid(unsafe_code)]；serde deny_unknown_fields 封閉 schema；失敗要結構化診斷碼",
+    "閘門 = Rust 專案的 cargo test（含 Lean build 檢查）；不得依賴外部 .py 腳本",
+    "acceptance 必須可執行（command），manual 不得單獨構成通過；證據要綁輸出 hash/exit code",
+    "失敗案例（過去事故）全部變成強制測試；通過後為永久棘輪基線，不得降低",
+    "任何聲稱完成都必須附實際命令與輸出；無證據＝reject",
+    "同一 wave 的任務可並行（不同 lane／session），不得跨 wave 搶跑（wave 由 depends_on 決定）"
+  ],
+  "data_inputs": [
+    "dev-archive/design/lab/corpus.jsonl（1,212 則原話）",
+    "dev-archive/design/lean/WorkKernel/IntentContract.lean（現有 Lean 規格）",
+    "dev-archive/design/intent-contract/（現有 Rust crate）"
+  ],
+  "deliverables": [
+    {
+      "id": "D-lean",
+      "path": "dev-archive/design/lean/WorkKernel/IntentContract.lean",
+      "kind": "file",
+      "description": "Lean 規格：既有 check（26 定理）＋執行/證據/判定狀態模型與 soundness 定理"
+    },
+    {
+      "id": "D-rust",
+      "path": "dev-archive/design/intent-contract/",
+      "kind": "crate",
+      "description": "Rust 編譯器核心：check、run（執行 acceptance）、verdict（證據→accept/reject）、診斷碼"
+    },
+    {
+      "id": "D-scenarios",
+      "path": "dev-archive/design/intent-contract/scenarios/",
+      "kind": "dir",
+      "description": "過去失敗案例：靜態拒絕＋執行期（無證據/竄改/部分通過/自稱完成）"
+    },
+    {
+      "id": "D-order",
+      "path": "dev-archive/design/intent-contract/src/order.rs",
+      "kind": "file",
+      "description": "work-order/v0 schema 與 Rust 驗證器（取代 validate_order.py）"
+    },
+    {
+      "id": "D-report",
+      "path": "dev-archive/design/intent-contract/REPORT.md",
+      "kind": "report",
+      "description": "MVP 完成報告：任務狀態、閘門輸出、自舉證據、v2 建議"
+    }
+  ],
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "Lean 靜態契約規格",
+      "status": "done",
+      "wave": -1,
+      "lane": "formal",
+      "priority": 0,
+      "depends_on": [],
+      "does": "IntentContract.lean：IR、check、soundness 定理、正反例（已 26 定理）。",
+      "deliverable_ids": [
+        "D-lean"
+      ],
+      "acceptance_ids": [
+        "A1"
+      ]
+    },
+    {
+      "id": "T2",
+      "title": "Lean 執行/證據/判定規格",
+      "status": "done",
+      "wave": 0,
+      "lane": "formal",
+      "priority": 1,
+      "depends_on": [
+        "T1"
+      ],
+      "does": "在同一 Lean 檔或新模組定義 Run/Evidence/Verdict：accept 僅當每個 required command acceptance 存在且 exit=0；缺證據/竄改/部分通過/manual-only ⇒ reject；proof soundness＋負例。",
+      "deliverable_ids": [
+        "D-lean"
+      ],
+      "acceptance_ids": [
+        "A2"
+      ]
+    },
+    {
+      "id": "T3",
+      "title": "Rust 靜態鏡像與 conformance",
+      "status": "done",
+      "wave": -1,
+      "lane": "rust-core",
+      "priority": 0,
+      "depends_on": [
+        "T1"
+      ],
+      "does": "現有 intent-contract：check/parse/CLI/15 vectors/proptest/13 失敗 scenarios（靜態部分完成）。",
+      "deliverable_ids": [
+        "D-rust"
+      ],
+      "acceptance_ids": [
+        "A3"
+      ]
+    },
+    {
+      "id": "T4",
+      "title": "Rust verdict 鏡像＋執行期 conformance",
+      "status": "done",
+      "wave": 1,
+      "lane": "rust-core",
+      "priority": 1,
+      "depends_on": [
+        "T2",
+        "T3"
+      ],
+      "does": "把 T2 的 verdict 模型鏡像到 Rust；conformance vectors 增 verdict 案例（accept/reject/缺證據/竄改/部分通過/manual-only）；對齊 Lean 定理。",
+      "deliverable_ids": [
+        "D-rust"
+      ],
+      "acceptance_ids": [
+        "A4"
+      ]
+    },
+    {
+      "id": "T5",
+      "title": "Acceptance Runner CLI（run→evidence→verdict）",
+      "status": "done",
+      "wave": 1,
+      "lane": "rust-core",
+      "priority": 1,
+      "depends_on": [
+        "T2",
+        "T3"
+      ],
+      "does": "intent-contract 子命令：compile（RawContract JSON→check）、run（執行每個 command acceptance，記 exit code/輸出 sha256/耗時成 evidence JSON）、verdict（contract+evidence→accept/reject；缺證據或任何非 0→reject，manual 不得單獨通過）。",
+      "deliverable_ids": [
+        "D-rust"
+      ],
+      "acceptance_ids": [
+        "A5"
+      ]
+    },
+    {
+      "id": "T6",
+      "title": "執行期失敗案例強制測試",
+      "status": "done",
+      "wave": 2,
+      "lane": "test",
+      "priority": 1,
+      "depends_on": [
+        "T4",
+        "T5"
+      ],
+      "does": "靜態 13 個已有；補執行期案例：無證據自稱通過、證據竄改（hash 不符）、部分 acceptance 通過、命令 exit!=0、manual-only 混充、重複/替換證據→全部必須 reject；每案對應 past_failure 說明。",
+      "deliverable_ids": [
+        "D-scenarios"
+      ],
+      "acceptance_ids": [
+        "A6"
+      ]
+    },
+    {
+      "id": "T7",
+      "title": "work-order/v0 Rust 驗證器",
+      "status": "done",
+      "wave": 0,
+      "lane": "tooling",
+      "priority": 2,
+      "depends_on": [],
+      "does": "把 validate_order.py 的檢查搬進 Rust（crate 或 tests）：schema、required、unique id、ref、acyclic、acceptance 必須有 run/manual 說明、execution_plan/waves 與 depends_on 一致；cargo test 閘門。",
+      "deliverable_ids": [
+        "D-order"
+      ],
+      "acceptance_ids": [
+        "A7"
+      ]
+    },
+    {
+      "id": "T8",
+      "title": "自舉：真實原話→契約→subagent 執行→證據→判定",
+      "status": "done",
+      "wave": 3,
+      "lane": "bootstrap",
+      "priority": 1,
+      "depends_on": [
+        "T4",
+        "T5",
+        "T6",
+        "T7"
+      ],
+      "does": "從 corpus 取一則真實原話，編成 RawContract（sources 含 said）→ compile/check 通過→交 subagent 依 contract 實作→run 收集證據→verdict accept（或 reject 重跑）→ 契約、證據、verdict 與輸出貼 REPORT。",
+      "deliverable_ids": [
+        "D-rust",
+        "D-report"
+      ],
+      "acceptance_ids": [
+        "A8"
+      ]
+    },
+    {
+      "id": "T9",
+      "title": "總閘門與棘輪",
+      "status": "done",
+      "wave": 4,
+      "lane": "gate",
+      "priority": 1,
+      "depends_on": [
+        "T2",
+        "T4",
+        "T5",
+        "T6",
+        "T7",
+        "T8"
+      ],
+      "does": "Rust 原生總閘門：cargo fmt/clippy/test 全綠（含 Lean build＋定理數/無 sorry、no unsafe、vectors、scenarios、runner/verdict、order validator、自舉產物）；通過後成永久基線並寫 REPORT。",
+      "deliverable_ids": [
+        "D-report"
+      ],
+      "acceptance_ids": [
+        "A9"
+      ]
+    }
+  ],
+  "acceptance": [
+    {
+      "id": "A1",
+      "kind": "command",
+      "description": "Lean 編譯成功且 >=26 定理、無 sorry",
+      "run": "cd dev-archive/design/lean && lake build",
+      "expect": "exit 0"
+    },
+    {
+      "id": "A2",
+      "kind": "command",
+      "description": "Lean 執行/證據/判定規格編譯成功且含 soundness 定理",
+      "run": "cd dev-archive/design/lean && lake build",
+      "expect": "exit 0"
+    },
+    {
+      "id": "A3",
+      "kind": "command",
+      "description": "Rust crate fmt/clippy/test 全綠（既有 conformance/vectors/scenarios/CLI gate）",
+      "run": "cd dev-archive/design/intent-contract && cargo test && cargo clippy --all-targets -- -D warnings && cargo fmt --check",
+      "expect": "exit 0"
+    },
+    {
+      "id": "A4",
+      "kind": "command",
+      "description": "verdict 鏡像與執行期 conformance 測試全綠",
+      "run": "cd dev-archive/design/intent-contract && cargo test --test verdict",
+      "expect": "exit 0"
+    },
+    {
+      "id": "A5",
+      "kind": "command",
+      "description": "runner CLI 測試（compile/run/verdict、證據綁 hash）",
+      "run": "cd dev-archive/design/intent-contract && cargo test --test runner",
+      "expect": "exit 0"
+    },
+    {
+      "id": "A6",
+      "kind": "command",
+      "description": "執行期失敗案例全部被 reject",
+      "run": "cd dev-archive/design/intent-contract && cargo test --test failures",
+      "expect": "exit 0"
+    },
+    {
+      "id": "A7",
+      "kind": "command",
+      "description": "work-order Rust 驗證器測試全綠（含 262.json 通過）",
+      "run": "cd dev-archive/design/intent-contract && cargo test --test work_order_schema",
+      "expect": "exit 0"
+    },
+    {
+      "id": "A8",
+      "kind": "manual",
+      "description": "自舉：真實原話→契約→subagent→run→verdict 的完整紀錄（契約、證據、輸出、REPORT）交使用者審核"
+    },
+    {
+      "id": "A9",
+      "kind": "command",
+      "description": "總閘門 cargo test 全綠並成為永久棘輪基線",
+      "run": "cd dev-archive/design/intent-contract && cargo test",
+      "expect": "exit 0"
+    }
+  ],
+  "execution_plan": {
+    "waves": [
+      {
+        "wave": -1,
+        "tasks": [
+          "T1",
+          "T3"
+        ],
+        "note": "已完成"
+      },
+      {
+        "wave": 0,
+        "tasks": [
+          "T2",
+          "T7"
+        ],
+        "note": "並行：Lean 執行規格 (formal) ∥ 工單驗證器 (tooling)，互相獨立"
+      },
+      {
+        "wave": 1,
+        "tasks": [
+          "T4",
+          "T5"
+        ],
+        "note": "並行：verdict 鏡像 ∥ Runner CLI，都只依賴 T2/T3"
+      },
+      {
+        "wave": 2,
+        "tasks": [
+          "T6"
+        ],
+        "note": "依賴 T4+T5；執行期失敗案例"
+      },
+      {
+        "wave": 3,
+        "tasks": [
+          "T8"
+        ],
+        "note": "依賴 T4/T5/T6/T7；自舉"
+      },
+      {
+        "wave": 4,
+        "tasks": [
+          "T9"
+        ],
+        "note": "總閘門＋棘輪"
+      }
+    ],
+    "critical_path": [
+      "T2",
+      "T4",
+      "T6",
+      "T8",
+      "T9"
+    ],
+    "max_parallel": 2,
+    "lanes": {
+      "formal": [
+        "T1",
+        "T2"
+      ],
+      "rust-core": [
+        "T3",
+        "T4",
+        "T5"
+      ],
+      "test": [
+        "T6"
+      ],
+      "tooling": [
+        "T7"
+      ],
+      "bootstrap": [
+        "T8"
+      ],
+      "gate": [
+        "T9"
+      ]
+    }
+  },
+  "report": {
+    "path": "dev-archive/design/intent-contract/REPORT.md",
+    "must_include": [
+      "T1-T9 status",
+      "A1-A9 outputs",
+      "self-bootstrap transcript",
+      "v2 suggestions"
+    ]
+  },
+  "links": {
+    "principles": "dev-archive/design/PRINCIPLES.md",
+    "plan": "dev-archive/design/MVP-PLAN.md",
+    "schema": "dev-archive/design/order.schema.json"
+  },
+  "superseded_by": "263",
+  "cancelled_reason": "使用者 2026-12-26 打回：未符合有界完美/來源/意圖工程/報告可重跑/同單接入使用；回 263 重新宣告需求與目標。"
+}

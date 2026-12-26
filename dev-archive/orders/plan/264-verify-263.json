@@ -1,0 +1,246 @@
+{
+  "schema": "work-order/v0",
+  "id": "264",
+  "title": "263 MVP 獨立驗證與反靜默縮水（由設計會話執行，非 T1–T11 實作者）",
+  "status": "ready",
+  "created_at": "2026-12-26",
+  "audience": "設計會話（本會話）",
+  "role": "verifier",
+  "owner_session": "design-session",
+  "verifies_order": "263",
+  "sources": [
+    {
+      "kind": "path",
+      "ref": "dev-archive/orders/plan/263-mvp-redeclaration.json"
+    },
+    {
+      "kind": "path",
+      "ref": "dev-archive/orders/plan/263-lock.json"
+    },
+    {
+      "kind": "path",
+      "ref": "dev-archive/orders/plan/263-HANDOFF.md"
+    },
+    {
+      "kind": "path",
+      "ref": "dev-archive/design/MVP-ARCHITECTURE.md"
+    },
+    {
+      "kind": "path",
+      "ref": "dev-archive/design/failure-register.json"
+    },
+    {
+      "kind": "path",
+      "ref": "dev-archive/design/FAILURE-REVIEW.md"
+    },
+    {
+      "kind": "path",
+      "ref": "dev-archive/design/WORK-ORDER-PHILOSOPHY.md"
+    },
+    {
+      "kind": "path",
+      "ref": "dev-archive/design/mvp-reuse-matrix.json"
+    },
+    {
+      "kind": "path",
+      "ref": "dev-archive/design/mvp-source-matrix.json"
+    },
+    {
+      "kind": "path",
+      "ref": "dev-archive/design/mvp-source-snapshot.jsonl"
+    }
+  ],
+  "why": "使用者要求：防止實作會話去做 T12 不能只靠自然語言，必須是結構機制；且獨立驗證應由設計會話（非新開會話）執行。因此把原本 T12 從 263 完全移除，另立獨立工單 264 且只由設計會話執行；263 只到 T11/A1–A14，實作會話沒有 T12 這個任務，264 的 A15–A18 與驗證報告只由非實作者產出。",
+  "goal": "對 263 實作做非作者獨立驗證：驗證 263-lock.json 全部 hash（tasks 只允許 status 變動）、重跑 A1–A14、撰寫並跑 A15（mvp_antishrink）、A16（mvp_failure_matrix）、A17（mvp_reuse）與 A18（mvp_source_matrix）、核對 failure-register 64 條映射與 known_gaps、檢查先抄現成重用矩陣與原話來源矩陣、檢查無靜默縮水/placeholder/舊繞過，寫出 mvp-independent-verify.md（每條 claim 有 command/exit/output/hash/重跑方式）；任何不符即 FAIL 退回實作會話。",
+  "non_goals": [
+    "不修改 T1–T11 實作來讓測試變綠；發現問題退回 263 實作者",
+    "不新增 263 範圍外功能",
+    "不 push、不改舊系統未列範圍",
+    "不由實作會話執行本單"
+  ],
+  "constraints": [
+    "本單只由設計會話（owner_session=design-session，非 T1–T11 實作者）執行；263 實作會話沒有本單任務",
+    "263-lock.json locked 欄位比對一致（tasks 只允許 status 改 todo/in_progress/done/blocked）；未授權變更即 FAIL",
+    "不得只信實作者自述；A1–A14 由驗證者重跑並保存原始輸出，A15–A18 由驗證者撰寫並跑",
+    "A15–A18 為 Rust 原生 cargo test；不用外部 .py 當閘門",
+    "任何 FAIL 不得用自然語言掩蓋；退回 263 並列差異",
+    "重用與原話矩陣：263 必須符合 mvp-reuse-matrix 與 mvp-source-matrix；A17/A18 驗證，不得把未清償原話當已處理"
+  ],
+  "data_inputs": [
+    "dev-archive/orders/plan/263-mvp-redeclaration.json 與 263-lock.json",
+    "dev-archive/design/MVP-ARCHITECTURE.md",
+    "dev-archive/design/failure-register.json 與 FAILURE-REVIEW.md",
+    "dev-archive/design/WORK-ORDER-PHILOSOPHY.md",
+    "dev-archive/design/mvp-baseline.json、mvp-report.md、mvp-dogfood-data.jsonl、mvp-dogfood-report.md（263 產物）",
+    "dev-archive/design/mvp-reuse-matrix.json",
+    "dev-archive/design/mvp-source-matrix.json",
+    "dev-archive/design/mvp-source-snapshot.jsonl"
+  ],
+  "deliverables": [
+    {
+      "id": "D-antishrink",
+      "path": "tests/mvp_antishrink.rs",
+      "kind": "file",
+      "description": "反靜默縮水閘門：lock hash、R/G/A→test 對帳、測試清單棘輪、突變擊殺、報告原始證據齊全"
+    },
+    {
+      "id": "D-test-failure",
+      "path": "tests/mvp_failure_matrix.rs",
+      "kind": "file",
+      "description": "失敗清冊矩陣閘門：64 條映射、controls/gates、deferred 理由、具名測試對帳"
+    },
+    {
+      "id": "D-verify",
+      "path": "dev-archive/design/mvp-independent-verify.md",
+      "kind": "report",
+      "description": "非實作者獨立重跑的 A1–A18 原始輸出、lock 比對、重用/來源矩陣、抽查與判定"
+    },
+    {
+      "id": "D-test-reuse",
+      "path": "tests/mvp_reuse.rs",
+      "kind": "file",
+      "description": "先抄現成／重用矩陣閘門：RE-* 重用證據、REJ-* 未偷用、無平行 runner/store/schema/hash/MCP"
+    },
+    {
+      "id": "D-test-source",
+      "path": "tests/mvp_source_matrix.rs",
+      "kind": "file",
+      "description": "原話來源矩陣閘門：R1–R22 全有真實 said、snapshot/matrix hash、未清償統計（781/736/1972/45）列帳"
+    }
+  ],
+  "tasks": [
+    {
+      "id": "V1",
+      "title": "263 非作者獨立驗證：lock、重跑 A1–A14、反縮水與失敗矩陣",
+      "status": "todo",
+      "wave": 0,
+      "lane": "verify",
+      "priority": 0,
+      "depends_on": [],
+      "does": "驗 263-lock.json 全部 hash 與 locked 欄位（含 failure-register 清單、架構/哲學/回顧檔案；tasks 僅 status 可變）；重跑 263 的 A1–A14、cargo test --locked/clippy/fmt；撰寫 tests/mvp_antishrink.rs 與 tests/mvp_failure_matrix.rs；核對 failure-register 64 條之 controls/gates/具名測試存在與 partial/deferred 理由及 known_gaps；檢查無 placeholder 驗收、舊繞過、降級、缺報告原始證據；寫 mvp-independent-verify.md（claim→command/exit/output/hash/重跑方式/判定）；FAIL 即列退回清單。 另撰寫並跑 tests/mvp_reuse.rs（RE-* 重用證據、REJ-* 未偷用）與 tests/mvp_source_matrix.rs（R1–R22 來源 sids 存在 snapshot、未清償統計 781/736/1972/45 明列）；檢查 263 的實作沒有繞過 reuse matrix。",
+      "deliverable_ids": [
+        "D-antishrink",
+        "D-test-failure",
+        "D-verify",
+        "D-test-reuse",
+        "D-test-source"
+      ],
+      "acceptance_ids": [
+        "A15",
+        "A16",
+        "A17",
+        "A18"
+      ]
+    }
+  ],
+  "acceptance": [
+    {
+      "id": "A15",
+      "kind": "command",
+      "description": "反靜默縮水閘門：lock、R/G/A 對帳、測試清單棘輪、突變擊殺、報告原始證據、獨立重跑紀錄",
+      "run": "cargo test --test mvp_antishrink",
+      "expect": "exit 0"
+    },
+    {
+      "id": "A16",
+      "kind": "command",
+      "description": "失敗清冊矩陣閘門：64 條映射、controls/gates、deferred 理由、具名測試對帳",
+      "run": "cargo test --test mvp_failure_matrix",
+      "expect": "exit 0"
+    },
+    {
+      "id": "A17",
+      "kind": "command",
+      "description": "先抄現成矩陣閘門：RE-* 重用證據、REJ-* 未偷用、既有元件/依賴/harness 實際使用",
+      "run": "cargo test --test mvp_reuse",
+      "expect": "exit 0"
+    },
+    {
+      "id": "A18",
+      "kind": "command",
+      "description": "原話來源矩陣閘門：22 R 有真實 said、snapshot/未清償數字列帳、無 ghost 假來源",
+      "run": "cargo test --test mvp_source_matrix",
+      "expect": "exit 0"
+    }
+  ],
+  "execution_plan": {
+    "waves": [
+      {
+        "wave": 0,
+        "tasks": [
+          "V1"
+        ],
+        "note": "設計會話對 263 做非作者獨立驗證"
+      }
+    ],
+    "critical_path": [
+      "V1"
+    ],
+    "max_parallel": 1,
+    "lanes": {
+      "verify": [
+        "V1"
+      ]
+    }
+  },
+  "baselines": {
+    "antishrink": {
+      "lock_file": "dev-archive/orders/plan/263-lock.json",
+      "lock_scope": "R1–R20、G1–G16、A1–A14、baselines、non_goals、known_gaps、tcb、failure-register 清單與相關檔案內容 SHA-256；tasks 定義不含 status；任何未授權放寬即 FAIL",
+      "traceability": "263 的 R1–R22、G1–G18、A1–A14 與 failure-register 64 條在 mvp-baseline.json 具名映射 task／acceptance／test 名稱；mvp_antishrink 對照凍結清單與 cargo test -- --list，缺即失敗",
+      "mutation_kills": [
+        "check 來源守衛",
+        "check confirmed 守衛",
+        "verdict 必要條件",
+        "work_plan 契約閘門",
+        "work_accept 只認 verdict 與自驗拒絕",
+        "work_settle 不繞過",
+        "棘輪檢查",
+        "placeholder acceptance 拒絕",
+        "source resolver ghost 拒絕",
+        "legacy condition/waiver/feedback_refs 不得替代 verdict",
+        "單一真相 journal 重放一致",
+        "262 基線等價保留"
+      ],
+      "independent_verify": "本單 264 由設計會話（非 T1–T11 實作者）重跑 A1–A14 與 A15–A18，寫 mvp-independent-verify.md；實作者自述不算",
+      "no_shrink": "不得把 R/G 降級成非目標／TCB／v2／下一單；做不到一律 blocked 回報使用者",
+      "failure_register": "failure-register.json 64 條全部對帳；covered/partial 有 controls+gates，partial/deferred 有 deferred_reason 並列 known_gaps"
+    },
+    "failure_matrix": {
+      "file": "dev-archive/design/failure-register.json",
+      "entries": 64,
+      "coverage": {
+        "covered": 23,
+        "partial": 30,
+        "deferred": 11
+      },
+      "rule": "covered/partial 必須有 controls 與 gates；partial/deferred 必須有 deferred_reason；mvp_failure_matrix 驗鎖定清單、映射存在、具名測試存在，不得靜默漏項或把 in-scope 失效假 deferred",
+      "gate": "cargo test --test mvp_failure_matrix"
+    },
+    "reuse": {
+      "file": "dev-archive/design/mvp-reuse-matrix.json",
+      "rule": "RE-01..RE-12 必須有實際重用證據（prove.rs/journal/fold/auth/mcp/262 seed/47 theorems/Lean MinimalCore/Ratchet/Cargo deps/bench/perflong/corpus/MCP harness/order schema）；REJ-01..05 不得當 263 閘門；不得新增平行 runner/store/schema/hash/MCP",
+      "gate": "cargo test --test mvp_reuse"
+    },
+    "source_matrix": {
+      "file": "dev-archive/design/mvp-source-matrix.json",
+      "snapshot": "dev-archive/design/mvp-source-snapshot.jsonl",
+      "counts": {
+        "total": 1257,
+        "valid_classified": 476,
+        "unclassified": 781,
+        "ghost_keys": 1972,
+        "vault_covered": 521,
+        "vault_missing": 736,
+        "lab_corpus_missing": 45
+      },
+      "rule": "R1–R22 每個 requirement 至少一則真實存在於 snapshot 的 said；矩陣 hash 鎖定；未清償數字必須明列，不得宣稱全量清償；265 追蹤 backlog",
+      "gate": "cargo test --test mvp_source_matrix"
+    }
+  },
+  "tcb": [
+    "實作者誠實與驗證者判斷：若實作者惡意偽造證據且驗證者沒抓出，仍屬人為 TCB；流程以 lock/對帳/突變/非作者重跑盡量使其暴露",
+    "舊系統整體未形式化/多機/耐久安全缺口列 263 known_gaps，不在本單宣稱"
+  ],
+  "open_questions": []
+}
