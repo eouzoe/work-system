@@ -59,7 +59,7 @@ Guarantees：G1（契約合法性 ⇔ check，Lean+conformance）、G2（verdict
 
 - 定理：IntentContract 47 + MvpGate 31 = 78（只升不降）。
 - Vectors：intent-contract-v0 15、verdict-v0 14、past-failures 靜態 13 + runtime 10。
-- 新增測試檔計數：formal_gate 4、contract_types 6、contract_core 9、mvp_engine_gate 4、mvp_mcp 2、mvp_correct 3、mvp_negative 4、mvp_effect 5、mvp_perf 4、mvp_dogfood 2、mvp_reuse 4、mvp_source_matrix 3、mvp_final_gate 3；tests/*.rs 共 27 檔（既有 14 檔全保留）。
+- 新增測試檔計數：formal_gate 4、contract_types 6、contract_core 9、mvp_engine_gate 4、mvp_mcp 2、mvp_correct 3、mvp_negative 4、mvp_effect 5、mvp_perf 4、mvp_dogfood 2、mvp_reuse 4、mvp_source_matrix 3、mvp_final_gate 3；tests/*.rs 共 28 檔（263 新增 13 檔、既有 14 檔全保留，另含 265 的 corpus_clearance.rs；棘輪下限 _test_files_min=27 不變）。
 - 性能基線：`dev-archive/design/mvp-perf-baseline.json`（實測值見 A9；之後只許持平或變好）。
 
 ## 執行中發現與處置（誠實紀錄）
@@ -69,6 +69,7 @@ Guarantees：G1（契約合法性 ⇔ check，Lean+conformance）、G2（verdict
 3. **perflong 單次 fsync 樣本尖峰**：同機連測 handinUs 4ms–97ms、chainPlanMs 曾單次 27266ms，單樣本判定必 flake。依鎖定基線環境註記「取中位數或 p99」，A9 改以 5 次 median 判定，門檻數值未動。
 4. **背景 prove 的拒絕不可見**：`work_prove` 僅回「背景開始」，MVP REJECT 須由狀態推斷（見 dogfood 報告摩擦 2）。同步路徑（`work_settle`/`prove_and_done`）可直接取得拒因。
 5. **A3 的 background-grandchild 斷言**：改以 5 秒 grandchild + <4 秒返回的確定性分離，取代 262 的 1.5 秒負載敏感斷言。
+6. **事後查核（2026-12-26 晚）**：snapshot 凍結於 14:21:31Z，其後 DB 新增 8 則 root user 原話（含本次會話的 CI/卡頓指示），尚未進 snapshot/source-matrix，待 265 下一輪清償更新；said-vault（521 則世代）落後於 snapshot（1,257 則），vault 需重生，不以舊 vault 數字宣稱現況。dog5 的 marker 檔 acceptance 含 driver 建立的 `ready-marker.txt` 存在性，實質驗收為其後的 `cargo test --test mvp_correct`，此為已知弱點（文件存在性本身不單獨構成驗收）。
 
 ## TCB 與不做（不宣稱）
 
@@ -82,4 +83,4 @@ D-lean / D-formal（T1）、D-contract / D-test-types（T2）、D-test-core（T3
 
 ## 下一步
 
-實作者到此停止，回報 A1–A14 原始結果交由使用者帶回設計會話，執行工單 264 獨立驗證（非實作者重跑 A1–A14、撰寫 A15 anti-shrink 與 A16 failure-matrix）。
+實作者到此停止，回報 A1–A14 原始結果交由使用者帶回設計會話，執行工單 264 獨立驗證（非實作者重跑 A1–A14、撰寫 A15 anti-shrink 與 A16 failure-matrix，並重跑 A17 reuse 與 A18 source-matrix）。
